@@ -1,0 +1,117 @@
+package com.imperialpalace.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Uma conta do Imperial Palace — equipe (cargo) ou hóspede (cliente).
+ *
+ * A senha NUNCA fica em texto claro: fica só o hash BCrypt. As 32 contas da
+ * equipe usam a mesma senha de demonstração ("imperial123") — é demonstração
+ * por cargo, não login individual por pessoa (ver README).
+ */
+@Entity
+@Table(name = "contas")
+public class Conta {
+
+    @Id
+    private String email;
+
+    private String nome;
+
+    /** Hash BCrypt da senha — nunca a senha em texto claro. */
+    private String senhaHash;
+
+    /** STAFF (equipe) ou GUEST (hóspede). */
+    private String tipo;
+
+    private String cargo;
+
+    private String setor;
+
+    private String respondeA;
+
+    @Column(length = 2000)
+    private String descricao;
+
+    @ElementCollection(fetch = FetchType.EAGER)
+    private List<String> permissoes = new ArrayList<>();
+
+    /** Plano do hóspede: ESSENCIAL, PLUS, PREMIUM ou null (sem plano). Conta nova começa sem plano. */
+    private String plano;
+
+    /** Saldo de pontos do Clube Imperial (usável). */
+    private long pontos = 0;
+
+    /** Pontos acumulados na vida (define o nível — nunca diminui por uso, só por estorno). */
+    private long pontosVitalicios = 0;
+
+    /** Data de nascimento — mês do aniversário dá pontos em dobro. */
+    private LocalDate dataNascimento;
+
+    /** Preferências do hóspede (JSON): massagens, descontos, frigobar, café, alergias. */
+    @Column(length = 4000)
+    private String preferenciasJson;
+
+    private Instant criadoEm;
+
+    public Conta() {}
+
+    public Conta(String email, String nome, String senhaHash, String tipo,
+                 String cargo, String setor, String respondeA, String descricao,
+                 List<String> permissoes) {
+        this.email = email;
+        this.nome = nome;
+        this.senhaHash = senhaHash;
+        this.tipo = tipo;
+        this.cargo = cargo;
+        this.setor = setor;
+        this.respondeA = respondeA;
+        this.descricao = descricao;
+        this.permissoes = new ArrayList<>(permissoes);
+        this.criadoEm = Instant.now();
+    }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+    public String getNome() { return nome; }
+    public void setNome(String nome) { this.nome = nome; }
+    public String getSenhaHash() { return senhaHash; }
+    public void setSenhaHash(String senhaHash) { this.senhaHash = senhaHash; }
+    public String getTipo() { return tipo; }
+    public void setTipo(String tipo) { this.tipo = tipo; }
+    public String getCargo() { return cargo; }
+    public void setCargo(String cargo) { this.cargo = cargo; }
+    public String getSetor() { return setor; }
+    public void setSetor(String setor) { this.setor = setor; }
+    public String getRespondeA() { return respondeA; }
+    public void setRespondeA(String respondeA) { this.respondeA = respondeA; }
+    public String getDescricao() { return descricao; }
+    public void setDescricao(String descricao) { this.descricao = descricao; }
+    public List<String> getPermissoes() { return permissoes; }
+    public void setPermissoes(List<String> permissoes) { this.permissoes = permissoes; }
+    public String getPlano() { return plano; }
+    public void setPlano(String plano) { this.plano = plano; }
+    public long getPontos() { return pontos; }
+    public void setPontos(long pontos) { this.pontos = pontos; }
+    public long getPontosVitalicios() { return pontosVitalicios; }
+    public void setPontosVitalicios(long pontosVitalicios) { this.pontosVitalicios = pontosVitalicios; }
+    public LocalDate getDataNascimento() { return dataNascimento; }
+    public void setDataNascimento(LocalDate dataNascimento) { this.dataNascimento = dataNascimento; }
+    public String getPreferenciasJson() { return preferenciasJson; }
+    public void setPreferenciasJson(String preferenciasJson) { this.preferenciasJson = preferenciasJson; }
+    public Instant getCriadoEm() { return criadoEm; }
+    public void setCriadoEm(Instant criadoEm) { this.criadoEm = criadoEm; }
+
+    public boolean isHospede() { return "GUEST".equals(tipo); }
+    public boolean isEquipe() { return "STAFF".equals(tipo); }
+}

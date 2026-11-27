@@ -1,0 +1,598 @@
+package com.imperialpalace.auth;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.imperialpalace.model.Conta;
+import com.imperialpalace.model.Reserva;
+import com.imperialpalace.repository.ContaRepository;
+import com.imperialpalace.service.HotelService;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Login por cargo (32 cargos em 8 setores + Cliente), agora com banco de
+ * verdade e senha guardada só como hash BCrypt.
+ *
+ * - Cada cargo tem seu acesso de demonstração por e-mail
+ *   (ex.: gerente.geral@imperialpalace.com), com a senha de demonstração
+ *   "imperial123" guardada como hash BCrypt. Digitar só o slug do cargo
+ *   (ex.: "gerente.geral") também funciona — o domínio é completado.
+ *   A tela de login NUNCA mostra a lista de cargos (não há acesso rápido).
+ * - A senha de demonstração é única e compartilhada por cargo: NÃO é login
+ *   individual por pessoa. Login real por pessoa exigiria uma conta por
+ *   funcionário (ver README).
+ * - Cliente cria a própria conta (nome/e-mail/senha mín. 6, com
+ *   preferências) e a conta fica salva no banco.
+ * - Sessão simples por token em memória (UUID).
+ * - Cada cargo vê SÓ o seu painel: o filtro de valores financeiros é feito
+ *   aqui, no backend — a camareira e o mensageiro nunca recebem valores,
+ *   e o cliente nunca recebe o painel da equipe.
+ */
+@Service
+public class AuthService {
+
+    public static final String SENHA_DEMO = "imperial123";
+    public static final String DOMINIO = "@imperialpalace.com";
+
+    /** Os 12 cargos de liderança — têm painel administrativo completo (6 abas). */
+    public static final Set<String> LIDERANCAS = Set.of(
+            "Proprietário", "Gerente Geral", "Gerente de Operações", "Gerente de Recepção",
+            "Governanta", "Encarregado de Lavanderia", "Gerente de A&B", "Chef de Cozinha",
+            "Gerente de Spa", "Gerente Financeiro", "Gerente de Manutenção", "Chefe de Segurança");
+
+    /** Os 4 cargos que podem gerenciar quartos (adicionar/editar/remover). */
+    public static final Set<String> GERENCIAR_QUARTOS = Set.of(
+            "Proprietário", "Gerente Geral", "Gerente de Operações", "Gerente de Recepção");
+
+    public static boolean ehLideranca(String cargo) {
+        return cargo != null && LIDERANCAS.contains(cargo);
+    }
+
+    public static boolean podeGerenciarQuartos(String cargo) {
+        return cargo != null && GERENCIAR_QUARTOS.contains(cargo);
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private final ContaRepository contas;
+    private final PasswordEncoder senhas;
+    private final Map<String, Usuario> sessoes = new ConcurrentHashMap<>();
+
+    public AuthService(ContaRepository contas, PasswordEncoder senhas) {
+        this.contas = contas;
+        this.senhas = senhas;
+        semearContasEquipe();
+    }
+
+    /** Conta pública (sem senha) a partir da entidade. */
+    public static Usuario usuarioDe(Conta conta) {
+        return new Usuario(conta.getEmail(), conta.getNome(), conta.getCargo(),
+                conta.getSetor(), conta.getRespondeA(), conta.getDescricao(),
+                conta.getPermissoes());
+    }
+
+    /** E-mail normalizado: minúsculas, sem espaços; slug vira e-mail do hotel. */
+    public static String normalizarLogin(String usuario) {
+        if (usuario == null) return "";
+        String limpo = usuario.trim().toLowerCase();
+        if (!limpo.isBlank() && !limpo.contains("@")) {
+            limpo = limpo + DOMINIO;
+        }
+        return limpo;
+    }
+
+    public Optional<Conta> contaDe(String email) {
+        if (email == null) return Optional.empty();
+        return contas.findById(email.trim().toLowerCase());
+    }
+
+    public Optional<Usuario> buscarConta(String usuario) {
+        return contaDe(normalizarLogin(usuario)).map(AuthService::usuarioDe);
+    }
+
+    /**
+     * Cadastro de cliente: cria a conta na hora e já devolve a sessão logada.
+     * Valida nome, e-mail e senha mínima. A senha fica só como hash BCrypt
+     * no banco — nunca em texto claro — e a conta sobrevive ao reinício.
+     */
+    public Sessao cadastroCliente(String nome, String email, String senha) {
+        return cadastroCliente(nome, email, senha, null, null);
+    }
+
+    public Sessao cadastroCliente(String nome, String email, String senha,
+                                  LocalDate dataNascimento, String preferenciasJson) {
+        if (nome == null || nome.isBlank()) {
+            throw new IllegalArgumentException("Informe o seu nome.");
+        }
+        String emailNormalizado = email == null ? "" : email.trim().toLowerCase();
+        if (!emailNormalizado.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
+            throw new IllegalArgumentException("Informe um e-mail válido, ex.: voce@email.com.");
+        }
+        if (senha == null || senha.length() < 6) {
+            throw new IllegalArgumentException("A senha precisa ter pelo menos 6 caracteres.");
+        }
+        if (contas.existsById(emailNormalizado)) {
+            throw new IllegalStateException("Já existe uma conta com este e-mail. Faça login.");
+        }
+        Conta cliente = new Conta(emailNormalizado, nome.trim(), senhas.encode(senha),
+                "GUEST", "Cliente", "Hóspede", "—",
+                "Conta criada pelo cliente: reserva, paga, vê a chave digital e o extrato.",
+                List.of("ver_minha_reserva", "ver_chave", "ver_extrato"));
+        cliente.setDataNascimento(dataNascimento);
+        cliente.setPreferenciasJson(preferenciasJson);
+        contas.save(cliente);
+        Usuario usuario = usuarioDe(cliente);
+        String token = UUID.randomUUID().toString();
+        sessoes.put(token, usuario);
+        return new Sessao(token, usuario);
+    }
+
+    /** Login. Devolve a sessão (token) ou vazio se usuário/senha errados. */
+    public Optional<Sessao> login(String usuario, String senha) {
+        if (senha == null) {
+            return Optional.empty();
+        }
+        return contaDe(normalizarLogin(usuario))
+                .filter(c -> senhas.matches(senha, c.getSenhaHash()))
+                .map(c -> {
+                    Usuario u = usuarioDe(c);
+                    String token = UUID.randomUUID().toString();
+                    sessoes.put(token, u);
+                    return new Sessao(token, u);
+                });
+    }
+
+    public Optional<Usuario> validarToken(String token) {
+        if (token == null || token.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(sessoes.get(token.trim()));
+    }
+
+    public void logout(String token) {
+        if (token != null) {
+            sessoes.remove(token.trim());
+        }
+    }
+
+    public record Sessao(String token, Usuario usuario) {}
+
+    // ---- contas da equipe (demonstração, semeadas no banco) --------------
+
+    private void semearContasEquipe() {
+        // ---- Direção ----
+        add("proprietario@imperialpalace.com", "Proprietário", "Proprietário", "Direção", "—",
+                "Dono do hotel, define rumo e investimentos.",
+                List.of("ver_indicadores", "ver_financeiro", "ver_painel_equipe", "ver_tudo"));
+        add("gerente.geral@imperialpalace.com", "Gerente Geral", "Gerente Geral", "Direção", "Proprietário",
+                "Comanda o hotel inteiro. Responde ao Proprietário.",
+                List.of("ver_indicadores", "ver_financeiro", "ver_painel_equipe", "ver_tudo"));
+        add("gerente.operacoes@imperialpalace.com", "Gerente de Operações", "Gerente de Operações", "Direção", "Gerente Geral",
+                "Cuida do dia a dia da operação. Responde ao Gerente Geral.",
+                List.of("ver_indicadores", "ver_painel_equipe", "ver_operacao"));
+        // ---- Recepção e Reservas ----
+        add("gerente.recepcao@imperialpalace.com", "Gerente de Recepção", "Gerente de Recepção", "Recepção e Reservas", "Gerente Geral",
+                "Lidera a recepção e o atendimento. Responde ao Gerente Geral.",
+                List.of("ver_painel_recepcao", "ver_reservas", "ver_financeiro_reservas"));
+        add("recepcionista@imperialpalace.com", "Recepcionista", "Recepcionista", "Recepção e Reservas", "Gerente de Recepção",
+                "Check-in, check-out e atendimento. Responde ao Gerente de Recepção.",
+                List.of("ver_painel_recepcao", "ver_reservas"));
+        add("concierge@imperialpalace.com", "Concierge", "Concierge", "Recepção e Reservas", "Gerente de Recepção",
+                "Dicas, passeios e pedidos especiais. Responde ao Gerente de Recepção.",
+                List.of("ver_painel_recepcao", "ver_pedidos_hospedes"));
+        add("mensageiro@imperialpalace.com", "Mensageiro", "Mensageiro", "Recepção e Reservas", "Gerente de Recepção",
+                "Malas, chegada e saída do hóspede. Responde ao Gerente de Recepção.",
+                List.of("ver_entregas"));
+        add("telefonista@imperialpalace.com", "Telefonista", "Telefonista", "Recepção e Reservas", "Gerente de Recepção",
+                "Ligações e transferências. Responde ao Gerente de Recepção.",
+                List.of("ver_painel_recepcao", "ver_reservas"));
+        // ---- Governança ----
+        add("governanta@imperialpalace.com", "Governanta", "Governanta", "Governança", "Gerente de Operações",
+                "Chefe da limpeza e dos quartos. Responde ao Gerente de Operações.",
+                List.of("ver_limpeza", "ver_tarefas_limpeza"));
+        add("camareira@imperialpalace.com", "Camareira", "Camareira", "Governança", "Governanta",
+                "Limpa e arruma os quartos. Responde à Governanta.",
+                List.of("ver_limpeza", "ver_tarefas_limpeza"));
+        add("auxiliar.limpeza@imperialpalace.com", "Auxiliar de Limpeza", "Auxiliar de Limpeza", "Governança", "Governanta",
+                "Áreas comuns e corredores. Responde à Governanta.",
+                List.of("ver_limpeza", "ver_tarefas_limpeza"));
+        add("encarregado.lavanderia@imperialpalace.com", "Encarregado de Lavanderia", "Encarregado de Lavanderia", "Governança", "Governanta",
+                "Roupa de cama, toalhas e uniformes. Responde à Governanta.",
+                List.of("ver_limpeza", "ver_lavanderia"));
+        // ---- Restaurante e Cozinha ----
+        add("gerente.aeb@imperialpalace.com", "Gerente de A&B", "Gerente de A&B", "Restaurante e Cozinha", "Gerente Geral",
+                "Restaurante, bar e café da manhã. Responde ao Gerente Geral.",
+                List.of("ver_pedidos", "ver_restaurante"));
+        add("chef.cozinha@imperialpalace.com", "Chef de Cozinha", "Chef de Cozinha", "Restaurante e Cozinha", "Gerente de A&B",
+                "Cardápio e comando da cozinha. Responde ao Gerente de A&B.",
+                List.of("ver_pedidos", "ver_cozinha"));
+        add("cozinheiro@imperialpalace.com", "Cozinheiro", "Cozinheiro", "Restaurante e Cozinha", "Chef de Cozinha",
+                "Prepara pratos e café da manhã. Responde ao Chef de Cozinha.",
+                List.of("ver_pedidos", "ver_cozinha"));
+        add("garcom@imperialpalace.com", "Garçom", "Garçom", "Restaurante e Cozinha", "Gerente de A&B",
+                "Serve mesas e pedidos no quarto. Responde ao Gerente de A&B.",
+                List.of("ver_pedidos", "ver_restaurante"));
+        add("barman@imperialpalace.com", "Barman", "Barman", "Restaurante e Cozinha", "Gerente de A&B",
+                "Drinks e bar. Responde ao Gerente de A&B.",
+                List.of("ver_pedidos", "ver_restaurante"));
+        // ---- Spa e Massagem ----
+        add("gerente.spa@imperialpalace.com", "Gerente de Spa", "Gerente de Spa", "Spa e Massagem", "Gerente Geral",
+                "Agenda, equipe e serviços do spa. Responde ao Gerente Geral.",
+                List.of("ver_agenda_spa", "ver_spa"));
+        add("massoterapeuta@imperialpalace.com", "Massoterapeuta", "Massoterapeuta", "Spa e Massagem", "Gerente de Spa",
+                "Massagens e tratamentos. Responde ao Gerente de Spa.",
+                List.of("ver_agenda_spa", "ver_spa"));
+        add("esteticista@imperialpalace.com", "Esteticista", "Esteticista", "Spa e Massagem", "Gerente de Spa",
+                "Pele, unhas e bem-estar. Responde ao Gerente de Spa.",
+                List.of("ver_agenda_spa", "ver_spa"));
+        add("recepcionista.spa@imperialpalace.com", "Recepcionista de Spa", "Recepcionista de Spa", "Spa e Massagem", "Gerente de Spa",
+                "Agenda e recebe o cliente do spa. Responde ao Gerente de Spa.",
+                List.of("ver_agenda_spa", "ver_spa"));
+        // ---- Financeiro e Administrativo ----
+        add("gerente.financeiro@imperialpalace.com", "Gerente Financeiro", "Gerente Financeiro", "Financeiro e Administrativo", "Gerente Geral",
+                "Caixa, contas e relatórios. Responde ao Gerente Geral.",
+                List.of("ver_financeiro", "ver_caixa", "ver_indicadores"));
+        add("contador@imperialpalace.com", "Contador", "Contador", "Financeiro e Administrativo", "Gerente Financeiro",
+                "Contas, impostos e folha. Responde ao Gerente Financeiro.",
+                List.of("ver_financeiro", "ver_caixa"));
+        add("analista.compras@imperialpalace.com", "Analista de Compras", "Analista de Compras", "Financeiro e Administrativo", "Gerente Financeiro",
+                "Compra tudo que o hotel precisa. Responde ao Gerente Financeiro.",
+                List.of("ver_compras", "ver_financeiro"));
+        add("rh@imperialpalace.com", "RH", "RH", "Financeiro e Administrativo", "Gerente Geral",
+                "Contrata, treina e cuida da equipe. Responde ao Gerente Geral.",
+                List.of("ver_folha", "ver_equipe"));
+        // ---- Manutenção ----
+        add("gerente.manutencao@imperialpalace.com", "Gerente de Manutenção", "Gerente de Manutenção", "Manutenção", "Gerente Geral",
+                "Luz, água, ar e elevador. Responde ao Gerente Geral.",
+                List.of("ver_chamados", "ver_manutencao"));
+        add("tecnico.manutencao@imperialpalace.com", "Técnico de Manutenção", "Técnico de Manutenção", "Manutenção", "Gerente de Manutenção",
+                "Conserta o que quebra no quarto. Responde ao Gerente de Manutenção.",
+                List.of("ver_chamados", "ver_manutencao"));
+        add("piscineiro@imperialpalace.com", "Piscineiro / Jardineiro", "Piscineiro / Jardineiro", "Manutenção", "Gerente de Manutenção",
+                "Piscina e áreas verdes. Responde ao Gerente de Manutenção.",
+                List.of("ver_chamados", "ver_manutencao"));
+        // ---- Segurança e Lazer ----
+        add("chefe.seguranca@imperialpalace.com", "Chefe de Segurança", "Chefe de Segurança", "Segurança e Lazer", "Gerente Geral",
+                "Segurança, câmeras e rondas. Responde ao Gerente Geral.",
+                List.of("ver_rondas", "ver_seguranca"));
+        add("vigilante@imperialpalace.com", "Vigilante", "Vigilante", "Segurança e Lazer", "Chefe de Segurança",
+                "Ronda e entrada do hotel. Responde ao Chefe de Segurança.",
+                List.of("ver_rondas", "ver_seguranca"));
+        add("instrutor.academia@imperialpalace.com", "Instrutor de Academia", "Instrutor de Academia", "Segurança e Lazer", "Gerente de Operações",
+                "Orienta o treino dos hóspedes. Responde ao Gerente de Operações.",
+                List.of("ver_agenda_academia", "ver_lazer"));
+        add("recreacionista@imperialpalace.com", "Recreacionista", "Recreacionista", "Segurança e Lazer", "Gerente de Operações",
+                "Atividades e animação. Responde ao Gerente de Operações.",
+                List.of("ver_atividades", "ver_lazer"));
+        // ---- Cliente (usuário padrão de demonstração) ----
+        add("cliente@imperialpalace.com", "Cliente", "Cliente", "Hóspede", "—",
+                "Usuário padrão do site: reserva, paga, vê a chave digital e o extrato.",
+                List.of("ver_minha_reserva", "ver_chave", "ver_extrato"));
+    }
+
+    private void add(String usuario, String nome, String cargo, String setor,
+                     String respondeA, String descricao, List<String> permissoes) {
+        if (contas.existsById(usuario)) {
+            return;
+        }
+        Conta conta = new Conta(usuario, nome, senhas.encode(SENHA_DEMO),
+                "STAFF", cargo, setor, respondeA, descricao, permissoes);
+        if ("Cliente".equals(cargo)) {
+            conta.setTipo("GUEST");
+        }
+        contas.save(conta);
+    }
+
+    // ---- painel por cargo ------------------------------------------------
+
+    /**
+     * Painel filtrado pelo cargo. O filtro acontece aqui, no backend:
+     * nenhum campo financeiro é sequer colocado no mapa de quem não pode ver.
+     * Cargos de liderança recebem ainda o painel administrativo (6 abas).
+     */
+    public Map<String, Object> meuPainel(Usuario usuario, HotelService hotel) {
+        Map<String, Object> painel = new LinkedHashMap<>();
+        painel.put("usuario", usuario.usuario());
+        painel.put("nome", usuario.nome());
+        painel.put("cargo", usuario.cargo());
+        painel.put("setor", usuario.setor());
+        painel.put("respondeA", usuario.respondeA());
+        painel.put("descricao", usuario.descricao());
+        painel.put("permissoes", usuario.permissoes());
+        painel.put("ehLideranca", ehLideranca(usuario.cargo()));
+        painel.put("podeGerenciarQuartos", podeGerenciarQuartos(usuario.cargo()));
+
+        String cargo = usuario.cargo();
+        List<Reserva> reservas = hotel.listarReservas();
+
+        switch (usuario.setor()) {
+            case "Hóspede" -> painelCliente(painel);
+            case "Direção" -> {
+                painel.put("tipo", "direcao");
+                painel.put("titulo", "Painel da Direção");
+                painel.put("subtitulo", "Indicadores do hotel e situação das reservas.");
+                painel.put("indicadores", indicadores());
+                painel.put("reservas", linhasReserva(reservas, true));
+                painel.put("alertas", mensagensAlerta(hotel, null));
+            }
+            case "Recepção e Reservas" -> {
+                if ("Mensageiro".equals(cargo)) {
+                    painel.put("tipo", "mensageiro");
+                    painel.put("titulo", "Entregas de malas");
+                    painel.put("subtitulo", "Só as suas entregas — sem valores financeiros.");
+                    painel.put("tarefas", tarefasMensageiro(hotel));
+                    painel.put("alertas", mensagensAlerta(hotel, "mensageiro"));
+                } else {
+                    painel.put("tipo", "recepcao");
+                    painel.put("titulo", "Painel da Recepção");
+                    painel.put("subtitulo", "Verde = pago · Vermelho = devendo / bloqueado.");
+                    painel.put("reservas", linhasReserva(reservas, true));
+                    painel.put("chegadasHoje", hotel.chegadasHoje());
+                    painel.put("saidasHoje", hotel.saidasHoje());
+                    painel.put("tarefas", tarefasRecepcao(reservas));
+                    painel.put("alertas", mensagensAlerta(hotel, null));
+                }
+            }
+            case "Governança" -> {
+                painel.put("tipo", "governanca");
+                painel.put("titulo", "Tarefas de limpeza");
+                painel.put("subtitulo", "Só tarefas de limpeza — sem valores financeiros.");
+                painel.put("tarefas", tarefasLimpeza(hotel, cargo));
+                painel.put("alertas", mensagensAlerta(hotel, "camareira"));
+            }
+            case "Restaurante e Cozinha" -> {
+                painel.put("tipo", "restaurante");
+                painel.put("titulo", "Pedidos da cozinha");
+                painel.put("subtitulo", "Pedidos dos quartos e do restaurante.");
+                painel.put("tarefas", tarefasPedidos(hotel));
+            }
+            case "Spa e Massagem" -> {
+                painel.put("tipo", "spa");
+                painel.put("titulo", "Agenda do spa");
+                painel.put("subtitulo", "Atendimentos de hoje.");
+                painel.put("tarefas", tarefasSpa(hotel));
+            }
+            case "Financeiro e Administrativo" -> {
+                painel.put("tipo", "financeiro");
+                painel.put("titulo", "Painel Financeiro");
+                painel.put("subtitulo", "Caixa, relatórios e folha.");
+                painel.put("indicadores", indicadores());
+                painel.put("caixa", caixa(hotel));
+                painel.put("tarefas", tarefasFinanceiro(cargo));
+            }
+            case "Manutenção" -> {
+                painel.put("tipo", "manutencao");
+                painel.put("titulo", "Chamados de manutenção");
+                painel.put("subtitulo", "O que precisa de conserto no hotel.");
+                painel.put("tarefas", tarefasManutencao());
+            }
+            case "Segurança e Lazer" -> {
+                painel.put("tipo", "seguranca");
+                painel.put("titulo", tituloSeguranca(cargo));
+                painel.put("subtitulo", "Rondas, academia e atividades.");
+                painel.put("tarefas", tarefasSeguranca(cargo));
+            }
+            default -> painelCliente(painel);
+        }
+        // Liderança: painel administrativo completo (6 abas), editável, salvo no banco.
+        if (ehLideranca(cargo)) {
+            painel.put("admin", painelAdminJson(hotel, cargo));
+        }
+        return painel;
+    }
+
+    private Map<String, Object> painelAdminJson(HotelService hotel, String cargo) {
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> doc = JSON.readValue(hotel.painelAdmin(cargo), Map.class);
+            return doc;
+        } catch (JsonProcessingException e) {
+            return Map.of("erro", "Não consegui ler o painel administrativo.");
+        }
+    }
+
+    private void painelCliente(Map<String, Object> painel) {
+        painel.put("tipo", "cliente");
+        painel.put("titulo", "Minha estadia");
+        painel.put("subtitulo", "Sua reserva, sua chave digital e seu extrato — só o que é seu.");
+        painel.put("mensagem", "Use o código da sua reserva na Área do hóspede para ver a chave digital "
+                + "e o extrato ao vivo, lançar um consumo ou ficar mais dias.");
+    }
+
+    private Map<String, Object> indicadores() {
+        Map<String, Object> ind = new LinkedHashMap<>();
+        ind.put("Ocupação", "80%");
+        ind.put("Diária média", "R$ 500");
+        ind.put("RevPAR", "R$ 400");
+        ind.put("Funcionários", "50");
+        return ind;
+    }
+
+    private Map<String, Object> caixa(HotelService hotel) {
+        BigDecimal diarias = hotel.listarReservas().stream()
+                .filter(Reserva::isPago)
+                .map(Reserva::totalDiarias).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal consumos = hotel.listarReservas().stream()
+                .map(Reserva::totalConsumos).reduce(BigDecimal.ZERO, BigDecimal::add);
+        Map<String, Object> caixa = new LinkedHashMap<>();
+        caixa.put("Receita de diárias (reservas pagas)", brl(diarias));
+        caixa.put("Receita de consumos", brl(consumos));
+        caixa.put("Receita total", brl(diarias.add(consumos)));
+        return caixa;
+    }
+
+    /** Linhas de reserva; comValores=false omite qualquer valor financeiro. */
+    private List<Map<String, Object>> linhasReserva(List<Reserva> reservas, boolean comValores) {
+        return reservas.stream().map(r -> {
+            Map<String, Object> linha = new LinkedHashMap<>();
+            linha.put("hospede", r.getHospedeNome());
+            linha.put("quarto", r.getQuartoNumero());
+            linha.put("periodo", r.getCheckin() + " → " + r.getCheckout());
+            linha.put("status", r.getStatus().name());
+            linha.put("pago", r.isPago());
+            if (comValores) {
+                linha.put("total", brl(r.totalGeral()));
+                linha.put("pagoCom", r.getPagoCom() == null ? "" : r.getPagoCom());
+            }
+            return linha;
+        }).toList();
+    }
+
+    private List<String> mensagensAlerta(HotelService hotel, String para) {
+        return hotel.listarAlertas().stream()
+                .filter(a -> para == null || para.equals(a.para()))
+                .map(a -> a.mensagem())
+                .toList();
+    }
+
+    private List<Map<String, String>> tarefasRecepcao(List<Reserva> reservas) {
+        List<Map<String, String>> tarefas = new ArrayList<>();
+        reservas.stream()
+                .filter(r -> r.getStatus() == Reserva.Status.PAGA)
+                .forEach(r -> tarefas.add(tarefa("Check-in do quarto " + r.getQuartoNumero(),
+                        r.getHospedeNome() + " · " + r.getCheckin(), "Aguardando chegada")));
+        reservas.stream()
+                .filter(r -> r.getStatus() == Reserva.Status.CHECKIN_BLOQUEADO)
+                .forEach(r -> tarefas.add(tarefa("Regularizar pagamento — quarto " + r.getQuartoNumero(),
+                        r.getHospedeNome() + " · " + (r.getMotivoBloqueio() == null ? "" : r.getMotivoBloqueio()),
+                        "Pendente")));
+        if (tarefas.isEmpty()) {
+            tarefas.add(tarefa("Nenhum check-in pendente", "Nenhuma reserva paga aguardando chegada.", "OK"));
+        }
+        return tarefas;
+    }
+
+    private List<Map<String, String>> tarefasMensageiro(HotelService hotel) {
+        List<Map<String, String>> tarefas = new ArrayList<>();
+        hotel.listarAlertas().stream()
+                .filter(a -> "mensageiro".equals(a.para()))
+                .forEach(a -> tarefas.add(tarefa(a.mensagem(), "Aviso automático do sistema", "Pendente")));
+        tarefas.add(tarefa("Levar malas do quarto 402 para o 405 às 11h",
+                "Troca de quarto por conflito — hóspede pediu +2 dias.", "Agendado"));
+        tarefas.add(tarefa("Receber hóspedes na entrada",
+                "Ajudar com as malas na chegada e na saída.", "Rotina"));
+        return tarefas;
+    }
+
+    private List<Map<String, String>> tarefasLimpeza(HotelService hotel, String cargo) {
+        List<Map<String, String>> tarefas = new ArrayList<>();
+        hotel.listarReservas().stream()
+                .filter(r -> r.getStatus() == Reserva.Status.CONCLUIDA)
+                .forEach(r -> tarefas.add(tarefa("Limpar quarto " + r.getQuartoNumero(),
+                        "Check-out pago — quarto vazio, pode ir limpar.", "Pendente")));
+        if ("Encarregado de Lavanderia".equals(cargo)) {
+            tarefas.add(tarefa("Roupa de cama e toalhas", "Recolher, lavar e repor nos quartos.", "Rotina"));
+            tarefas.add(tarefa("Uniformes da equipe", "Lavar e organizar os uniformes.", "Rotina"));
+        } else if ("Auxiliar de Limpeza".equals(cargo)) {
+            tarefas.add(tarefa("Áreas comuns e corredores", "Limpeza do lobby, corredores e elevadores.", "Rotina"));
+            tarefas.add(tarefa("Piscina — área externa", "Limpeza das espreguiçadeiras e do deck.", "Rotina"));
+        } else {
+            tarefas.add(tarefa("Arrumar quartos ocupados", "Troca de toalhas e arrumação diária.", "Rotina"));
+        }
+        if (tarefas.isEmpty()) {
+            tarefas.add(tarefa("Nenhum quarto para limpar no momento",
+                    "Os alertas de check-out aparecem aqui automaticamente.", "OK"));
+        }
+        return tarefas;
+    }
+
+    private List<Map<String, String>> tarefasPedidos(HotelService hotel) {
+        List<Map<String, String>> tarefas = new ArrayList<>();
+        hotel.listarReservas().stream()
+                .flatMap(r -> r.getConsumos().stream()
+                        .map(c -> Map.entry(r, c)))
+                .forEach(e -> tarefas.add(tarefa(e.getValue().descricao(),
+                        "Quarto " + e.getKey().getQuartoNumero() + " · " + e.getKey().getHospedeNome(), "Pedido")));
+        tarefas.add(tarefa("Café da manhã — buffet", "Servir das 7h às 10h no restaurante.", "Rotina"));
+        tarefas.add(tarefa("Jantar — serviço à la carte", "Servir das 19h às 22h.", "Rotina"));
+        return tarefas;
+    }
+
+    private List<Map<String, String>> tarefasSpa(HotelService hotel) {
+        List<Map<String, String>> tarefas = new ArrayList<>();
+        tarefas.add(tarefa("09:00 — Massagem relaxante", "Quarto 402 · 50 min · Massoterapeuta", "Agendado"));
+        tarefas.add(tarefa("11:00 — Limpeza de pele", "Esteticista", "Agendado"));
+        tarefas.add(tarefa("15:00 — Massagem terapêutica", "Massoterapeuta", "Agendado"));
+        hotel.listarReservas().stream()
+                .flatMap(r -> r.getConsumos().stream())
+                .filter(c -> c.descricao().toLowerCase().contains("spa"))
+                .forEach(c -> tarefas.add(tarefa(c.descricao(), "Pedido lançado no extrato do hóspede", "Pedido")));
+        return tarefas;
+    }
+
+    private List<Map<String, String>> tarefasFinanceiro(String cargo) {
+        List<Map<String, String>> tarefas = new ArrayList<>();
+        switch (cargo) {
+            case "RH" -> {
+                tarefas.add(tarefa("Folha de pagamento — 50 funcionários", "Fechar a folha do mês.", "Pendente"));
+                tarefas.add(tarefa("Treinamento da equipe", "Treinar novos recepcionistas.", "Agendado"));
+            }
+            case "Analista de Compras" -> {
+                tarefas.add(tarefa("Comprar 1.536 sabonetes", "Pedido em compras — repor o estoque.", "Pendente"));
+                tarefas.add(tarefa("Repor toalhas e roupa de cama", "Pedido ao fornecedor.", "Pendente"));
+            }
+            case "Contador" -> {
+                tarefas.add(tarefa("Impostos do mês", "Apurar e classificar as receitas.", "Pendente"));
+                tarefas.add(tarefa("Créditos tributários", "Conferir a quantidade de créditos.", "Pendente"));
+            }
+            default -> {
+                tarefas.add(tarefa("Fechar o caixa do dia", "Conferir débitos, recebimentos e fluxo de caixa.", "Pendente"));
+                tarefas.add(tarefa("Painel de resultado", "Lucro, despesas e indicadores de receita.", "Rotina"));
+            }
+        }
+        return tarefas;
+    }
+
+    private List<Map<String, String>> tarefasManutencao() {
+        return List.of(
+                tarefa("Ar-condicionado do quarto 403", "Não está gelando — verificar o aparelho.", "Pendente"),
+                tarefa("Piscina — tratamento da água", "Medir o cloro e limpar o filtro.", "Rotina"),
+                tarefa("Jardim — rega e poda", "Cuidar das áreas verdes do hotel.", "Rotina"));
+    }
+
+    private String tituloSeguranca(String cargo) {
+        return switch (cargo) {
+            case "Instrutor de Academia" -> "Agenda da academia";
+            case "Recreacionista" -> "Atividades e animação";
+            default -> "Rondas e segurança";
+        };
+    }
+
+    private List<Map<String, String>> tarefasSeguranca(String cargo) {
+        return switch (cargo) {
+            case "Instrutor de Academia" -> List.of(
+                    tarefa("07:00 — Treino funcional", "Orientar os hóspedes na academia.", "Agendado"),
+                    tarefa("17:00 — Aula de alongamento", "Turma da tarde.", "Agendado"));
+            case "Recreacionista" -> List.of(
+                    tarefa("10:00 — Atividades na piscina", "Jogos e animação para os hóspedes.", "Agendado"),
+                    tarefa("16:00 — Recreação infantil", "Atividades com as crianças.", "Agendado"));
+            default -> List.of(
+                    tarefa("Ronda 22h — entrada e estacionamento", "Ronda e câmeras do hotel.", "Agendado"),
+                    tarefa("Ronda 02h — corredores e andares", "Verificar portas e áreas comuns.", "Agendado"));
+        };
+    }
+
+    private Map<String, String> tarefa(String titulo, String detalhe, String status) {
+        Map<String, String> t = new LinkedHashMap<>();
+        t.put("titulo", titulo);
+        t.put("detalhe", detalhe);
+        t.put("status", status);
+        return t;
+    }
+
+    private String brl(BigDecimal valor) {
+        return "R$ " + valor.setScale(2, java.math.RoundingMode.HALF_UP)
+                .toPlainString().replace(".", ",");
+    }
+}

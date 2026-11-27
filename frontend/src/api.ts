@@ -1,0 +1,379 @@
+// Cliente da API REST do Imperial Palace (ver HotelController.java).
+// Autenticação por header X-Auth-Token; o token vem do login e fica em
+// localStorage sob a mesma chave do frontend antigo ('imperial-sessao').
+export interface Sessao {
+  token: string;
+  usuario: string;
+  nome: string;
+  cargo: string;
+  setor?: string;
+  respondeA?: string;
+  descricao?: string;
+  permissoes?: string[];
+  ehLideranca?: boolean;
+  podeGerenciarQuartos?: boolean;
+  plano?: string | null;
+  pontos?: number;
+  demonstracao?: boolean;
+}
+
+export interface Quarto {
+  numero: number;
+  tipo: string;
+  nome: string;
+  descricao: string;
+  vista: string;
+  capacidade: number;
+  metragemM2: number;
+  diaria: number;
+  foto: string;
+}
+
+export interface QuartoMapa extends Quarto {
+  ocupado: boolean;
+  ocupadoAte: string;
+  avisoOcupado: string;
+}
+
+export interface Consumo {
+  descricao: string;
+  precoUnitario: number;
+  quantidade: number;
+  valor: number;
+  quando: string;
+}
+
+export interface Reserva {
+  id: string;
+  hospedeId?: string;
+  contaEmail?: string;
+  quartoNumero: number;
+  hospedeNome: string;
+  checkin: string;
+  checkout: string;
+  diarias: number;
+  diaria: number;
+  totalDiarias: number;
+  plano?: string | null;
+  descontoPlano: number;
+  descontoPontos: number;
+  pontosUsados: number;
+  subtotalDiarias: number;
+  taxaServico: number;
+  totalAPagar: number;
+  valorPago: number;
+  saldoRestante: number;
+  totalConsumos: number;
+  totalGeral: number;
+  status: string;
+  travaExpiraEm: string;
+  pixExpiraEm: string;
+  pixCopiaCola: string;
+  chaveDigital: string;
+  chaveLiberada: boolean;
+  chaveLiberadaEm: string;
+  pagoCom: string;
+  motivoBloqueio: string;
+  checkinFeito: boolean;
+  documento: string;
+  documentoTipo: string;
+  checkoutFeito: boolean;
+  reciboNumero: string;
+  lateCheckout: boolean;
+  avaliacaoNota: number;
+  pontosCreditadosBase: number;
+  pontosCreditadosConsumo: number;
+  consumos: Consumo[];
+  previaPontos?: number;
+  pontosGanhos?: number;
+  mensagem?: string;
+}
+
+export interface Extrato {
+  reservaId: string;
+  hospede: string;
+  quarto: number;
+  totalDiarias: number;
+  descontoPlano: number;
+  descontoPontos: number;
+  taxaServico: number;
+  totalAPagar: number;
+  valorPago: number;
+  saldoRestante: number;
+  consumos: Consumo[];
+  totalConsumos: number;
+  totalGeral: number;
+  status: string;
+  chaveDigital: string;
+  chaveLiberada: boolean;
+}
+
+export interface Notificacao {
+  id: number;
+  destinatario: string;
+  titulo: string;
+  mensagem: string;
+  tipo: string;
+  lida: boolean;
+  criadoEm: string;
+}
+
+export interface CartaoSalvo {
+  id: number;
+  contaEmail: string;
+  bandeira: string;
+  ultimos4: string;
+  nomeTitular: string;
+  validade: string;
+  criadoEm: string;
+}
+
+export interface Clube {
+  nome: string;
+  nivel: string;
+  multiplicador: string;
+  pontos: number;
+  pontosVitalicios: number;
+  pontosParaProximoNivel: number;
+  aniversarioEsteMes: boolean;
+  dataNascimento: string;
+  plano?: string | null;
+}
+
+export interface Conta {
+  usuario: string;
+  nome: string;
+  cargo: string;
+  plano?: string | null;
+  pontos: number;
+  pontosVitalicios: number;
+  dataNascimento: string;
+  preferenciasJson: string;
+  clube: Clube;
+}
+
+const SESSAO_KEY = 'imperial-sessao';
+
+export function lerSessao(): Sessao | null {
+  try {
+    const raw = localStorage.getItem(SESSAO_KEY);
+    return raw ? (JSON.parse(raw) as Sessao) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function guardarSessao(s: Sessao | null) {
+  if (s) localStorage.setItem(SESSAO_KEY, JSON.stringify(s));
+  else localStorage.removeItem(SESSAO_KEY);
+}
+
+export function ehHospede(s: Sessao | null): boolean {
+  return !!s && (s.cargo === 'Hóspede' || s.cargo === 'Cliente' || s.cargo === 'CLIENTE');
+}
+
+export async function api<T>(path: string, opts: RequestInit = {}, token?: string | null): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts.headers) Object.assign(headers, opts.headers as Record<string, string>);
+  const t = token ?? lerSessao()?.token;
+  if (t) headers['X-Auth-Token'] = t;
+  const r = await fetch(path, { ...opts, headers });
+  const texto = await r.text();
+  let dados: unknown = {};
+  try {
+    dados = texto ? JSON.parse(texto) : {};
+  } catch {
+    dados = { erro: texto };
+  }
+  if (!r.ok) {
+    const msg = (dados as { erro?: string }).erro || `Erro ${r.status}`;
+    const err = new Error(msg) as Error & { status?: number; dados?: unknown };
+    err.status = r.status;
+    err.dados = dados;
+    throw err;
+  }
+  return dados as T;
+}
+
+// ---- auth ----
+export const login = (usuario: string, senha: string) =>
+  api<Sessao>('/api/auth/login', { method: 'POST', body: JSON.stringify({ usuario, senha }) });
+
+export const cadastroCliente = (nome: string, email: string, senha: string, dataNascimento: string | null, preferenciasJson: string) =>
+  api<Sessao>('/api/auth/cadastro-cliente', {
+    method: 'POST',
+    body: JSON.stringify({ nome, email, senha, dataNascimento, preferenciasJson }),
+  });
+
+export const logout = (token: string) =>
+  api('/api/auth/logout', { method: 'POST', body: JSON.stringify({ token }) }).catch(() => undefined);
+
+// ---- conta / clube / planos ----
+export const getConta = () => api<Conta>('/api/conta');
+export const getClube = () => api<Clube>('/api/conta/clube');
+export const trocarPlano = (plano: string) =>
+  api<{ plano: string; desconto: string; mensalidade: number; mensagem: string }>('/api/conta/plano', {
+    method: 'POST',
+    body: JSON.stringify({ plano }),
+  });
+export const salvarPreferencias = (preferenciasJson: string, dataNascimento?: string | null) =>
+  api('/api/conta/preferencias', {
+    method: 'POST',
+    body: JSON.stringify({ preferenciasJson, dataNascimento: dataNascimento || null }),
+  });
+
+// ---- notificações ----
+export const getNotificacoes = () =>
+  api<{ notificacoes: Notificacao[]; naoLidas: number }>('/api/notificacoes');
+export const marcarNotificacoesLidas = () =>
+  api('/api/notificacoes/lidas', { method: 'POST', body: '{}' });
+
+// ---- cartões ----
+export const listarCartoes = () => api<CartaoSalvo[]>('/api/cartoes');
+export const salvarCartao = (numeroCartao: string, nomeTitular: string, validade: string) =>
+  api<CartaoSalvo>('/api/cartoes', { method: 'POST', body: JSON.stringify({ numeroCartao, nomeTitular, validade }) });
+export const removerCartao = (id: number) => api(`/api/cartoes/${id}`, { method: 'DELETE' });
+
+// ---- quartos / mapa / frigobar / info ----
+export const listarQuartos = () => api<Quarto[]>('/api/quartos');
+export const mapaQuartos = () => api<QuartoMapa[]>('/api/quartos/mapa');
+export const listarFrigobar = () => api<{ item: string; preco: number }[]>('/api/frigobar');
+export const getInfo = () =>
+  api<{ hotel: string; pagamento: string; demonstracao: boolean; aviso: string; travaMinutos: number; pixMinutos: number }>(
+    '/api/info',
+  );
+
+// ---- reservas ----
+export const criarReserva = (quartoNumero: number, hospedeNome: string, checkin: string, checkout: string, plano?: string | null, pontosUsados?: number) =>
+  api<Reserva>('/api/reservas', {
+    method: 'POST',
+    body: JSON.stringify({ quartoNumero, hospedeNome, checkin, checkout, plano: plano || null, pontosUsados: pontosUsados || 0 }),
+  });
+export const buscarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}`);
+export const cancelarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}/cancelar`, { method: 'POST', body: '{}' });
+export const minhasReservas = () => api<Reserva[]>('/api/minhas-reservas');
+export const pagarCartao = (id: string, numeroCartao: string | null, parcelas: number, salvar?: boolean, cartaoSalvoId?: number | null) =>
+  api<Reserva>(`/api/reservas/${id}/pagamento-cartao`, {
+    method: 'POST',
+    body: JSON.stringify({ numeroCartao, parcelas, salvarCartao: !!salvar, cartaoSalvoId: cartaoSalvoId ?? null }),
+  });
+export const gerarPix = (id: string) => api<Reserva>(`/api/reservas/${id}/pagamento-pix`, { method: 'POST', body: '{}' });
+export const simularPixPago = (id: string) => api<Reserva>(`/api/reservas/${id}/simular-pix-pago`, { method: 'POST', body: '{}' });
+
+// ---- check-in / check-out ----
+export interface CheckinReq {
+  nomeCompleto: string;
+  documento: string;
+  documentoTipo: string;
+  dataNascimento: string;
+  telefone: string;
+  endereco: string;
+  acompanhantes: string[];
+  horaChegadaPrevista: string;
+  pedidosEspeciais: string;
+  aceitouTermos: boolean;
+}
+export const checkinOnline = (id: string, req: CheckinReq) =>
+  api<Reserva & { pontosGanhos: number; mensagem: string }>(`/api/reservas/${id}/checkin-online`, {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+export const liberarChave = (id: string) => api<Reserva>(`/api/reservas/${id}/liberar-chave`, { method: 'POST', body: '{}' });
+export const checkoutDigital = (
+  id: string,
+  req: { meioPagamento: string; numeroCartao?: string | null; cartaoSalvoId?: number | null; lateCheckout: boolean; avaliacaoNota?: number | null; avaliacaoComentario?: string },
+) =>
+  api<Reserva & { recibo: string; saldoPago: number; pontosComplemento: number }>(`/api/reservas/${id}/checkout-digital`, {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+
+// ---- extrato / pedidos / ficar mais dias ----
+export const getExtrato = (id: string) => api<Extrato>(`/api/reservas/${id}/extrato`);
+export const pedirNoQuarto = (id: string, item: string, quantidade: number) =>
+  api<Reserva>(`/api/reservas/${id}/pedido`, { method: 'POST', body: JSON.stringify({ item, quantidade }) });
+export const lancarConsumo = (id: string, descricao: string, valor: number) =>
+  api<Reserva>(`/api/hospede/${id}/consumo`, { method: 'POST', body: JSON.stringify({ descricao, valor }) });
+export const ficarMaisDias = (id: string, dias: number, aceitarTrocaPara?: number | null) =>
+  api<{ conflito: boolean; mensagem: string; quartoSugerido: number | null; reserva: Reserva }>(
+    `/api/hospede/${id}/ficar-mais-dias`,
+    { method: 'POST', body: JSON.stringify({ dias, aceitarTrocaPara: aceitarTrocaPara ?? null }) },
+  );
+
+// ---- equipe / admin ----
+export interface PainelEquipeLinha {
+  reservaId: string;
+  hospede: string;
+  quarto: number;
+  checkin: string;
+  checkout: string;
+  status: string;
+  pago: boolean;
+  total?: number;
+  pagoCom?: string;
+}
+export const painelEquipe = (perfil: string) =>
+  api<{ perfil: string; reservas: PainelEquipeLinha[]; alertas: { para: string; mensagem: string }[]; legenda: string }>(
+    `/api/equipe/painel?perfil=${encodeURIComponent(perfil)}`,
+  );
+export const chegadasHoje = () => api<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }[]>('/api/equipe/chegadas-hoje');
+export const saidasHoje = () => api<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }[]>('/api/equipe/saidas-hoje');
+export const meuPainel = () => api<Record<string, unknown>>('/api/meu-painel');
+export const painelAdmin = () => api<Record<string, unknown>>('/api/admin/painel');
+export interface UsuarioAdmin {
+  usuario: string;
+  nome: string;
+  cargo: string;
+  setor: string;
+  tipo: 'Hóspede' | 'Equipe';
+  plano: string | null;
+  pontos: number;
+  dataNascimento: string;
+}
+export const listarUsuarios = () => api<UsuarioAdmin[]>('/api/admin/usuarios');
+export const salvarPainelAdmin = (conteudoJson: string) =>
+  api('/api/admin/painel', { method: 'PUT', body: JSON.stringify({ conteudoJson }) });
+export const criarQuarto = (q: Partial<Quarto>) =>
+  api<Quarto>('/api/admin/quartos', { method: 'POST', body: JSON.stringify(q) });
+export const atualizarQuarto = (numero: number, q: Partial<Quarto>) =>
+  api<Quarto>(`/api/admin/quartos/${numero}`, { method: 'PUT', body: JSON.stringify(q) });
+export const removerQuarto = (numero: number) => api(`/api/admin/quartos/${numero}`, { method: 'DELETE' });
+
+// ---- util ----
+export const BRL = (v: number | string | null | undefined) =>
+  Number(v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+export function hojeMais(dias: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+
+export function luhnValido(n: string): boolean {
+  const s = n.replace(/\D/g, '');
+  let soma = 0;
+  let dobrar = false;
+  for (let i = s.length - 1; i >= 0; i--) {
+    let d = +s[i];
+    if (dobrar) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    soma += d;
+    dobrar = !dobrar;
+  }
+  return s.length >= 13 && soma % 10 === 0;
+}
+
+/** Validação de CPF (dígitos verificadores). Aceita com ou sem formatação. */
+export function cpfValido(cpf: string): boolean {
+  const s = cpf.replace(/\D/g, '');
+  if (s.length !== 11 || /^(\d)\1+$/.test(s)) return false;
+  const dig = (base: string, peso: number) => {
+    let soma = 0;
+    for (let i = 0; i < base.length; i++) soma += +base[i] * (peso - i);
+    const r = (soma * 10) % 11;
+    return r === 10 ? 0 : r;
+  };
+  return dig(s.slice(0, 9), 10) === +s[9] && dig(s.slice(0, 10), 11) === +s[10];
+}

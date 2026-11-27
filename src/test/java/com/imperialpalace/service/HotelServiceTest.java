@@ -1,0 +1,248 @@
+package com.imperialpalace.service;
+
+import com.imperialpalace.TestClockConfig;
+import com.imperialpalace.model.Reserva;
+import com.imperialpalace.payment.BrCode;
+import com.imperialpalace.payment.DemoPaymentProvider;
+import com.imperialpalace.repository.AlertaRepository;
+import com.imperialpalace.repository.CartaoSalvoRepository;
+import com.imperialpalace.repository.ConsumoRepository;
+import com.imperialpalace.repository.ContaRepository;
+import com.imperialpalace.repository.NotificacaoRepository;
+import com.imperialpalace.repository.PainelDocRepository;
+import com.imperialpalace.repository.QuartoRepository;
+import com.imperialpalace.repository.ReservaRepository;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Regras dos quadros, testadas de verdade (banco H2 em memória):
+ * 1) conflito 402 → 405 ao ficar mais dias;
+ * 2) expiração da trava de 15 min e do PIX de 30 min;
+ * 3) chave digital só após check-in online e às 11h do dia da chegada;
+ * 4) check-in online valida CPF; PIX gera BR Code válido.
+ */
+@SpringBootTest
+@Transactional
+@Import(TestClockConfig.Fixo.class)
+class HotelServiceTest {
+
+    @Autowired
+    private HotelService hotel;
+    @Autowired
+    private QuartoRepository quartos;
+    @Autowired
+    private ReservaRepository reservas;
+    @Autowired
+    private ConsumoRepository consumos;
+    @Autowired
+    private AlertaRepository alertas;
+    @Autowired
+    private NotificacaoRepository notificacoes;
+    @Autowired
+    private ContaRepository contas;
+    @Autowired
+    private CartaoSalvoRepository cartoes;
+    @Autowired
+    private PainelDocRepository paineis;
+
+    private static final LocalDate DIA = LocalDate.of(2026, 11, 12);
+
+    @Test
+    void ficarMaisDias_no402OcupadoAmanha_sugere405SemErroSeco() {
+        LocalDate dia = DIA;
+
+        // Hóspede no 402, hoje + 2 diárias (checkout em hoje+2).
+        Reserva reserva = hotel.criarReserva(402, "Fabiano", dia, dia.plusDays(2));
+        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
+        assertEquals(Reserva.Status.PAGA, reserva.getStatus());
+
+        // A reserva futura semeada ocupa o 402 de hoje+3 a hoje+5.
+        // Pedir +2 dias iria até hoje+4 → conflito.
+        HotelService.ExtensaoResult resultado = hotel.ficarMaisDias(reserva.getId(), 2, null);
+
+        assertTrue(resultado.conflito(), "deveria haver conflito com o 402");
+        assertEquals(405, resultado.quartoSugerido());
+        assertTrue(resultado.mensagem().contains("402 está ocupado"),
+                "mensagem deve explicar, não dar erro seco: " + resultado.mensagem());
+        assertEquals(dia.plusDays(2), reserva.getCheckout(), "checkout não pode mudar no conflito");
+
+        // Aceitando a troca para o 405, a estadia estende e o mensageiro é avisado.
+        HotelService.ExtensaoResult aceito = hotel.ficarMaisDias(reserva.getId(), 2, 405);
+        assertFalse(aceito.conflito());
+        assertEquals(405, reserva.getQuartoNumero());
+        assertEquals(dia.plusDays(4), reserva.getCheckout());
+        assertTrue(hotel.listarAlertas().stream()
+                .anyMatch(a -> "mensageiro".equals(a.para()) && a.mensagem().contains("405")),
+                "mensageiro deveria ser avisado da troca 402 → 405");
+    }
+
+    @Test
+    void conflitoNaReservaDo402_sugere405MesmaCategoriaEMesmoAndar() {
+        // A reserva semeada ocupa o 402 de hoje+3 a hoje+5.
+        LocalDate dia = DIA.plusDays(3);
+        HotelService.QuartoOcupadoException erro = org.junit.jupiter.api.Assertions.assertThrows(
+                HotelService.QuartoOcupadoException.class,
+                () -> hotel.criarReserva(402, "Outro Hóspede", dia, dia.plusDays(2)));
+        assertEquals(402, erro.getQuarto());
+        assertEquals(405, erro.getAlternativo(),
+                "402 ocupado → sugere o 405 (mesma Vista Piscina, mesmo andar)");
+        assertTrue(erro.getMessage().contains("405"));
+    }
+
+    @Test
+    void travaDe15MinutosExpirada_cancelaSozinhaELiberaOQuarto() {
+        LocalDate dia = DIA;
+        Instant agora = TestClockConfig.AGORA;
+
+        Reserva reserva = hotel.criarReserva(401, "Fabiano", dia, dia.plusDays(1));
+        assertEquals(Reserva.Status.TRAVADA, reserva.getStatus());
+
+        hotel.verificarExpiracoes(agora.plusSeconds(16 * 60));
+        assertEquals(Reserva.Status.CANCELADA, reserva.getStatus());
+
+        // Quarto liberado: dá para reservar de novo no mesmo período.
+        Reserva nova = hotel.criarReserva(401, "Outro Hóspede", dia, dia.plusDays(1));
+        assertEquals(Reserva.Status.TRAVADA, nova.getStatus());
+    }
+
+    @Test
+    void pixNaoPagoEm30Minutos_cancelaSozinho() {
+        LocalDate dia = DIA;
+        Instant agora = TestClockConfig.AGORA;
+
+        Reserva reserva = hotel.criarReserva(403, "Fabiano", dia, dia.plusDays(1));
+        hotel.gerarPix(reserva.getId());
+        assertEquals(Reserva.Status.AGUARDANDO_PIX, reserva.getStatus());
+
+        hotel.verificarExpiracoes(agora.plusSeconds(31 * 60));
+        assertEquals(Reserva.Status.CANCELADA, reserva.getStatus());
+        assertTrue(reserva.getMotivoBloqueio().contains("30 minutos"));
+    }
+
+    @Test
+    void cartaoRecusado_bloqueiaCheckinEChaveDigital() {
+        LocalDate dia = DIA;
+
+        Reserva reserva = hotel.criarReserva(404, "Fabiano", dia, dia.plusDays(1));
+        hotel.pagarCartao(reserva.getId(), "4000000000000002", 1);
+
+        assertEquals(Reserva.Status.CHECKIN_BLOQUEADO, reserva.getStatus());
+        assertEquals(null, reserva.getChaveDigital(), "sem pagamento aprovado, não há chave digital");
+    }
+
+    @Test
+    void checkoutPago_avisaCamareiraSemExporValoresNoPainelDela() {
+        LocalDate dia = DIA;
+
+        Reserva reserva = hotel.criarReserva(402, "Fabiano", dia, dia.plusDays(2));
+        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
+        hotel.lancarConsumo(reserva.getId(), "Água — frigobar", new java.math.BigDecimal("8.00"));
+        hotel.checkout(reserva.getId());
+
+        assertTrue(hotel.listarAlertas().stream()
+                .anyMatch(a -> "camareira".equals(a.para()) && a.mensagem().contains("402")));
+    }
+
+    @Test
+    void chaveSoLiberaAposCheckinOnlineEAs11h() {
+        LocalDate dia = DIA;
+
+        Reserva reserva = hotel.criarReserva(402, "Fabiano", dia, dia.plusDays(2));
+        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
+
+        // Sem check-in online, a chave não libera.
+        IllegalStateException semCheckin = assertThrows(IllegalStateException.class,
+                () -> hotel.liberarChave(reserva.getId()));
+        assertTrue(semCheckin.getMessage().contains("check-in online"));
+
+        // Check-in online com CPF válido.
+        hotel.checkinOnline(reserva.getId(), "Fabiano Carpi", "52998224725", "CPF",
+                null, null, null, List.of(), "14h", null, true);
+        assertTrue(reserva.isCheckinFeito());
+
+        // São 07h em São Paulo (relógio fixo) — antes das 11h, não libera.
+        IllegalStateException antesDas11 = assertThrows(IllegalStateException.class,
+                () -> hotel.liberarChave(reserva.getId()));
+        assertTrue(antesDas11.getMessage().contains("11h"), antesDas11.getMessage());
+
+        // Às 11h (14h UTC), a chave libera.
+        HotelService hotelTarde = new HotelService(
+                Clock.fixed(Instant.parse("2026-11-12T14:00:00Z"), TestClockConfig.ZONE),
+                new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
+                notificacoes, contas, cartoes, paineis);
+        Reserva liberada = hotelTarde.liberarChave(reserva.getId());
+        assertTrue(liberada.isChaveLiberada());
+        assertTrue(liberada.getChaveDigital() != null && !liberada.getChaveDigital().isBlank());
+    }
+
+    @Test
+    void checkinOnlineComCpfInvalidoERecusado() {
+        LocalDate dia = DIA;
+
+        Reserva reserva = hotel.criarReserva(402, "Fabiano", dia, dia.plusDays(2));
+        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
+
+        IllegalArgumentException erro = assertThrows(IllegalArgumentException.class, () ->
+                hotel.checkinOnline(reserva.getId(), "Fabiano Carpi", "11111111111", "CPF",
+                        null, null, null, List.of(), "14h", null, true));
+        assertTrue(erro.getMessage().contains("CPF inválido"), erro.getMessage());
+        assertFalse(reserva.isCheckinFeito());
+    }
+
+    @Test
+    void checkinOnlineAceitaPassaporte() {
+        LocalDate dia = DIA;
+
+        Reserva reserva = hotel.criarReserva(402, "Fabiano", dia, dia.plusDays(2));
+        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
+
+        HotelService.CheckinResult resultado = hotel.checkinOnline(reserva.getId(),
+                "Fabiano Carpi", "AB123456", "PASSAPORTE",
+                null, null, null, List.of(), "14h", null, true);
+        assertTrue(resultado.reserva().isCheckinFeito());
+        assertEquals("PASSAPORTE", resultado.reserva().getDocumentoTipo());
+    }
+
+    @Test
+    void pixGeradoTemBrCodeValido() {
+        LocalDate dia = DIA;
+
+        Reserva reserva = hotel.criarReserva(403, "Fabiano", dia, dia.plusDays(1));
+        hotel.gerarPix(reserva.getId());
+
+        assertTrue(reserva.getPixCopiaCola().startsWith("000201"),
+                "BR Code começa com o formato 00=01: " + reserva.getPixCopiaCola());
+        assertTrue(reserva.getPixCopiaCola().contains("br.gov.bcb.pix"));
+        assertTrue(BrCode.crcValido(reserva.getPixCopiaCola()), "CRC16 do BR Code deve ser válido");
+    }
+
+    @Test
+    void mapaMostraAvisoAbaixoDoQuartoOcupado() {
+        LocalDate dia = DIA;
+
+        Reserva reserva = hotel.criarReserva(402, "Fabiano", dia, dia.plusDays(2));
+        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
+
+        var mapa = hotel.mapaQuartos();
+        var q402 = mapa.stream().filter(m -> (int) m.get("numero") == 402).findFirst().orElseThrow();
+        var q403 = mapa.stream().filter(m -> (int) m.get("numero") == 403).findFirst().orElseThrow();
+        assertEquals(true, q402.get("ocupado"));
+        assertEquals("Quarto ocupado no momento", q402.get("avisoOcupado"));
+        assertEquals(false, q403.get("ocupado"));
+        assertEquals("", q403.get("avisoOcupado"));
+    }
+}

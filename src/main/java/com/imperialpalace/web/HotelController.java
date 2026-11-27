@@ -1,0 +1,655 @@
+package com.imperialpalace.web;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.imperialpalace.auth.AuthService;
+import com.imperialpalace.auth.Usuario;
+import com.imperialpalace.model.Alerta;
+import com.imperialpalace.model.CartaoSalvo;
+import com.imperialpalace.model.Conta;
+import com.imperialpalace.model.Plano;
+import com.imperialpalace.model.Quarto;
+import com.imperialpalace.model.Reserva;
+import com.imperialpalace.payment.PaymentProvider;
+import com.imperialpalace.service.HotelService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * API REST do Imperial Palace. Todas as respostas de erro trazem uma
+ * mensagem legível para o hóspede — nunca um erro seco.
+ *
+ * Pagamento: DEMONSTRAÇÃO por padrão (ver DemoPaymentProvider).
+ * Login: token no header X-Auth-Token. Hóspede vê só o que é seu;
+ * equipe vê só o seu painel; o painel administrativo é só da liderança.
+ */
+@RestController
+@RequestMapping("/api")
+public class HotelController {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private final HotelService hotel;
+    private final PaymentProvider pagamento;
+    private final AuthService auth;
+
+    public HotelController(HotelService hotel, PaymentProvider pagamento, AuthService auth) {
+        this.hotel = hotel;
+        this.pagamento = pagamento;
+        this.auth = auth;
+    }
+
+    private Usuario exigirLogin(String token) {
+        return auth.validarToken(token)
+                .orElseThrow(() -> new IllegalStateException("Faça login para continuar."));
+    }
+
+    private Usuario exigirEquipe(String token) {
+        Usuario u = exigirLogin(token);
+        if (u.isCliente()) {
+            throw new IllegalStateException("Esta área é só para quem trabalha no hotel.");
+        }
+        return u;
+    }
+
+    private Usuario exigirLideranca(String token) {
+        Usuario u = exigirEquipe(token);
+        if (!AuthService.ehLideranca(u.cargo())) {
+            throw new IllegalStateException("Só os cargos de liderança têm painel administrativo.");
+        }
+        return u;
+    }
+
+    // ---- login por cargo (demonstração) ----
+    public record LoginReq(String usuario, String senha) {}
+
+    @PostMapping("/auth/login")
+    public ResponseEntity<?> login(@RequestBody LoginReq req) {
+        return auth.login(req.usuario(), req.senha())
+                .map(sessao -> {
+                    Usuario u = sessao.usuario();
+                    Map<String, Object> resp = new LinkedHashMap<>();
+                    resp.put("token", sessao.token());
+                    resp.put("usuario", u.usuario());
+                    resp.put("nome", u.nome());
+                    resp.put("cargo", u.cargo());
+                    resp.put("setor", u.setor());
+                    resp.put("respondeA", u.respondeA());
+                    resp.put("descricao", u.descricao());
+                    resp.put("permissoes", u.permissoes());
+                    resp.put("ehLideranca", AuthService.ehLideranca(u.cargo()));
+                    resp.put("podeGerenciarQuartos", AuthService.podeGerenciarQuartos(u.cargo()));
+                    auth.contaDe(u.usuario()).ifPresent(c -> {
+                        resp.put("plano", c.getPlano());
+                        resp.put("pontos", c.getPontos());
+                    });
+                    resp.put("demonstracao", true);
+                    resp.put("aviso", "Login de DEMONSTRAÇÃO — senha única imperial123, sem senha real guardada.");
+                    return ResponseEntity.ok(resp);
+                })
+                .orElse(ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                        "erro", "Usuário ou senha de demonstração incorretos. A senha de demonstração é imperial123.")));
+    }
+
+    public record CadastroClienteReq(String nome, String email, String senha,
+                                     LocalDate dataNascimento, String preferenciasJson) {}
+
+    /** Cadastro de cliente: cria a conta (salva no banco) e já entra. */
+    @PostMapping("/auth/cadastro-cliente")
+    public ResponseEntity<?> cadastroCliente(@RequestBody CadastroClienteReq req) {
+        try {
+            AuthService.Sessao sessao = auth.cadastroCliente(req.nome(), req.email(), req.senha(),
+                    req.dataNascimento(), req.preferenciasJson());
+            Usuario u = sessao.usuario();
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("token", sessao.token());
+            resp.put("usuario", u.usuario());
+            resp.put("nome", u.nome());
+            resp.put("cargo", u.cargo());
+            resp.put("setor", u.setor());
+            resp.put("respondeA", u.respondeA());
+            resp.put("descricao", u.descricao());
+            resp.put("permissoes", u.permissoes());
+            resp.put("demonstracao", true);
+            resp.put("aviso", "Conta criada e salva no banco — vale em qualquer aparelho.");
+            hotel.notificar(u.usuario(), "Bem-vindo ao Imperial Palace",
+                    "Sua conta foi criada. Você ganhou 10% de desconto na primeira reserva com o plano Essencial.",
+                    "estadia");
+            return ResponseEntity.status(HttpStatus.CREATED).body(resp);
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("erro", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("erro", e.getMessage()));
+        }
+    }
+
+    public record LogoutReq(String token) {}
+
+    @PostMapping("/auth/logout")
+    public Map<String, String> logout(@RequestBody(required = false) LogoutReq req) {
+        if (req != null) {
+            auth.logout(req.token());
+        }
+        return Map.of("status", "ok");
+    }
+
+    /** Painel filtrado pelo cargo logado (token no header X-Auth-Token). */
+    @GetMapping("/meu-painel")
+    public ResponseEntity<?> meuPainel(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        return auth.validarToken(token)
+                .map(u -> ResponseEntity.ok(auth.meuPainel(u, hotel)))
+                .orElse(ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                        "erro", "Faça login para ver o seu painel.")));
+    }
+
+    // ---- conta do hóspede: plano, clube, preferências, cartões -----------
+
+    @GetMapping("/conta")
+    public ResponseEntity<?> conta(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLogin(token);
+        Conta c = auth.contaDe(u.usuario())
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("usuario", c.getEmail());
+        resp.put("nome", c.getNome());
+        resp.put("cargo", c.getCargo());
+        resp.put("plano", c.getPlano());
+        resp.put("pontos", c.getPontos());
+        resp.put("pontosVitalicios", c.getPontosVitalicios());
+        resp.put("dataNascimento", c.getDataNascimento() == null ? "" : c.getDataNascimento().toString());
+        resp.put("preferenciasJson", c.getPreferenciasJson() == null ? "" : c.getPreferenciasJson());
+        resp.put("clube", hotel.clubeDe(c.getEmail()));
+        return ResponseEntity.ok(resp);
+    }
+
+    public record PlanoReq(String plano) {}
+
+    @PostMapping("/conta/plano")
+    public ResponseEntity<?> trocarPlano(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                         @RequestBody PlanoReq req) {
+        Usuario u = exigirLogin(token);
+        Conta c = hotel.trocarPlano(u.usuario(), req.plano());
+        Plano plano = Plano.de(req.plano());
+        if (plano == null) {
+            return ResponseEntity.ok(Map.of(
+                    "plano", "",
+                    "desconto", "0",
+                    "mensalidade", 0,
+                    "mensagem", "Plano cancelado — suas próximas reservas voltam ao valor cheio."));
+        }
+        return ResponseEntity.ok(Map.of(
+                "plano", c.getPlano(),
+                "desconto", plano.getDesconto().toString(),
+                "mensalidade", plano.getMensalidade(),
+                "mensagem", "Plano " + plano.getNome() + " ativo — " + plano.getDesconto().multiply(new BigDecimal("100")).intValue()
+                        + "% de desconto nas diárias."));
+    }
+
+    public record PreferenciasReq(String preferenciasJson, LocalDate dataNascimento) {}
+
+    @PostMapping("/conta/preferencias")
+    public ResponseEntity<?> salvarPreferencias(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                                @RequestBody PreferenciasReq req) {
+        Usuario u = exigirLogin(token);
+        if (req.preferenciasJson() != null) {
+            hotel.salvarPreferencias(u.usuario(), req.preferenciasJson());
+        }
+        if (req.dataNascimento() != null) {
+            hotel.salvarDataNascimento(u.usuario(), req.dataNascimento());
+        }
+        return ResponseEntity.ok(Map.of("status", "ok", "mensagem", "Preferências salvas."));
+    }
+
+    @GetMapping("/conta/clube")
+    public ResponseEntity<?> clube(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLogin(token);
+        return ResponseEntity.ok(hotel.clubeDe(u.usuario()));
+    }
+
+    @GetMapping("/minhas-reservas")
+    public ResponseEntity<?> minhasReservas(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLogin(token);
+        return ResponseEntity.ok(hotel.minhasReservas(u.usuario()).stream().map(this::reservaView).toList());
+    }
+
+    // ---- sino de notificação ----------------------------------------------
+
+    @GetMapping("/notificacoes")
+    public ResponseEntity<?> notificacoes(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        String email = auth.validarToken(token).map(Usuario::usuario).orElse(null);
+        return ResponseEntity.ok(Map.of(
+                "notificacoes", hotel.listarNotificacoes(email),
+                "naoLidas", hotel.contarNaoLidas(email)));
+    }
+
+    @PostMapping("/notificacoes/lidas")
+    public ResponseEntity<?> marcarLidas(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        String email = auth.validarToken(token).map(Usuario::usuario).orElse(null);
+        hotel.marcarNotificacoesLidas(email);
+        return ResponseEntity.ok(Map.of("status", "ok"));
+    }
+
+    // ---- cartões salvos -----------------------------------------------------
+
+    @GetMapping("/cartoes")
+    public ResponseEntity<?> listarCartoes(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLogin(token);
+        return ResponseEntity.ok(hotel.listarCartoes(u.usuario()));
+    }
+
+    public record NovoCartaoReq(String numeroCartao, String nomeTitular, String validade) {}
+
+    @PostMapping("/cartoes")
+    public ResponseEntity<?> salvarCartao(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                          @RequestBody NovoCartaoReq req) {
+        Usuario u = exigirLogin(token);
+        CartaoSalvo cartao = hotel.salvarCartao(u.usuario(), req.numeroCartao(), req.nomeTitular(), req.validade());
+        return ResponseEntity.status(HttpStatus.CREATED).body(cartao);
+    }
+
+    @DeleteMapping("/cartoes/{id}")
+    public ResponseEntity<?> removerCartao(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                           @PathVariable long id) {
+        Usuario u = exigirLogin(token);
+        hotel.removerCartao(id, u.usuario());
+        return ResponseEntity.ok(Map.of("status", "ok"));
+    }
+
+    // ---- quartos ----
+    @GetMapping("/quartos")
+    public List<Quarto> quartos() {
+        return hotel.listarQuartos();
+    }
+
+    /** Mapa do andar: quartos com "ocupado" e o aviso abaixo dos ocupados. */
+    @GetMapping("/quartos/mapa")
+    public List<Map<String, Object>> mapaQuartos() {
+        return hotel.mapaQuartos();
+    }
+
+    /** Frigobar e serviço de quarto com preço por unidade. */
+    @GetMapping("/frigobar")
+    public List<Map<String, Object>> frigobar() {
+        return HotelService.FRIGOBAR.entrySet().stream()
+                .map(e -> Map.<String, Object>of("item", e.getKey(), "preco", e.getValue()))
+                .toList();
+    }
+
+    @GetMapping("/info")
+    public Map<String, Object> info() {
+        return Map.of(
+                "hotel", "Imperial Palace",
+                "pagamento", pagamento.nome(),
+                "demonstracao", "DEMO".equals(pagamento.nome()),
+                "aviso", "DEMO".equals(pagamento.nome())
+                        ? "Pagamento de DEMONSTRAÇÃO — nenhum valor será cobrado e nenhum dado de cartão é guardado."
+                        : "Pagamento real via Mercado Pago.",
+                "travaMinutos", 15,
+                "pixMinutos", 30,
+                "planos", List.of(
+                        Map.of("plano", "ESSENCIAL", "desconto", "10%", "mensalidade", 0),
+                        Map.of("plano", "PLUS", "desconto", "20%", "mensalidade", 49),
+                        Map.of("plano", "PREMIUM", "desconto", "30%", "mensalidade", 99)));
+    }
+
+    // ---- reservas ----
+    public record CriarReservaReq(int quartoNumero, String hospedeNome,
+                                  LocalDate checkin, LocalDate checkout,
+                                  String plano, Long pontosUsados) {}
+
+    @PostMapping("/reservas")
+    public ResponseEntity<?> criarReserva(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @RequestBody CriarReservaReq req) {
+        try {
+            String contaEmail = auth.validarToken(token).map(Usuario::usuario).orElse(null);
+            Reserva reserva = hotel.criarReserva(req.quartoNumero(), req.hospedeNome(),
+                    req.checkin(), req.checkout(), contaEmail,
+                    req.plano(),
+                    req.pontosUsados() == null ? 0 : req.pontosUsados());
+            Map<String, Object> view = reservaView(reserva);
+            view.put("previaPontos", hotel.previaPontos(reserva));
+            return ResponseEntity.status(HttpStatus.CREATED).body(view);
+        } catch (HotelService.QuartoOcupadoException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "erro", e.getMessage(), "quarto", e.getQuarto(),
+                    "quartoSugerido", e.getAlternativo()));
+        }
+    }
+
+    @GetMapping("/reservas/{id}")
+    public ResponseEntity<?> buscarReserva(@PathVariable String id) {
+        return hotel.buscarReserva(id)
+                .map(r -> ResponseEntity.ok(reservaView(r)))
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @PostMapping("/reservas/{id}/cancelar")
+    public ResponseEntity<?> cancelarReserva(@PathVariable String id) {
+        return ResponseEntity.ok(reservaView(hotel.cancelarReserva(id)));
+    }
+
+    public record PagamentoCartaoReq(String numeroCartao, int parcelas, Boolean salvarCartao, Long cartaoSalvoId) {}
+
+    @PostMapping("/reservas/{id}/pagamento-cartao")
+    public ResponseEntity<?> pagarCartao(@PathVariable String id,
+                                         @RequestBody PagamentoCartaoReq req) {
+        Reserva reserva;
+        if (req.cartaoSalvoId() != null) {
+            reserva = hotel.pagarComCartaoSalvo(id, req.cartaoSalvoId(), req.parcelas());
+        } else {
+            reserva = hotel.pagarCartao(id, req.numeroCartao(), req.parcelas(), req.salvarCartao());
+        }
+        if (reserva.getStatus() == Reserva.Status.CHECKIN_BLOQUEADO) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(reservaView(reserva));
+        }
+        return ResponseEntity.ok(reservaView(reserva));
+    }
+
+    @PostMapping("/reservas/{id}/pagamento-pix")
+    public Map<String, Object> gerarPix(@PathVariable String id) {
+        return reservaView(hotel.gerarPix(id));
+    }
+
+    @PostMapping("/reservas/{id}/simular-pix-pago")
+    public Map<String, Object> simularPixPago(@PathVariable String id) {
+        return reservaView(hotel.simularPixPago(id));
+    }
+
+    // ---- check-in online / chave digital / check-out digital ---------------
+
+    public record CheckinOnlineReq(String nomeCompleto, String documento, String documentoTipo,
+                                   LocalDate dataNascimento, String telefone, String endereco,
+                                   List<String> acompanhantes, String horaChegadaPrevista,
+                                   String pedidosEspeciais, boolean aceitouTermos) {}
+
+    @PostMapping("/reservas/{id}/checkin-online")
+    public ResponseEntity<?> checkinOnline(@PathVariable String id, @RequestBody CheckinOnlineReq req) {
+        HotelService.CheckinResult resultado = hotel.checkinOnline(id, req.nomeCompleto(), req.documento(),
+                req.documentoTipo(), req.dataNascimento(), req.telefone(), req.endereco(),
+                req.acompanhantes(), req.horaChegadaPrevista(), req.pedidosEspeciais(), req.aceitouTermos());
+        Map<String, Object> view = reservaView(resultado.reserva());
+        view.put("pontosGanhos", resultado.pontosGanhos());
+        view.put("mensagem", resultado.mensagem());
+        return ResponseEntity.ok(view);
+    }
+
+    @PostMapping("/reservas/{id}/liberar-chave")
+    public ResponseEntity<?> liberarChave(@PathVariable String id) {
+        return ResponseEntity.ok(reservaView(hotel.liberarChave(id)));
+    }
+
+    @PostMapping("/reservas/{id}/checkin")
+    public Map<String, Object> checkin(@PathVariable String id) {
+        return reservaView(hotel.checkin(id));
+    }
+
+    public record CheckoutDigitalReq(String meioPagamento, String numeroCartao, Long cartaoSalvoId,
+                                     boolean lateCheckout, Integer avaliacaoNota,
+                                     String avaliacaoComentario) {}
+
+    @PostMapping("/reservas/{id}/checkout-digital")
+    public ResponseEntity<?> checkoutDigital(@PathVariable String id, @RequestBody CheckoutDigitalReq req) {
+        HotelService.CheckoutResult resultado = hotel.checkoutDigital(id,
+                req.meioPagamento() == null ? "CARTAO" : req.meioPagamento(),
+                req.numeroCartao(), req.cartaoSalvoId(), req.lateCheckout(),
+                req.avaliacaoNota(), req.avaliacaoComentario());
+        Map<String, Object> view = reservaView(resultado.reserva());
+        view.put("recibo", resultado.recibo());
+        view.put("saldoPago", resultado.saldoPago());
+        view.put("pontosComplemento", resultado.pontosComplemento());
+        return ResponseEntity.ok(view);
+    }
+
+    @PostMapping("/reservas/{id}/checkout")
+    public Map<String, Object> checkout(@PathVariable String id) {
+        return reservaView(hotel.checkout(id));
+    }
+
+    // ---- hóspede: extrato ao vivo, pedidos e ficar mais dias ----
+
+    @GetMapping("/hospede/{id}/extrato")
+    public ResponseEntity<?> extrato(@PathVariable String id) {
+        return hotel.buscarReserva(id).map(r -> ResponseEntity.ok(extratoView(r)))
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/reservas/{id}/extrato")
+    public ResponseEntity<?> extratoReserva(@PathVariable String id) {
+        return extrato(id);
+    }
+
+    public record ConsumoReq(String descricao, BigDecimal valor) {}
+
+    @PostMapping("/hospede/{id}/consumo")
+    public Map<String, Object> lancarConsumo(@PathVariable String id, @RequestBody ConsumoReq req) {
+        return reservaView(hotel.lancarConsumo(id, req.descricao(), req.valor()));
+    }
+
+    public record PedidoReq(String item, int quantidade) {}
+
+    @PostMapping("/reservas/{id}/pedido")
+    public ResponseEntity<?> pedirNoQuarto(@PathVariable String id, @RequestBody PedidoReq req) {
+        return ResponseEntity.ok(reservaView(hotel.pedirNoQuarto(id, req.item(), req.quantidade())));
+    }
+
+    public record FicarMaisDiasReq(int dias, Integer aceitarTrocaPara) {}
+
+    @PostMapping("/hospede/{id}/ficar-mais-dias")
+    public ResponseEntity<?> ficarMaisDias(@PathVariable String id,
+                                           @RequestBody FicarMaisDiasReq req) {
+        HotelService.ExtensaoResult resultado =
+                hotel.ficarMaisDias(id, req.dias(), req.aceitarTrocaPara());
+        return ResponseEntity.ok(Map.of(
+                "conflito", resultado.conflito(),
+                "mensagem", resultado.mensagem(),
+                "quartoSugerido", resultado.quartoSugerido() == null ? 0 : resultado.quartoSugerido(),
+                "reserva", reservaView(resultado.reserva())));
+    }
+
+    // ---- equipe ----
+    @GetMapping("/equipe/painel")
+    public Map<String, Object> painel(@RequestParam(defaultValue = "recepcao") String perfil) {
+        boolean camareira = "camareira".equalsIgnoreCase(perfil);
+        List<Map<String, Object>> linhas = hotel.listarReservas().stream().map(r -> {
+            Map<String, Object> linha = new LinkedHashMap<>();
+            linha.put("reservaId", r.getId());
+            linha.put("hospede", r.getHospedeNome());
+            linha.put("quarto", r.getQuartoNumero());
+            linha.put("checkin", r.getCheckin().toString());
+            linha.put("checkout", r.getCheckout().toString());
+            linha.put("status", r.getStatus().name());
+            linha.put("pago", r.isPago());
+            // Camareira: sem acesso a valores financeiros (regra do quadro).
+            if (!camareira) {
+                linha.put("total", r.totalGeral());
+                linha.put("pagoCom", r.getPagoCom() == null ? "" : r.getPagoCom());
+            }
+            return linha;
+        }).toList();
+        return Map.of(
+                "perfil", perfil,
+                "reservas", linhas,
+                "alertas", hotel.listarAlertas().stream()
+                        .filter(a -> camareira ? "camareira".equals(a.para())
+                                : "mensageiro".equalsIgnoreCase(perfil) ? "mensageiro".equals(a.para()) : true)
+                        .toList(),
+                "legenda", "Verde = pago | Vermelho = devendo / bloqueado");
+    }
+
+    @GetMapping("/equipe/alertas")
+    public List<Alerta> alertas() {
+        return hotel.listarAlertas();
+    }
+
+    /** Chegadas de hoje (recepção): quem chega, com check-in feito ou não. */
+    @GetMapping("/equipe/chegadas-hoje")
+    public ResponseEntity<?> chegadasHoje(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        exigirEquipe(token);
+        return ResponseEntity.ok(hotel.chegadasHoje());
+    }
+
+    /** Saídas de hoje (recepção): quem sai, com check-out feito ou não. */
+    @GetMapping("/equipe/saidas-hoje")
+    public ResponseEntity<?> saidasHoje(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        exigirEquipe(token);
+        return ResponseEntity.ok(hotel.saidasHoje());
+    }
+
+    // ---- painel administrativo (só liderança) ------------------------------
+
+    @GetMapping("/admin/painel")
+    public ResponseEntity<?> painelAdmin(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLideranca(token);
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> doc = JSON.readValue(hotel.painelAdmin(u.cargo()), Map.class);
+            return ResponseEntity.ok(doc);
+        } catch (JsonProcessingException e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("erro", "Não consegui ler o painel administrativo."));
+        }
+    }
+
+    public record SalvarPainelReq(String conteudoJson) {}
+
+    @PutMapping("/admin/painel")
+    public ResponseEntity<?> salvarPainelAdmin(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                               @RequestBody SalvarPainelReq req) {
+        Usuario u = exigirLideranca(token);
+        hotel.salvarPainelAdmin(u.cargo(), req.conteudoJson());
+        return ResponseEntity.ok(Map.of("status", "ok", "mensagem", "Painel salvo no banco."));
+    }
+
+    @PostMapping("/admin/quartos")
+    public ResponseEntity<?> criarQuarto(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                         @RequestBody Quarto quarto) {
+        Usuario u = exigirEquipe(token);
+        return ResponseEntity.status(HttpStatus.CREATED).body(hotel.criarQuarto(u.cargo(), quarto));
+    }
+
+    @PutMapping("/admin/quartos/{numero}")
+    public ResponseEntity<?> atualizarQuarto(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                            @PathVariable int numero, @RequestBody Quarto dados) {
+        Usuario u = exigirEquipe(token);
+        return ResponseEntity.ok(hotel.atualizarQuarto(u.cargo(), numero, dados));
+    }
+
+    @DeleteMapping("/admin/quartos/{numero}")
+    public ResponseEntity<?> removerQuarto(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                           @PathVariable int numero) {
+        Usuario u = exigirEquipe(token);
+        hotel.removerQuarto(u.cargo(), numero);
+        return ResponseEntity.ok(Map.of("status", "ok"));
+    }
+
+    // ---- webhook Mercado Pago (modo real) ----
+    @PostMapping("/webhooks/mercadopago")
+    public Map<String, String> webhookMercadoPago(@RequestBody Map<String, Object> corpo) {
+        Object ref = corpo.get("external_reference");
+        if (ref != null) {
+            hotel.confirmarPagamentoWebhook(ref.toString());
+        }
+        return Map.of("status", "ok");
+    }
+
+    // ---- visões ------------------------------------------------------------
+
+    /** Visão pública da reserva (nunca expõe número de cartão — nem guardamos). */
+    private Map<String, Object> reservaView(Reserva r) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", r.getId());
+        view.put("hospedeId", r.getHospedeId());
+        view.put("contaEmail", r.getContaEmail() == null ? "" : r.getContaEmail());
+        view.put("quartoNumero", r.getQuartoNumero());
+        view.put("hospedeNome", r.getHospedeNome());
+        view.put("checkin", r.getCheckin().toString());
+        view.put("checkout", r.getCheckout().toString());
+        view.put("diarias", r.diarias());
+        view.put("diaria", r.getDiaria());
+        view.put("totalDiarias", r.totalDiarias());
+        view.put("plano", r.getPlano());
+        view.put("descontoPlano", r.getDescontoPlano());
+        view.put("descontoPontos", r.getDescontoPontos());
+        view.put("pontosUsados", r.getPontosUsados());
+        view.put("subtotalDiarias", r.subtotalDiarias());
+        view.put("taxaServico", r.taxaServico());
+        view.put("totalAPagar", r.totalAPagar());
+        view.put("valorPago", r.getValorPago());
+        view.put("saldoRestante", r.saldoRestante());
+        view.put("totalConsumos", r.totalConsumos());
+        view.put("totalGeral", r.totalGeral());
+        view.put("status", r.getStatus().name());
+        view.put("travaExpiraEm", r.getTravaExpiraEm() == null ? "" : r.getTravaExpiraEm().toString());
+        view.put("pixExpiraEm", r.getPixExpiraEm() == null ? "" : r.getPixExpiraEm().toString());
+        view.put("pixCopiaCola", r.getPixCopiaCola() == null ? "" : r.getPixCopiaCola());
+        view.put("chaveDigital", r.getChaveDigital() == null ? "" : r.getChaveDigital());
+        view.put("chaveLiberada", r.isChaveLiberada());
+        view.put("chaveLiberadaEm", r.getChaveLiberadaEm() == null ? "" : r.getChaveLiberadaEm().toString());
+        view.put("pagoCom", r.getPagoCom() == null ? "" : r.getPagoCom());
+        view.put("motivoBloqueio", r.getMotivoBloqueio() == null ? "" : r.getMotivoBloqueio());
+        view.put("checkinFeito", r.isCheckinFeito());
+        view.put("documento", r.getDocumento() == null ? "" : r.getDocumento());
+        view.put("documentoTipo", r.getDocumentoTipo() == null ? "" : r.getDocumentoTipo());
+        view.put("checkoutFeito", r.isCheckoutFeito());
+        view.put("reciboNumero", r.getReciboNumero() == null ? "" : r.getReciboNumero());
+        view.put("lateCheckout", r.isLateCheckout());
+        view.put("avaliacaoNota", r.getAvaliacaoNota() == null ? 0 : r.getAvaliacaoNota());
+        view.put("pontosCreditadosBase", r.getPontosCreditadosBase());
+        view.put("pontosCreditadosConsumo", r.getPontosCreditadosConsumo());
+        view.put("consumos", r.getConsumos());
+        return view;
+    }
+
+    /** Extrato ao vivo: linhas com preço unitário, quantidade e total da linha. */
+    private Map<String, Object> extratoView(Reserva r) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("reservaId", r.getId());
+        view.put("hospede", r.getHospedeNome());
+        view.put("quarto", r.getQuartoNumero());
+        view.put("totalDiarias", r.totalDiarias());
+        view.put("descontoPlano", r.getDescontoPlano());
+        view.put("descontoPontos", r.getDescontoPontos());
+        view.put("taxaServico", r.taxaServico());
+        view.put("totalAPagar", r.totalAPagar());
+        view.put("valorPago", r.getValorPago());
+        view.put("saldoRestante", r.saldoRestante());
+        view.put("consumos", r.getConsumos().stream().map(c -> Map.of(
+                "descricao", c.getDescricao(),
+                "precoUnitario", c.getPrecoUnitario(),
+                "quantidade", c.getQuantidade(),
+                "valor", c.valor(),
+                "quando", c.getQuando() == null ? "" : c.getQuando().toString())).toList());
+        view.put("totalConsumos", r.totalConsumos());
+        view.put("totalGeral", r.totalGeral());
+        view.put("status", r.getStatus().name());
+        view.put("chaveDigital", r.getChaveDigital() == null ? "" : r.getChaveDigital());
+        view.put("chaveLiberada", r.isChaveLiberada());
+        return view;
+    }
+
+    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
+    public ResponseEntity<Map<String, String>> errosDeRegra(RuntimeException e) {
+        HttpStatus status = e instanceof IllegalStateException
+                ? HttpStatus.CONFLICT : HttpStatus.BAD_REQUEST;
+        return ResponseEntity.status(status).body(Map.of("erro", e.getMessage()));
+    }
+}

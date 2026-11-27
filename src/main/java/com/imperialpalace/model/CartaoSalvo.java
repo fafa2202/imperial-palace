@@ -1,0 +1,63 @@
+package com.imperialpalace.model;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+import java.time.Instant;
+
+/**
+ * Cartão salvo do hóspede. Guarda SÓ bandeira, últimos 4 dígitos, nome do
+ * titular e validade — nunca o número completo nem o CVV.
+ */
+@Entity
+@Table(name = "cartoes_salvos")
+public class CartaoSalvo {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String contaEmail;
+
+    /** Visa, Mastercard, Amex... */
+    private String bandeira;
+
+    private String ultimos4;
+
+    private String nomeTitular;
+
+    /** MM/AA. */
+    private String validade;
+
+    private Instant criadoEm;
+
+    public CartaoSalvo() {}
+
+    public CartaoSalvo(String contaEmail, String bandeira, String ultimos4,
+                       String nomeTitular, String validade, Instant criadoEm) {
+        this.contaEmail = contaEmail;
+        this.bandeira = bandeira;
+        this.ultimos4 = ultimos4;
+        this.nomeTitular = nomeTitular;
+        this.validade = validade;
+        this.criadoEm = criadoEm;
+    }
+
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+    public String getContaEmail() { return contaEmail; }
+    public void setContaEmail(String contaEmail) { this.contaEmail = contaEmail; }
+    public String getBandeira() { return bandeira; }
+    public void setBandeira(String bandeira) { this.bandeira = bandeira; }
+    public String getUltimos4() { return ultimos4; }
+    public void setUltimos4(String ultimos4) { this.ultimos4 = ultimos4; }
+    public String getNomeTitular() { return nomeTitular; }
+    public void setNomeTitular(String nomeTitular) { this.nomeTitular = nomeTitular; }
+    public String getValidade() { return validade; }
+    public void setValidade(String validade) { this.validade = validade; }
+    public Instant getCriadoEm() { return criadoEm; }
+    public void setCriadoEm(Instant criadoEm) { this.criadoEm = criadoEm; }
+}
