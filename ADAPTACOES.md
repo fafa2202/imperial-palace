@@ -330,7 +330,44 @@ Pedido do Fabiano (prints): o chat da assistente igual à 2ª imagem.
   (dados da API), com ação para abrir o mapa. As outras 5 perguntas
   não mudaram.
 
-## 11. Como rodar
+## 12. Área administrativa — layout estilo dashboard (01/12/2026)
+
+A área da equipe (depois do login de um cargo) foi redesenhada seguindo
+o layout do painel "Donezo" que o Fabiano mandou de referência, mas com
+as cores do próprio site (azul-marinho e dourado) — nada do verde vivo
+da referência.
+
+- **Estrutura (igual à referência):** barra lateral com logo, usuário,
+  MENU (as 6 abas, com ícones; a aba ativa tem fundo claro e barra
+  dourada à esquerda) e GERAL ("Voltar ao site"), com o cartão escuro
+  de ocupação no rodapé; barra do topo com busca, envelope (abre os
+  alertas), sino com bolinha de não lidas e o usuário com nome e e-mail;
+  título da aba + subtítulo com o botão de ação à direita.
+- **Visão geral (dashboard):** 5 cartões de indicadores (o primeiro,
+  Ocupação, preenchido em azul-marinho), gráfico de barras "Receita e
+  lucro por mês" (dados do painel), cartão "Chegadas de hoje" (próxima
+  chegada com quarto e hora, botão "Ver chegadas"), "Suas tarefas" (com
+  selo de status), "Equipe" (com avatar de iniciais), rosca de
+  "Ocupação agora" (80%, resto hachurado) e cartão escuro com a
+  contagem ao vivo até o check-in digital das 11h (botões "Chegadas
+  hoje" e "Saídas hoje" abrem a aba de reservas).
+- **Nada de dados, regras, permissões ou textos mudou:** os 5
+  indicadores continuam editáveis e salvos no banco (testado: editar
+  Ocupação para 81% salvou com PUT 200 e voltou a 80%); as 6 abas, o
+  lucro, os gráficos, a gestão de quartos e o acesso por cargo (32
+  cargos) são os mesmos. Os títulos das abas passaram para o cabeçalho
+  da página (os h2 duplicados dentro de cada aba foram removidos).
+- **Correção encontrada na verificação:** no gráfico mensal da aba
+  Financeiro, os valores (R$ 301.200,00 etc.) vazavam 31 px para cima
+  e se sobrepunham ao título do cartão, porque as duas barras de cada
+  mês ficam empilhadas e o conteúdo (181 px) não cabia na altura de
+  150 px do gráfico. A altura passou para 190 px (só CSS, sem mudar
+  nenhum valor).
+- **Mobile:** a barra lateral vira uma faixa horizontal rolável (só
+  logo e abas), os cartões empilham em 1 coluna e não há rolagem
+  horizontal (largura medida: 390 px = viewport).
+
+## 13. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

@@ -38,6 +38,7 @@ export function AdminPanel({
   const [carregando, setCarregando] = useState(true);
   const [busca, setBusca] = useState('');
   const [naoLidas, setNaoLidas] = useState(0);
+  const [chegadas, setChegadas] = useState<Movimento[]>([]);
   const lideranca = !!sessao.ehLideranca;
 
   useEffect(() => {
@@ -51,6 +52,7 @@ export function AdminPanel({
       setCarregando(false);
     });
     getNotificacoes().then((n) => setNaoLidas(n.naoLidas)).catch(() => undefined);
+    chegadasHoje().then(setChegadas).catch(() => undefined);
   }, [lideranca]);
 
   // Busca do topo: salta para a aba certa conforme a palavra.
@@ -90,6 +92,19 @@ export function AdminPanel({
   const despesas = Number(doc?.despesas ?? 238100);
   const lucro = Number(doc?.lucro ?? receita - despesas);
 
+  // Subtítulos dos cartões de indicadores (textos que já existem no painel).
+  const subIndicador: Record<string, string> = {
+    'Ocupação': 'Ocupação-alvo 80%',
+    'Diária média': 'Por noite',
+    'RevPAR': 'Por quarto disponível',
+    'Funcionários': '32 cargos · 8 setores',
+    'Lucro': 'Receita − despesas',
+  };
+  const ocupacaoTxt =
+    indicadores['Ocupação'] ??
+    ((painel?.indicadores as Record<string, string> | undefined)?.['Ocupação'] ?? '80%');
+  const ocupacaoPct = Math.min(100, Math.max(0, parseInt(String(ocupacaoTxt).replace(/\D/g, ''), 10) || 80));
+
   async function salvarDoc(novo: Record<string, unknown>) {
     setDoc(novo);
     try {
@@ -111,26 +126,31 @@ export function AdminPanel({
         <a className="logo" href="#" onClick={(e) => e.preventDefault()}>
           ✦ IMPERIAL <span>PALACE</span>
         </a>
-        <p style={{ fontSize: '.85rem', marginBottom: '1rem' }}>
-          <strong style={{ color: 'var(--navy)' }}>{sessao.nome}</strong>
-          <br />
-          {sessao.cargo} · {sessao.setor ?? ''}
-        </p>
+        <div className="admin-usuario">
+          <span className="admin-avatar" aria-hidden="true">{iniciais(sessao.nome)}</span>
+          <span className="admin-usuario-txt">
+            <b>{sessao.nome}</b>
+            <small>{sessao.cargo}{sessao.setor ? ` · ${sessao.setor}` : ''}</small>
+          </span>
+        </div>
         <p className="admin-secao">Menu</p>
         {abas.map((a) => (
           <button key={a.id} className={aba === a.id ? 'ativo' : ''} onClick={() => setAba(a.id)}>
-            {a.label}
+            <IconeAdmin id={a.id} />
+            <span className="dash-menu-label">{a.label}</span>
+            {a.id === 'alertas' && naoLidas > 0 && <span className="dash-badge">{naoLidas}</span>}
           </button>
         ))}
+        <p className="admin-secao">Geral</p>
+        <button className="voltar" onClick={onVoltar}>
+          <IconeAdmin id="voltar" />
+          {t(lang, 'voltarSite')}
+        </button>
         <div className="admin-ocupacao">
           <small>Ocupação agora</small>
           <b>80%</b>
           <span>Diária média R$ 500 · RevPAR R$ 400</span>
         </div>
-        <p className="admin-secao">Geral</p>
-        <button className="voltar" onClick={onVoltar}>
-          ← {t(lang, 'voltarSite')}
-        </button>
       </aside>
       <main className="admin-conteudo">
         <div className="admin-topo">
@@ -143,68 +163,167 @@ export function AdminPanel({
             />
             <span className="cmd-chip">⌘F</span>
           </div>
+          <button className="admin-sino" aria-label={t(lang, 'alertas')} onClick={() => setAba('alertas')}>
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2" /><path d="M3.5 6.5 12 13l8.5-6.5" /></svg>
+          </button>
           <button className="admin-sino" aria-label={t(lang, 'notificacoes')} onClick={() => setAba('alertas')}>
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
             {naoLidas > 0 && <span className="bolinha">{naoLidas}</span>}
           </button>
-          <span className="admin-avatar" aria-hidden="true">{sessao.nome.split(' ').map((p) => p[0]).slice(0, 2).join('')}</span>
+          <span className="admin-avatar" aria-hidden="true">{iniciais(sessao.nome)}</span>
+          <span className="admin-usuario-topo">
+            <b>{sessao.nome}</b>
+            <small>{sessao.usuario}</small>
+          </span>
+        </div>
+        <div className="admin-cabecalho">
+          <div>
+            <h2>{aba === 'visao' ? String(painel?.titulo ?? t(lang, 'visaoGeral')) : abas.find((a) => a.id === aba)?.label}</h2>
+            {aba === 'visao' && painel?.subtitulo ? <p className="muted">{String(painel.subtitulo)}</p> : null}
+          </div>
+          {aba === 'visao' && lideranca && (
+            <button className="btn btn-gold" onClick={() => doc && salvarDoc(doc)}>
+              {t(lang, 'salvarPainel')}
+            </button>
+          )}
         </div>
         {carregando && <p className="muted">{t(lang, 'carregando')}</p>}
         {erro && <p className="msg erro">{erro}</p>}
 
         {aba === 'visao' && (
           <div>
-            <h2>{String(painel?.titulo ?? 'Painel da equipe')}</h2>
-            <p className="muted">{String(painel?.subtitulo ?? '')}</p>
-            {lideranca ? (
-              <>
-                <div className="indicadores kpis">
-                  {([
+            <div className="dash-kpis">
+              {lideranca
+                ? ([
                     ['Ocupação', 'Ocupação'],
                     ['Diária média', 'Diária média'],
                     ['RevPAR', 'RevPAR'],
                     ['Funcionários', 'Funcionários'],
                     ['Lucro e resultado', 'Lucro'],
-                  ] as const).map(([rotulo, chave]) => (
-                    <div className="indicador" key={chave}>
+                  ] as const).map(([rotulo, chave], i) => (
+                    <div className={`dash-kpi${i === 0 ? ' cheio' : ''}`} key={chave}>
+                      <span className="dash-seta" aria-hidden="true">↗</span>
                       <small>{rotulo}</small>
                       <input
+                        className="dash-valor-input"
                         value={indicadores[chave] ?? ''}
                         onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, [chave]: e.target.value } })}
                         onBlur={(e) => setIndicador(chave, e.target.value)}
+                        aria-label={rotulo}
                       />
+                      <span className="dash-sub">{subIndicador[chave] ?? ''}</span>
+                    </div>
+                  ))
+                : Object.entries((painel?.indicadores ?? {}) as Record<string, string>).map(([k, v], i) => (
+                    <div className={`dash-kpi${i === 0 ? ' cheio' : ''}`} key={k}>
+                      <span className="dash-seta" aria-hidden="true">↗</span>
+                      <small>{k}</small>
+                      <b className="dash-valor">{v}</b>
+                      <span className="dash-sub">{subIndicador[k] ?? ''}</span>
                     </div>
                   ))}
+            </div>
+            {lideranca && (
+              <p className="muted" style={{ marginBottom: '1rem' }}>
+                Os indicadores são editáveis e ficam salvos no banco.
+              </p>
+            )}
+            <div className="dash-grade">
+              {financeiroMensal.length > 0 && (
+                <div className="dash-card">
+                  <h3>Receita e lucro por mês</h3>
+                  <div className="dash-barras">
+                    {financeiroMensal.map((f) => {
+                      const max = Math.max(...financeiroMensal.map((x) => x.receita));
+                      return (
+                        <div className="dash-col" key={f.mes}>
+                          <span className="dash-valor-mes">{BRL(f.receita)}</span>
+                          <div className="dash-par">
+                            <div className="dash-barra rec" style={{ height: `${Math.max(8, (f.receita / max) * 110)}px` }} />
+                            <div className="dash-barra luc" style={{ height: `${Math.max(6, (f.lucro / max) * 110)}px` }} />
+                          </div>
+                          <small>{f.mes}</small>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="muted" style={{ marginTop: '.6rem' }}>
+                    <span style={{ color: '#e9a13b' }}>■</span> Receita ·{' '}
+                    <span style={{ color: '#0c2a3f' }}>■</span> Lucro
+                  </p>
                 </div>
-                <button className="btn btn-gold btn-sm" onClick={() => doc && salvarDoc(doc)}>
-                  {t(lang, 'salvarPainel')}
+              )}
+              <div className="dash-card">
+                <h3>{t(lang, 'chegadasHoje')}</h3>
+                {chegadas.length > 0 ? (
+                  <>
+                    <p style={{ fontSize: '1.05rem', margin: '.5rem 0 .2rem' }}>
+                      <b>{chegadas[0].hospede}</b>
+                    </p>
+                    <p className="muted">
+                      Quarto {chegadas[0].quarto}
+                      {chegadas[0].horaChegada ? ` · Chegada prevista ${chegadas[0].horaChegada}` : ''}
+                    </p>
+                    <p style={{ marginTop: '.5rem' }}>
+                      {chegadas[0].checkinFeito ? (
+                        <span className="badge pago">Check-in feito</span>
+                      ) : (
+                        <span className="badge aguardando">Check-in pendente</span>
+                      )}
+                    </p>
+                  </>
+                ) : (
+                  <p className="muted" style={{ marginTop: '.5rem' }}>Nenhuma chegada hoje.</p>
+                )}
+                <button className="btn btn-gold btn-sm" style={{ marginTop: '1rem' }} onClick={() => setAba('reservas')}>
+                  Ver chegadas
                 </button>
-                <p className="muted" style={{ marginTop: '.4rem' }}>
-                  Os indicadores são editáveis e ficam salvos no banco.
-                </p>
-              </>
-            ) : (
-              <div className="indicadores">
-                {Object.entries((painel?.indicadores ?? {}) as Record<string, string>).map(([k, v]) => (
-                  <div className="indicador" key={k}>
-                    <small>{k}</small>
-                    <b>{v}</b>
+              </div>
+              <div className="dash-card">
+                <h3>Suas tarefas</h3>
+                {tarefas.length === 0 && <p className="muted" style={{ marginTop: '.4rem' }}>Nenhuma tarefa.</p>}
+                {tarefas.slice(0, 5).map((tf, i) => (
+                  <div className="dash-linha" key={i}>
+                    <span className="dash-ponto" aria-hidden="true" />
+                    <span className="dash-txt">
+                      <b>{tf.titulo}</b>
+                      <small>{tf.detalhe}</small>
+                    </span>
+                    <span className={`dash-pill${/pendente/i.test(tf.status) ? ' pendente' : ''}`}>{tf.status}</span>
                   </div>
                 ))}
               </div>
-            )}
-            {tarefas.length > 0 && (
-              <>
-                <h3 style={{ marginTop: '1.2rem' }}>Suas tarefas</h3>
-                {tarefas.map((tf, i) => (
-                  <div className="tarefa" key={i}>
-                    <span className="status">{tf.status}</span>
-                    <b>{tf.titulo}</b>
-                    <small>{tf.detalhe}</small>
+              <div className="dash-card">
+                <h3>{t(lang, 'equipe')}</h3>
+                {lideranca ? (
+                  <>
+                    {equipeDoc.slice(0, 4).map((e, i) => (
+                      <div className="dash-linha" key={i}>
+                        <span className="dash-avatar" aria-hidden="true">{iniciais(e.nome)}</span>
+                        <span className="dash-txt">
+                          <b>{e.nome}</b>
+                          <small>{e.cargo}</small>
+                        </span>
+                        <span className="dash-pill">{e.status}</span>
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  <div className="dash-linha">
+                    <span className="dash-avatar" aria-hidden="true">{iniciais(sessao.nome)}</span>
+                    <span className="dash-txt">
+                      <b>{sessao.nome}</b>
+                      <small>{sessao.cargo}{sessao.setor ? ` · ${sessao.setor}` : ''}</small>
+                    </span>
                   </div>
-                ))}
-              </>
-            )}
+                )}
+                <p className="muted" style={{ marginTop: '.7rem' }}>
+                  32 cargos · 8 setores · cada pessoa vê só o seu painel e responde a um chefe só.
+                </p>
+              </div>
+              <DonutOcupacao valor={ocupacaoPct} />
+              <ContagemCheckin aoIr={() => setAba('reservas')} />
+            </div>
             {painel?.mensagem ? <p style={{ marginTop: '1rem' }}>{String(painel.mensagem)}</p> : null}
           </div>
         )}
@@ -213,7 +332,6 @@ export function AdminPanel({
 
         {aba === 'alertas' && (
           <div>
-            <h2>{t(lang, 'alertas')}</h2>
             <div className="alertas-lado">
               <div>
                 {alertasDoc.length === 0 && <p className="muted">Nenhum alerta automático ainda.</p>}
@@ -228,7 +346,6 @@ export function AdminPanel({
 
         {aba === 'equipe' && lideranca && (
           <div>
-            <h2>{t(lang, 'equipe')}</h2>
             {equipeDoc.map((e, i) => (
               <div className="tarefa" key={i}>
                 <span className="status">{e.status}</span>
@@ -245,7 +362,6 @@ export function AdminPanel({
 
         {aba === 'financeiro' && lideranca && (
           <div>
-            <h2>{t(lang, 'financeiro')}</h2>
             <div className="indicadores kpis-3">
               <div className="indicador">
                 <small>{t(lang, 'receita')}</small>
@@ -312,7 +428,6 @@ export function AdminPanel({
 
         {aba === 'relatorios' && lideranca && (
           <div>
-            <h2>{t(lang, 'relatorios')}</h2>
             <p className="muted">
               Ocupação-alvo 80% · RevPAR R$ 400 · Diária média R$ 500 · 50 funcionários.
             </p>
@@ -328,6 +443,165 @@ export function AdminPanel({
           </div>
         )}
       </main>
+    </div>
+  );
+}
+
+function iniciais(nome: string) {
+  return nome
+    .split(' ')
+    .filter(Boolean)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+}
+
+function IconeAdmin({ id }: { id: string }) {
+  const p = {
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+  };
+  const svg = (children: React.ReactNode) => (
+    <svg width="18" height="18" viewBox="0 0 24 24" {...p} aria-hidden="true">
+      {children}
+    </svg>
+  );
+  switch (id) {
+    case 'visao':
+      return svg(
+        <>
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </>,
+      );
+    case 'reservas':
+      return svg(
+        <>
+          <rect x="3" y="4" width="18" height="17" rx="2" />
+          <path d="M16 2v4M8 2v4M3 9.5h18" />
+        </>,
+      );
+    case 'alertas':
+      return svg(
+        <>
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+          <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+        </>,
+      );
+    case 'equipe':
+      return svg(
+        <>
+          <circle cx="9" cy="8" r="3.4" />
+          <path d="M2.8 20c.8-3.2 3.3-5 6.2-5s5.4 1.8 6.2 5" />
+          <circle cx="17" cy="9" r="2.5" />
+          <path d="M16.2 15.3c2.5.4 4.4 1.9 5 4.2" />
+        </>,
+      );
+    case 'financeiro':
+      return svg(
+        <>
+          <path d="M4 20V11M10 20V5M16 20v-6" />
+          <path d="M2.5 20h19" />
+        </>,
+      );
+    case 'relatorios':
+      return svg(
+        <>
+          <path d="M6 2.5h8l5 5V21.5H6z" />
+          <path d="M14 2.5v5.5h5M9 13h6M9 17h6" />
+        </>,
+      );
+    case 'voltar':
+      return svg(<path d="M15 5l-7 7 7 7" />);
+    default:
+      return null;
+  }
+}
+
+function DonutOcupacao({ valor }: { valor: number }) {
+  const r = 54;
+  const c = 2 * Math.PI * r;
+  const livre = 100 - valor;
+  return (
+    <div className="dash-card">
+      <h3>Ocupação agora</h3>
+      <div className="dash-donut">
+        <svg width="150" height="150" viewBox="0 0 150 150" role="img" aria-label={`Ocupação ${valor}%`}>
+          <defs>
+            <pattern id="dash-hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+              <line x1="0" y1="0" x2="0" y2="7" stroke="#c9d4dc" strokeWidth="2.5" />
+            </pattern>
+          </defs>
+          <circle cx="75" cy="75" r={r} fill="none" stroke="url(#dash-hatch)" strokeWidth="20" />
+          <circle
+            cx="75"
+            cy="75"
+            r={r}
+            fill="none"
+            stroke="var(--navy)"
+            strokeWidth="20"
+            strokeLinecap="round"
+            strokeDasharray={`${(valor / 100) * c} ${c}`}
+            transform="rotate(-90 75 75)"
+          />
+        </svg>
+        <span className="dash-donut-centro">
+          <b>{valor}%</b>
+          <small>Ocupação</small>
+        </span>
+      </div>
+      <p className="dash-legenda">
+        <span>
+          <i style={{ background: 'var(--navy)' }} />
+          Ocupados {valor}%
+        </span>
+        <span>
+          <i style={{ background: '#c9d4dc' }} />
+          Livres {livre}%
+        </span>
+      </p>
+    </div>
+  );
+}
+
+function ContagemCheckin({ aoIr }: { aoIr: () => void }) {
+  const [agora, setAgora] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setAgora(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const alvo = new Date(agora);
+  alvo.setHours(11, 0, 0, 0);
+  let hoje = true;
+  if (alvo.getTime() <= agora) {
+    alvo.setDate(alvo.getDate() + 1);
+    hoje = false;
+  }
+  const diff = Math.max(0, alvo.getTime() - agora);
+  const hh = String(Math.floor(diff / 3600000)).padStart(2, '0');
+  const mm = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
+  const ss = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
+  return (
+    <div className="dash-card dash-tracker">
+      <h3>Próximo check-in digital</h3>
+      <p className="dash-tracker-tempo">
+        {hh}:{mm}:{ss}
+      </p>
+      <p>Chave digital liberada às 11h · {hoje ? 'hoje' : 'amanhã'}</p>
+      <div className="linha">
+        <button className="btn btn-branco btn-sm" onClick={aoIr}>
+          Chegadas hoje
+        </button>
+        <button className="btn btn-branco btn-sm" onClick={aoIr}>
+          Saídas hoje
+        </button>
+      </div>
     </div>
   );
 }
@@ -430,7 +704,6 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
 
   return (
     <div>
-      <h2>{t(lang, 'reservasMovimento')}</h2>
       <div className="tabs">
         {(['recepcao', 'camareira', 'mensageiro'] as const).map((p) => (
           <button key={p} className={`tab${perfil === p ? ' ativo' : ''}`} onClick={() => setPerfil(p)}>

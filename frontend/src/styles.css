@@ -268,17 +268,17 @@ img{display:block;max-width:100%}
 .check-list input{width:18px;height:18px;accent-color:var(--gold)}
 
 /* admin */
-.admin{position:fixed;inset:0;background:var(--bg);z-index:200;display:flex;overflow:hidden}
-.admin-menu{width:250px;min-width:250px;background:#fff;color:var(--ink);display:flex;flex-direction:column;padding:1.2rem .9rem;overflow-y:auto;border-right:1px solid var(--line)}
+.admin{position:fixed;inset:0;background:#eceff1;z-index:200;display:flex;overflow:hidden;padding:14px;gap:14px}
+.admin-menu{width:280px;min-width:280px;background:#fff;color:var(--ink);display:flex;flex-direction:column;padding:1.2rem .9rem;overflow-y:auto;border-radius:22px;box-shadow:0 10px 30px rgba(12,42,63,.08)}
 .admin-menu .logo{margin-bottom:1.4rem;color:var(--navy)}
 .admin-menu .logo span{color:var(--gold)}
 .admin-menu button{display:block;width:100%;text-align:left;background:none;border:none;color:var(--ink);padding:.7rem .8rem;border-radius:10px;cursor:pointer;font-size:.93rem;font-weight:500}
 .admin-menu button.ativo{background:#e7f0e8;color:var(--navy);font-weight:600}
 .admin-menu button:hover{background:#f4f8fa}
-.admin-menu .voltar{margin-top:auto;color:var(--gold2);font-weight:600}
-.admin-conteudo{flex:1;overflow-y:auto;padding:1.6rem 2rem}
+.admin-menu .voltar{color:var(--gold2);font-weight:600}
+.admin-conteudo{flex:1;overflow-y:auto;padding:.4rem .6rem .8rem;min-width:0}
 .admin-conteudo h2{margin-bottom:.3rem}
-.barra-grafico{display:flex;align-items:flex-end;gap:10px;height:150px;margin-top:1rem;padding-top:.5rem}
+.barra-grafico{display:flex;align-items:flex-end;gap:10px;height:190px;margin-top:1rem;padding-top:.5rem}
 .barra-grafico .col{flex:1;display:flex;flex-direction:column;align-items:center;gap:.3rem}
 .barra-grafico .barra{width:100%;max-width:64px;background:var(--gold);border-radius:8px 8px 0 0}
 .barra-grafico .barra.lucro{background:var(--navy)}
@@ -303,12 +303,14 @@ footer a{color:#cfe0d8;text-decoration:none}
   .mapa-grade{grid-template-columns:repeat(2,1fr)}
   .tabela{display:block;overflow-x:auto}
   .campo-row{grid-template-columns:1fr}
-  .admin{flex-direction:column}
-  .admin-menu{width:100%;min-width:0;flex-direction:row;flex-wrap:wrap;align-items:center;padding:.7rem}
-  .admin-menu .logo{margin-bottom:0;margin-right:auto}
-  .admin-menu button{width:auto}
+  .admin{flex-direction:column;padding:8px;gap:8px}
+  .admin-menu{width:100%;min-width:0;flex-direction:row;flex-wrap:nowrap;align-items:center;padding:.6rem .7rem;overflow-x:auto;border-radius:16px}
+  .admin-menu .logo{margin-bottom:0;margin-right:.6rem;flex-shrink:0}
+  .admin-menu .admin-usuario,.admin-menu .admin-secao,.admin-menu .admin-ocupacao{display:none}
+  .admin-menu button{width:auto;white-space:nowrap;flex-shrink:0}
   .admin-menu .voltar{margin-top:0}
-  .admin-conteudo{padding:1rem}
+  .admin-conteudo{padding:.8rem .2rem}
+  .admin-usuario-topo{display:none}
 }
 
 /* ---------- assistente imperial (IA) ---------- */
@@ -614,16 +616,16 @@ footer .fine a{color:rgba(255,255,255,.85);text-decoration:none}
 .galeria-overlay .chip.ativo{background:#fff;color:var(--navy);border-color:#fff}
 
 /* Admin — topo (busca + sino + avatar) e menu. */
-.admin-topo{display:flex;gap:.8rem;align-items:center;margin-bottom:1.4rem}
-.admin-busca{flex:1;display:flex;align-items:center;gap:.5rem;background:#fff;border:1px solid var(--line);border-radius:999px;padding:.45rem .6rem .45rem 1rem}
+.admin-topo{display:flex;gap:.7rem;align-items:center;margin-bottom:1.2rem;background:#fff;border-radius:16px;padding:.55rem .7rem .55rem 1rem;box-shadow:0 4px 16px rgba(12,42,63,.06)}
+.admin-busca{flex:1;display:flex;align-items:center;gap:.5rem;background:#f4f8fa;border:none;border-radius:999px;padding:.45rem .6rem .45rem 1rem}
 .admin-busca input{flex:1;min-width:0;border:none;outline:none;font-size:.95rem;background:transparent}
 .cmd-chip{border:1px solid var(--line);border-radius:6px;padding:.1rem .45rem;font-size:.75rem;color:var(--muted);background:#f4f8fa}
-.admin-sino{position:relative;background:#fff;border:1px solid var(--line);color:var(--navy);border-radius:50%;width:40px;height:40px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.admin-sino{position:relative;background:#f4f8fa;border:none;color:var(--navy);border-radius:50%;width:40px;height:40px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .admin-sino .bolinha{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:999px;background:var(--red);color:#fff;font-size:.68rem;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
 .admin-avatar{width:40px;height:40px;border-radius:50%;background:var(--gold);color:#241a05;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .admin-secao{font-size:.72rem;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);margin:.9rem .8rem .4rem}
 .admin-menu button.ativo{box-shadow:inset 3px 0 0 var(--gold)}
-.admin-ocupacao{background:var(--navy);border:none;border-radius:14px;padding:.9rem;margin:1rem .2rem}
+.admin-ocupacao{background:linear-gradient(135deg,#0e3247,#071e2e);border:none;border-radius:18px;padding:1rem;margin-top:auto}
 .admin-ocupacao small{display:block;color:rgba(255,255,255,.8);font-size:.75rem;text-transform:uppercase;letter-spacing:.1em}
 .admin-ocupacao b{display:block;font-family:'Playfair Display',serif;font-size:1.9rem;color:#fff}
 .admin-ocupacao span{font-size:.8rem;color:rgba(255,255,255,.85)}
@@ -645,4 +647,91 @@ footer .social a{width:auto;height:auto;border:none;border-radius:0;padding:.2re
 }
 @media (max-width:640px){
   .indicadores.kpis{grid-template-columns:1fr 1fr}
+}
+
+/* ---------- admin — layout estilo dashboard (cores do Imperial Palace) ---------- */
+.admin-menu .admin-usuario{display:flex;gap:.7rem;align-items:center;padding:.7rem .8rem;margin-bottom:.4rem;background:#f4f8fa;border-radius:14px}
+.admin-usuario-txt{display:flex;flex-direction:column;min-width:0;line-height:1.25}
+.admin-usuario-txt b{font-size:.92rem;color:var(--navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.admin-usuario-txt small{color:var(--muted);font-size:.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.admin-menu button{display:flex;align-items:center;gap:.65rem;white-space:nowrap}
+.admin-menu button svg{flex-shrink:0}
+.dash-menu-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.admin-menu button .dash-badge{margin-left:auto;background:var(--navy);color:#fff;border-radius:999px;font-size:.72rem;font-weight:700;padding:.12rem .55rem}
+.admin-usuario-topo{display:flex;flex-direction:column;line-height:1.2;text-align:left;min-width:0}
+.admin-usuario-topo b{font-size:.9rem;color:var(--navy);white-space:nowrap}
+.admin-usuario-topo small{color:var(--muted);font-size:.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px}
+.admin-ocupacao b{color:#ffd9a0}
+.admin-ocupacao span{color:rgba(255,255,255,.85)}
+
+.admin-cabecalho{display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;margin:.6rem 0 1.2rem;flex-wrap:wrap}
+.admin-cabecalho h2{margin:0}
+.admin-cabecalho .muted{margin-top:.2rem}
+
+/* cartões de indicadores (primeiro preenchido em azul-marinho) */
+.dash-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1rem;margin-bottom:1rem}
+.dash-kpi{position:relative;background:#fff;border-radius:18px;padding:1.05rem 1.15rem;box-shadow:0 4px 16px rgba(12,42,63,.06);container-type:inline-size;overflow:hidden}
+.dash-kpi small{display:block;color:var(--muted);font-size:.8rem;font-weight:600;margin-bottom:.15rem;padding-right:2rem}
+.dash-kpi .dash-valor{display:block;font-size:clamp(1.05rem,10.5cqw,1.7rem);font-weight:700;color:var(--navy);line-height:1.2;overflow-wrap:anywhere}
+.dash-valor-input{width:100%;border:none;background:transparent;padding:0;font-size:clamp(1.05rem,10.5cqw,1.7rem);font-weight:700;color:var(--navy);line-height:1.2}
+.dash-valor-input:focus{outline:2px solid var(--gold);outline-offset:2px;border-radius:6px}
+.dash-kpi .dash-sub{display:block;font-size:.8rem;color:var(--muted);margin-top:.25rem}
+.dash-seta{position:absolute;top:.85rem;right:.85rem;width:30px;height:30px;border-radius:50%;background:#eef3ee;color:var(--navy);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.95rem}
+.dash-kpi.cheio{background:linear-gradient(135deg,var(--navy),var(--navy3));color:#fff}
+.dash-kpi.cheio small{color:rgba(255,255,255,.78)}
+.dash-kpi.cheio .dash-valor,.dash-kpi.cheio .dash-valor-input{color:#fff}
+.dash-kpi.cheio .dash-sub{color:rgba(255,255,255,.82)}
+.dash-kpi.cheio .dash-seta{background:rgba(255,255,255,.16);color:#fff}
+
+/* grade do painel (gráfico | lembretes | tarefas / equipe | ocupação | check-in) */
+.dash-grade{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:1rem;align-items:start}
+.dash-card{background:#fff;border-radius:18px;padding:1.2rem 1.3rem;box-shadow:0 4px 16px rgba(12,42,63,.06)}
+.dash-card h3{font-size:1.12rem;margin-bottom:.2rem}
+.dash-card>.muted{margin-top:.4rem}
+.dash-barras{display:flex;align-items:flex-end;gap:14px;height:170px;margin-top:.6rem}
+.dash-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:.35rem;min-width:0}
+.dash-valor-mes{font-size:.78rem;font-weight:700;color:var(--navy);white-space:nowrap}
+.dash-par{display:flex;gap:5px;align-items:flex-end;height:110px}
+.dash-barra{width:16px;border-radius:999px}
+.dash-barra.rec{background:var(--gold)}
+.dash-barra.luc{background:var(--navy)}
+.dash-col small{color:var(--muted);font-size:.78rem}
+.dash-linha{display:flex;gap:.7rem;align-items:center;padding:.6rem 0;border-bottom:1px solid #eef2f5}
+.dash-linha:last-child{border-bottom:none}
+.dash-ponto{width:10px;height:10px;border-radius:50%;background:var(--gold);flex-shrink:0}
+.dash-txt{flex:1;min-width:0;display:flex;flex-direction:column}
+.dash-txt b{font-size:.93rem;color:var(--ink)}
+.dash-txt small{color:var(--muted);font-size:.85rem}
+.dash-pill{border-radius:999px;padding:.15rem .6rem;font-size:.75rem;font-weight:700;white-space:nowrap;background:#e7f0e8;color:var(--navy)}
+.dash-pill.pendente{background:var(--gold-soft);color:var(--gold2)}
+.dash-avatar{width:38px;height:38px;border-radius:50%;background:var(--gold);color:#241a05;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:.85rem}
+
+/* rosca de ocupação */
+.dash-donut{position:relative;width:150px;height:150px;margin:.7rem auto .3rem}
+.dash-donut-centro{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.dash-donut-centro b{font-size:1.9rem;color:var(--navy);line-height:1.1}
+.dash-donut-centro small{color:var(--muted);font-size:.85rem}
+.dash-legenda{display:flex;gap:1.1rem;justify-content:center;margin-top:.6rem;font-size:.85rem;color:var(--muted);flex-wrap:wrap}
+.dash-legenda i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:.35rem;vertical-align:-1px}
+
+/* cartão escuro — contagem para o check-in das 11h */
+.dash-tracker{background:linear-gradient(135deg,#0e3247,#071e2e);color:#fff}
+.dash-tracker h3{color:#fff}
+.dash-tracker-tempo{font-size:2.1rem;font-weight:700;font-variant-numeric:tabular-nums;color:#fff;margin:.5rem 0 .1rem}
+.dash-tracker p{color:rgba(255,255,255,.78);font-size:.88rem}
+.dash-tracker .linha{margin-top:.9rem}
+
+@media (max-width:1100px){
+  .dash-grade{grid-template-columns:1fr 1fr}
+}
+@media (max-width:700px){
+  .dash-grade{grid-template-columns:1fr}
+  .admin-cabecalho h2{font-size:1.6rem}
+}
+
+/* ---------- admin — mobile: a barra lateral vira faixa e o usuário some ---------- */
+@media (max-width:860px){
+  .admin-menu .admin-usuario,.admin-menu .admin-secao,.admin-menu .admin-ocupacao{display:none}
+  .admin-usuario-topo{display:none}
+  .admin-topo{flex-wrap:wrap}
 }
