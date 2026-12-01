@@ -50,6 +50,11 @@ export const VIDEO = {
   depMariana: M('depoimento-mariana.mp4'), // Mariana Costa — 10 s, 9:16
   depRicardo: M('depoimento-ricardo.mp4'), // Ricardo Almeida — 10 s, 9:16
   depJuliana: M('depoimento-juliana.mp4'), // Juliana Ferreira — 10 s, 9:16
+  // Pôsteres dos depoimentos (quadro do próprio vídeo, extraído a 1 s).
+  // Arquivos binários: NÃO entram no push; vão no ZIP de mídia.
+  depMarianaPoster: M('depoimento-mariana-poster.jpg'),
+  depRicardoPoster: M('depoimento-ricardo-poster.jpg'),
+  depJulianaPoster: M('depoimento-juliana-poster.jpg'),
 };
 
 export const HERO_FOTO = IMG.img1;
@@ -76,6 +81,7 @@ export interface Testimonial {
   inicial: string;
   texto: string;
   video: string;
+  poster: string;
 }
 
 // Depoimentos — o texto 2/3 (Ricardo Almeida) é VERBATIM do snapshot aria
@@ -92,6 +98,7 @@ export const DEPOIMENTOS: Testimonial[] = [
     local: 'Fortaleza · Suíte Vista Piscina',
     inicial: 'M',
     video: VIDEO.depMariana,
+    poster: VIDEO.depMarianaPoster,
     texto:
       'Escolhi o quarto 402 pelo mapa, de frente para a piscina, e foi exatamente ele que me esperava. A chave no celular às 11h mudou o jogo — nem passei na recepção.',
   },
@@ -100,6 +107,7 @@ export const DEPOIMENTOS: Testimonial[] = [
     local: 'São Paulo · Quarto Deluxe',
     inicial: 'R',
     video: VIDEO.depRicardo,
+    poster: VIDEO.depRicardoPoster,
     texto:
       'O quarto é um capítulo à parte: cama enorme e macia, silêncio total pra dormir e uma vista linda logo ao acordar. Conforto de verdade, daqueles que a gente sente no primeiro minuto.',
   },
@@ -108,6 +116,7 @@ export const DEPOIMENTOS: Testimonial[] = [
     local: 'Belo Horizonte · Suíte Imperial',
     inicial: 'J',
     video: VIDEO.depJuliana,
+    poster: VIDEO.depJulianaPoster,
     texto:
       'Precisei ficar mais dois dias a trabalho e resolvi tudo no app em um minuto. Equipe atenciosa, jantar memorável e a piscina ao pôr do sol é um espetáculo.',
   },

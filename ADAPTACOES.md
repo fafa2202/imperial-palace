@@ -367,7 +367,40 @@ da referência.
   logo e abas), os cartões empilham em 1 coluna e não há rolagem
   horizontal (largura medida: 390 px = viewport).
 
-## 13. Como rodar
+## 13. Depoimentos — layout original em 3 colunas (01/12/2026)
+
+A seção "A vantagem Imperial Palace" foi refeita para o layout do
+original (SISTEMA-SPEC.md §11), conferido na captura de referência:
+3 colunas — texto+passos à esquerda, vídeo GRANDE no centro, cartão
+de citação + "Reserva protegida" à direita — e as 4 regras embaixo.
+
+- **Centro:** o vídeo do hóspede agora é grande (340 px de largura,
+  9:16, autoplay sem som em loop, toque pausa/retoma com ▶) e usa um
+  pôster tirado do próprio vídeo, para nunca ficar a tela escura
+  enquanto carrega.
+- **Direita:** cartão branco de citação com o texto do depoimento, a
+  assinatura (círculo com a inicial, nome, cidade/quarto), 5 estrelas
+  e a navegação "← 2 / 3 →" (botões "Avaliação anterior" e "Próxima
+  avaliação", contador 1/3–3/3, como na spec §11.5). Abaixo, o cartão
+  "Reserva protegida, do início ao fim", sem mudança.
+- **Embaixo:** as 4 regras continuam como estavam.
+- **Leitura da imagem de referência:** a 2ª imagem enviada é uma
+  miniatura de 154×88 px, muito pequena para ler os textos. O que dá
+  para ver nela — e a spec §11 confirma — é: as setas redondas e o
+  contador EXISTEM no original (por isso foram mantidos, com o
+  contador numérico "2 / 3" no lugar das bolinhas), e a fileira de
+  baixo tem 4 cartões com ícone e texto (as 4 regras da spec §11.8),
+  não cartões de hóspedes — a spec diz literalmente que "não há
+  cartões de vídeo separados abaixo do bloco". Não foram criados
+  cartões de hóspedes na parte de baixo por esse motivo.
+- **Arquivos binários — não vão no push:** os 3 pôsteres
+  `frontend/public/media/depoimento-mariana-poster.jpg`,
+  `depoimento-ricardo-poster.jpg` e `depoimento-juliana-poster.jpg`
+  (quadros dos próprios vídeos, extraídos a 1 s). Quem clonar o
+  repositório sem o ZIP de mídia vê o vídeo sem pôster (o vídeo toca
+  normalmente) e, sem os vídeos, o card de texto antigo.
+
+## 14. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

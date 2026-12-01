@@ -580,43 +580,51 @@ export default function App() {
                 ))}
               </ol>
             </div>
-            <div id="avaliacoes">
-              <div className="depo-wrap">
-                <div className="depo-video-card">
-                  {depoSemVideo ? (
-                    <span className="depo-avatar" aria-hidden="true">{depo.inicial}</span>
-                  ) : (
-                    <div className="depo-video-frame">
-                      <video
-                        key={depo.video}
-                        ref={depoVideoRef}
-                        className="depo-video"
-                        src={depo.video}
-                        autoPlay
-                        muted
-                        loop
-                        playsInline
-                        onClick={alternarDepo}
-                        onPlay={() => setDepoTocando(true)}
-                        onPause={() => setDepoTocando(false)}
-                        onError={() => setDepoSemVideo(true)}
-                      />
-                      {!depoTocando && (
-                        <button type="button" className="depo-play" aria-label="Reproduzir vídeo" onClick={alternarDepo}>▶</button>
-                      )}
-                    </div>
-                  )}
-                  <blockquote>&ldquo;{depo.texto}&rdquo;</blockquote>
+            <div className="depo-video-col">
+              {depoSemVideo ? (
+                <div className="depo-video-fallback">
+                  <span className="depo-avatar" aria-hidden="true">{depo.inicial}</span>
                   <p className="quem">{depo.nome}</p>
                   <p className="onde">{depo.local}</p>
                 </div>
+              ) : (
+                <div className="depo-video-frame depo-video-frame--grande">
+                  <video
+                    key={depo.video}
+                    ref={depoVideoRef}
+                    className="depo-video"
+                    src={depo.video}
+                    poster={depo.poster}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    preload="metadata"
+                    onClick={alternarDepo}
+                    onPlay={() => setDepoTocando(true)}
+                    onPause={() => setDepoTocando(false)}
+                    onError={() => setDepoSemVideo(true)}
+                  />
+                  {!depoTocando && (
+                    <button type="button" className="depo-play" aria-label="Reproduzir vídeo" onClick={alternarDepo}>▶</button>
+                  )}
+                </div>
+              )}
+            </div>
+            <div id="avaliacoes">
+              <div className="depo-citacao">
+                <blockquote>&ldquo;{depo.texto}&rdquo;</blockquote>
+                <div className="depo-assinatura">
+                  <span className="depo-avatar" aria-hidden="true">{depo.inicial}</span>
+                  <div>
+                    <p className="quem">{depo.nome}</p>
+                    <p className="onde">{depo.local}</p>
+                  </div>
+                </div>
+                <p className="depo-estrelas" aria-label="5 de 5 estrelas">★★★★★</p>
                 <div className="depo-nav">
                   <button aria-label={t(lang, 'avalAnterior')} onClick={() => setDepoIdx((depoIdx + DEPOIMENTOS.length - 1) % DEPOIMENTOS.length)}>←</button>
-                  <span className="depo-dots">
-                    {DEPOIMENTOS.map((d, i) => (
-                      <button key={d.nome} type="button" aria-label={`Ver depoimento de ${d.nome}`} className={i === depoIdx ? 'ativo' : ''} onClick={() => setDepoIdx(i)} />
-                    ))}
-                  </span>
+                  <span>{depoIdx + 1} / {DEPOIMENTOS.length}</span>
                   <button aria-label={t(lang, 'avalProxima')} onClick={() => setDepoIdx((depoIdx + 1) % DEPOIMENTOS.length)}>→</button>
                 </div>
               </div>
