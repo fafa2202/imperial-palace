@@ -233,7 +233,65 @@ Verificado com o projeto rodando e prints do cartão do quarto
 (desktop e celular), hero, mapa, planos, rodapé, modal de login e
 painel admin — todas as linhas legíveis.
 
-## 8. Como rodar
+## 8. Fonte dos números — simples, do sistema (01/12/2026)
+
+Pedido do Fabiano: "arrume as fontes dos numeros, para uma fonte
+que de para ter um simplicidade em visualizar".
+
+- **Todos os números do site** (preços, totais, números dos quartos,
+  datas, estatísticas do painel admin, selos) agora usam a fonte
+  simples do sistema do aparelho — `system-ui, -apple-system,
+  "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` — sem
+  baixar nenhum arquivo novo de fonte.
+- **Como foi feito (só CSS):** três regras `@font-face` com a mesma
+  família (`Poppins` e `Playfair Display`, normal e itálico) mas com
+  `unicode-range` só para dígitos e pontuação numérica
+  (`0-9 , . % × − + / – — ²`). O navegador usa a fonte do sistema
+  nesses caracteres e mantém Playfair nos títulos e Poppins no texto.
+  Declaradas depois das faces originais para vencerem no empate.
+  Além disso, `body` ganhou `font-variant-numeric: tabular-nums`
+  (dígitos alinhados em colunas de preços) e existe a classe
+  utilitária `.num` com a mesma pilha.
+- **Nada mais mudou:** nenhum texto, valor, ordem, cor ou layout.
+
+## 9. Chat da assistente — igual ao modal original (01/12/2026)
+
+Pedido do Fabiano (prints): o chat da assistente igual à 2ª imagem.
+
+- **Cabeçalho:** foto num pequeno quadro retangular dourado, título
+  "Assistente Imperial", subtítulo "Recepcionista virtual · online"
+  (antes só "online" com o ponto verde) e DOIS botões à direita:
+  atualizar (↺, reinicia a conversa) e fechar (✕). O botão de
+  atualizar agora aparece sempre (antes só depois da primeira
+  mensagem) e o ponto verde de online passou para o canto da foto.
+- **Tela de boas-vindas:** a figura agora fica EM PÉ, de corpo
+  inteiro, sobre a saudação — sem o retrato redondo e sem o título
+  "Assistente Imperial" embaixo (o original não tem esse título).
+- **Saudação (exata):** "Olá! Sou a recepcionista virtual do
+  Imperial Palace. Posso te ajudar com quartos livres, preços,
+  reservas, check-in, planos e o Clube Imperial. O que você quer
+  saber?" — em PT e traduzida nos outros 4 idiomas.
+- **Sugestões:** título "TOQUE PARA PERGUNTAR" (antes "PERGUNTAS
+  FREQUENTES") e botões em coluna única, de largura total, cada um
+  com um círculo dourado com ícone à esquerda. As 6 perguntas são
+  as mesmas.
+- **Entrada:** placeholder "Escreva sua pergunta…" (antes "Digite
+  sua mensagem…").
+- **Nada mais mudou:** as respostas continuam com os dados reais do
+  hotel, efeito de digitação, bolhas azul-marinho e cartões brancos.
+- **A figura de corpo inteiro** (`frontend/public/assistente-corpo-inteiro.png`)
+  foi gerada a partir da `assistente.png` (mesma personagem, só de
+  cintura para cima): mesmo rosto, cabelo, blazer rosa, gravata de
+  cetim, crachá dourado, mãos juntas, saia rosa, pernas e sapatos —
+  conferida lado a lado com o print original. O fundo branco da
+  geração foi recortado para transparente. **É arquivo binário: não
+  vai no push para o GitHub** (a ferramenta só aceita texto) — quem
+  clonar o repo precisa copiar esse arquivo para
+  `frontend/public/` (ele está no ZIP de mídia) ou o modal volta a
+  usar a `assistente.png` de cintura para cima. O botão flutuante no
+  canto da tela continua usando a `assistente.png` original.
+
+## 10. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

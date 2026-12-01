@@ -28,6 +28,7 @@ interface AssistenteProps {
 }
 
 const FOTO = `${import.meta.env.BASE_URL}assistente.png`;
+const FOTO_CORPO_INTEIRO = `${import.meta.env.BASE_URL}assistente-corpo-inteiro.png`;
 
 const SUGESTOES: { chave: string; icone: string }[] = [
   { chave: 'iaSug1', icone: 'cama' },
@@ -324,30 +325,30 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       {aberto && (
         <div className="ia-janela" role="dialog" aria-label={t(lang, 'iaNome')}>
           <header className="ia-cabecalho">
-            <img src={FOTO} alt={t(lang, 'iaNome')} />
+            <span className="ia-foto">
+              <img src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} />
+              <span className="ia-foto-online" aria-hidden="true" />
+            </span>
             <div>
               <div className="ia-nome">{t(lang, 'iaNome')}</div>
-              <div className="ia-status"><span className="ia-ponto" />{t(lang, 'iaOnline')}</div>
+              <div className="ia-status">{t(lang, 'iaSubtitulo')}</div>
             </div>
             <div className="ia-acoes">
-              {msgs.length > 0 && (
-                <button
-                  type="button"
-                  aria-label={t(lang, 'iaNovaConversa')}
-                  title={t(lang, 'iaNovaConversa')}
-                  onClick={() => setMsgs([])}
-                >
-                  ↺
-                </button>
-              )}
+              <button
+                type="button"
+                aria-label={t(lang, 'iaNovaConversa')}
+                title={t(lang, 'iaNovaConversa')}
+                onClick={() => setMsgs([])}
+              >
+                ↺
+              </button>
               <button type="button" aria-label={t(lang, 'iaFecharChat')} onClick={() => setAberto(false)}>✕</button>
             </div>
           </header>
 
           {msgs.length === 0 ? (
             <div className="ia-boasvindas">
-              <img src={FOTO} alt={t(lang, 'iaNome')} />
-              <h3>{t(lang, 'iaNome')}</h3>
+              <img className="ia-figura" src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} />
               <p>{saudacao}</p>
               <p className="ia-sug-titulo">{t(lang, 'iaSugTitulo')}</p>
               <div className="ia-sugestoes">
