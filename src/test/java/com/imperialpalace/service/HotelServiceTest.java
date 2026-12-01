@@ -72,7 +72,7 @@ class HotelServiceTest {
         hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
         assertEquals(Reserva.Status.PAGA, reserva.getStatus());
 
-        // A reserva futura semeada ocupa o 402 de hoje+3 a hoje+5.
+        // A reserva fixa semeada ocupa o 402 de 15/11 a 18/11/2026.
         // Pedir +2 dias iria até hoje+4 → conflito.
         HotelService.ExtensaoResult resultado = hotel.ficarMaisDias(reserva.getId(), 2, null);
 
@@ -94,7 +94,7 @@ class HotelServiceTest {
 
     @Test
     void conflitoNaReservaDo402_sugere405MesmaCategoriaEMesmoAndar() {
-        // A reserva semeada ocupa o 402 de hoje+3 a hoje+5.
+        // A reserva semeada ocupa o 402 de 15/11 a 18/11/2026.
         LocalDate dia = DIA.plusDays(3);
         HotelService.QuartoOcupadoException erro = org.junit.jupiter.api.Assertions.assertThrows(
                 HotelService.QuartoOcupadoException.class,
@@ -234,7 +234,7 @@ class HotelServiceTest {
 
     @Test
     void mapaMostraReservaChegaDaProximaReservaFutura() {
-        // A reserva semeada ocupa o 402 de hoje+3 a hoje+5.
+        // A reserva semeada ocupa o 402 de 15/11 a 18/11/2026.
         var mapa = hotel.mapaQuartos();
         var q402 = mapa.stream().filter(m -> (int) m.get("numero") == 402).findFirst().orElseThrow();
         var q403 = mapa.stream().filter(m -> (int) m.get("numero") == 403).findFirst().orElseThrow();

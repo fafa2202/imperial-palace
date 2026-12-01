@@ -27,8 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * - plano + pontos combinados no desconto.
  *
  * Relógio fixo: 12/11/2026 (novembro — mês do aniversário nos testes de dobro).
- * Nota: os testes usam o 404 como "quarto livre" porque o 401 nasce
- * ocupado no seed (como no snapshot da auditoria 2026-11-26).
+ * Nota: os testes usam o 406 como "quarto livre" de R$ 500/noite porque o
+ * 401 nasce ocupado no seed (como no snapshot da auditoria 2026-11-26) e o
+ * 404 é Suíte Imperial (R$ 1.250) desde a correção dos tipos de quarto.
  */
 @SpringBootTest
 @Transactional
@@ -81,8 +82,8 @@ class ClubeImperialTest {
     @Test
     void consumoComplementoNoCheckoutSemContarDuasVezes() {
         Conta conta = novaConta("clube2@email.com", "Clube Dois");
-        // 401 × 1 noite: 500 + taxa 50 = 550 pagos → 550 pontos no check-in (Bronze ×1).
-        Reserva reserva = reservaPaga(conta.getEmail(), 404, DIA, DIA.plusDays(1), null, 0);
+        // 406 × 1 noite: 500 + taxa 50 = 550 pagos → 550 pontos no check-in (Bronze ×1).
+        Reserva reserva = reservaPaga(conta.getEmail(), 406, DIA, DIA.plusDays(1), null, 0);
         checkin(reserva.getId());
         assertEquals(550, contas.findById(conta.getEmail()).orElseThrow().getPontos());
 
@@ -102,7 +103,7 @@ class ClubeImperialTest {
     @Test
     void estornoSeCancelarDepoisDoCheckin() {
         Conta conta = novaConta("clube3@email.com", "Clube Três");
-        Reserva reserva = reservaPaga(conta.getEmail(), 404, DIA, DIA.plusDays(1), null, 0);
+        Reserva reserva = reservaPaga(conta.getEmail(), 406, DIA, DIA.plusDays(1), null, 0);
         checkin(reserva.getId());
         assertEquals(550, contas.findById(conta.getEmail()).orElseThrow().getPontos());
 
@@ -118,7 +119,7 @@ class ClubeImperialTest {
         // Conta com aniversário em novembro — mesmo mês do relógio fixo.
         auth.cadastroCliente("Aniversariante", "niver@email.com", "senha123",
                 LocalDate.of(1990, 11, 20), null);
-        Reserva reserva = reservaPaga("niver@email.com", 404, DIA, DIA.plusDays(1), null, 0);
+        Reserva reserva = reservaPaga("niver@email.com", 406, DIA, DIA.plusDays(1), null, 0);
         HotelService.CheckinResult resultado = hotel.checkinOnline(reserva.getId(),
                 "Aniversariante", "52998224725", "CPF", LocalDate.of(1990, 11, 20),
                 null, null, List.of(), "14h", null, true);

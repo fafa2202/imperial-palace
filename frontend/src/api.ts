@@ -33,8 +33,10 @@ export interface QuartoMapa extends Quarto {
   ocupado: boolean;
   ocupadoAte: string;
   avisoOcupado: string;
-  /** Próxima reserva futura (ISO, '' se nenhuma) — selo "Reserva chega dd/mm". */
+  /** Próxima reserva (ISO, '' se nenhuma) — selo "Reserva chega dd/mm". */
   reservaChega: string;
+  /** Check-out dessa reserva (ISO, '' se nenhuma) — fim da janela de conflito. */
+  reservaAte: string;
 }
 
 export interface Consumo {

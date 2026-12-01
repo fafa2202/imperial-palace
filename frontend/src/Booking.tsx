@@ -138,9 +138,9 @@ export function BookingModal({
                   <small>{q.vista}</small>
                   <small>{BRL(q.diaria)}/noite</small>
                   {q.ocupado
-                    ? <small>{t(lang, 'quartoOcupado')}</small>
+                    ? <small><span className="pill-ocupado">{t(lang, 'legendaOcupado')}</span></small>
                     : q.reservaChega
-                      ? <small>{t(lang, 'reservaChega')} {q.reservaChega.split('-').slice(1).reverse().join('/')}</small>
+                      ? <small><span className="pill-chega">{t(lang, 'reservaChega')} {q.reservaChega.split('-').slice(1).reverse().join('/')}</span></small>
                       : <small>{t(lang, 'livre')}</small>}
                 </button>
                 {q.ocupado ? (

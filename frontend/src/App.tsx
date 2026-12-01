@@ -170,9 +170,13 @@ export default function App() {
   const totalDiarias = detalhe ? detalhe.diaria * noites : 0;
   const taxa = totalDiarias * 0.1;
   const total = totalDiarias + taxa;
-  // Conflito do 402: reserva futura semeada (hoje+3 → hoje+5) — mesmas datas do mock.
+  // Conflito do 402: reserva fixa semeada de 15/11 a 18/11/2026 — as datas
+  // vêm do mapa (reservaChega/reservaAte do 402), não do dia de hoje.
+  // Uma estadia de 03/12 a 05/12 não conflita (como no original).
   const conflito402 =
-    quartoSelMapa === 402 && checkin < hojeMais(5) && checkout > hojeMais(3);
+    quartoSelMapa === 402 && detalhe !== undefined
+    && detalhe.reservaChega !== '' && detalhe.reservaAte !== ''
+    && checkin < detalhe.reservaAte && checkout > detalhe.reservaChega;
 
   async function sair() {
     if (sessao) await logout(sessao.token);
@@ -215,6 +219,9 @@ export default function App() {
           )}
         </nav>
         <div className="topo-acoes" style={{ marginLeft: 'auto' }}>
+          <select className="lang-sel" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Idioma">
+            {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+          </select>
           <button
             className="sino"
             aria-label={naoLidas > 0 ? `${t(lang, 'notificacoes')} — ${naoLidas}` : t(lang, 'notificacoes')}
@@ -223,9 +230,6 @@ export default function App() {
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
             {naoLidas > 0 && <span className="bolinha">{naoLidas}</span>}
           </button>
-          <select className="lang-sel" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Idioma">
-            {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
-          </select>
           {sessao ? (
             <>
               <span className="user-chip">
@@ -416,35 +420,37 @@ export default function App() {
                 <span><i className="lg selecionado" />{t(lang, 'legendaSelecionado')}</span>
                 <span><i className="lg limpeza" />{t(lang, 'legendaLimpeza')}</span>
               </div>
-              <div className="mapa-grade">
-                {mapaAndar.map((q) => (
-                  <div key={q.numero}>
-                    <button
-                      type="button"
-                      className={`mapa-quarto${q.ocupado ? ' ocupado' : ''}${quartoSelMapa === q.numero ? ' selecionado' : ''}`}
-                      disabled={q.ocupado}
-                      onClick={() => setQuartoSelMapa(q.numero)}
-                    >
-                      <strong>{q.numero}</strong>
-                      <small>{q.tipo}</small>
-                      <small>{BRL(q.diaria)}/noite</small>
-                      {q.ocupado
-                        ? <small>{t(lang, 'quartoOcupado')}</small>
-                        : q.reservaChega
-                          ? <small>{t(lang, 'reservaChega')} {fmtData(q.reservaChega)}</small>
-                          : <small>{t(lang, 'livre')}</small>}
-                    </button>
-                    {q.ocupado && (
-                      <div className="aviso-ocupado">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
-                        {t(lang, 'quartoOcupado')}
-                      </div>
-                    )}
-                  </div>
-                ))}
+              <div className="mapa-card">
+                <div className="poolband">{t(lang, 'piscinaBand')}</div>
+                <div className="mapa-grade">
+                  {mapaAndar.map((q) => (
+                    <div key={q.numero}>
+                      <button
+                        type="button"
+                        className={`mapa-quarto${q.ocupado ? ' ocupado' : ''}${quartoSelMapa === q.numero ? ' selecionado' : ''}`}
+                        disabled={q.ocupado}
+                        onClick={() => setQuartoSelMapa(q.numero)}
+                      >
+                        <strong>{q.numero}</strong>
+                        <small>{q.tipo}</small>
+                        <small>{BRL(q.diaria)}/noite</small>
+                        {q.ocupado
+                          ? <small><span className="pill-ocupado">{t(lang, 'legendaOcupado')}</span></small>
+                          : q.reservaChega
+                            ? <small><span className="pill-chega">{t(lang, 'reservaChega')} {fmtData(q.reservaChega)}</span></small>
+                            : <small>{t(lang, 'livre')}</small>}
+                      </button>
+                      {q.ocupado && (
+                        <div className="aviso-ocupado">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
+                          {t(lang, 'quartoOcupado')}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="poolband">{t(lang, 'piscinaBand')}</div>
-              <p className="mapa-nota">{t(lang, 'mapaNota').replace(/15[./]11\.?/, fmtData(hojeMais(3)))}</p>
+              <p className="mapa-nota">{t(lang, 'mapaNota')}</p>
               <div className="mapfill">
                 <h4>{t(lang, 'mapfillT')}</h4>
                 <ul>
@@ -462,18 +468,25 @@ export default function App() {
                     <p className="kicker">{Math.floor(detalhe.numero / 100)}º {t(lang, 'andar')} · {detalhe.vista === 'Piscina' ? 'Vista piscina' : detalhe.vista}</p>
                     <h3>Quarto {detalhe.numero} — {detalhe.nome}</h3>
                     <p className="muted">{CAMA_TIPO[detalhe.tipo] ?? ''} · {detalhe.capacidade} hóspedes · {detalhe.metragemM2} m² · {detalhe.descricao}</p>
-                    <p className="datas">
-                      {t(lang, 'checkin')}: <b>{fmtData(checkin)}</b> · {t(lang, 'checkout')}: <b>{fmtData(checkout)}</b>
-                    </p>
+                    <div className="detail-datas">
+                      <label>
+                        <span>{t(lang, 'checkin')}</span>
+                        <input type="date" lang="pt-BR" value={checkin} min={hojeMais(0)} onChange={(e) => setCheckin(e.target.value)} />
+                      </label>
+                      <label>
+                        <span>{t(lang, 'checkout')}</span>
+                        <input type="date" lang="pt-BR" value={checkout} min={hojeMais(1)} onChange={(e) => setCheckout(e.target.value)} />
+                      </label>
+                    </div>
                     {conflito402 && (
                       <div className="warnbox">
                         <b>Conflito de datas neste quarto.</b>
-                        <p>O 402 já foi vendido a partir de {fmtData(hojeMais(3))} para outro hóspede. O 405, do mesmo padrão e também de frente para a piscina, está livre nas suas datas.</p>
+                        <p>O 402 já foi vendido a partir de {detalhe.reservaChega ? fmtData(detalhe.reservaChega) : '15/11'} para outro hóspede. O 405, do mesmo padrão e também de frente para a piscina, está livre nas suas datas.</p>
                         <button className="btn btn-gold btn-sm" onClick={() => setQuartoSelMapa(405)}>Mudar para o 405</button>
                       </div>
                     )}
                     <div className="totais">
-                      <div><span>{t(lang, 'diariaX').replace('{n}', String(noites))}</span><b>{BRL(totalDiarias)}</b></div>
+                      <div><span>{t(lang, 'diariaX').replace('{n}', String(noites)).replace('(s)', noites === 1 ? '' : 's')}</span><b>{BRL(totalDiarias)}</b></div>
                       <div><span>{t(lang, 'taxaServico')} (10%)</span><b>{BRL(taxa)}</b></div>
                       <div className="total"><span>{t(lang, 'totalGeral')}</span><b>{BRL(total)}</b></div>
                     </div>
@@ -492,7 +505,7 @@ export default function App() {
           <div className="mapstrip">
             <div><b>{t(lang, 'mapstrip1T')}</b><p>{t(lang, 'mapstrip1S')}</p></div>
             <div><b>{t(lang, 'mapstrip2T')}</b><p>{t(lang, 'mapstrip2S')}</p></div>
-            <div><b>{t(lang, 'mapstrip3T')}</b><p>{t(lang, 'mapstrip3S').replace(/15[./]11\.?/, fmtData(hojeMais(3)))}</p></div>
+            <div><b>{t(lang, 'mapstrip3T')}</b><p>{t(lang, 'mapstrip3S')}</p></div>
           </div>
         </div>
       </section>

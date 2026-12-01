@@ -135,8 +135,12 @@ public class HotelService {
 
     private void semearQuartos() {
         // 24 quartos: andares 3, 4 e 5, 8 quartos por andar (x01–x08).
+        // Tipos por final (como no site ao vivo — prints do Fabiano 2026-12-01,
+        // 4º andar): x01 Quarto Deluxe (R$ 500), x02 Suíte Vista Piscina
+        // (R$ 780), x03 Suíte Família (R$ 950), x04 Suíte Imperial (R$ 1.250),
+        // x05 Suíte Vista Piscina (R$ 780), x06 Quarto Deluxe (R$ 500),
+        // x07 Suíte Imperial (R$ 1.250), x08 Suíte Vista Piscina (R$ 780).
         // 402 e 405 são Suíte Vista Piscina (R$ 780) — o 405 é a alternativa do 402.
-        // 403 é Suíte Família (R$ 950).
         // Nomes, descrições, capacidades e áreas são os do Sistema ao vivo
         // (SISTEMA-SPEC.md §7.5 / §8.6): títulos em PT, capacidades
         // 2/3/4/5 hóspedes e áreas 32/45/68/56 m². Fotos locais
@@ -152,18 +156,18 @@ public class HotelService {
             quartosRepo.save(new Quarto(base + 3, "Suíte Família", "Suíte Família",
                     "Dois ambientes, varanda ampla e espaço de sobra para toda a família.", "Jardim", 5, 56,
                     new BigDecimal("950.00"), "media/room-family.jpg"));
-            quartosRepo.save(new Quarto(base + 4, "Quarto Deluxe", "Quarto Deluxe",
-                    "Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.", "Jardim", 2, 32,
-                    new BigDecimal("500.00"), "media/room-deluxe.jpg"));
+            quartosRepo.save(new Quarto(base + 4, "Suíte Imperial", "Suíte Imperial",
+                    "Sala de estar, piscina privativa e o pôr do sol mais disputado do hotel.", "Piscina e mar", 4, 68,
+                    new BigDecimal("1250.00"), "media/room-suite.jpg"));
             quartosRepo.save(new Quarto(base + 5, "Suíte Vista Piscina", "Suíte Vista Piscina",
                     "Varanda de frente para a piscina, sol da tarde e vista para o jardim.", "Piscina", 3, 45,
                     new BigDecimal("780.00"), "media/room-villa.jpg"));
-            quartosRepo.save(new Quarto(base + 6, "Suíte Imperial", "Suíte Imperial",
-                    "Sala de estar, piscina privativa e o pôr do sol mais disputado do hotel.", "Piscina e mar", 4, 68,
-                    new BigDecimal("1250.00"), "media/room-suite.jpg"));
-            quartosRepo.save(new Quarto(base + 7, "Quarto Deluxe", "Quarto Deluxe",
+            quartosRepo.save(new Quarto(base + 6, "Quarto Deluxe", "Quarto Deluxe",
                     "Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.", "Jardim", 2, 32,
                     new BigDecimal("500.00"), "media/room-deluxe.jpg"));
+            quartosRepo.save(new Quarto(base + 7, "Suíte Imperial", "Suíte Imperial",
+                    "Sala de estar, piscina privativa e o pôr do sol mais disputado do hotel.", "Piscina e mar", 4, 68,
+                    new BigDecimal("1250.00"), "media/room-suite.jpg"));
             quartosRepo.save(new Quarto(base + 8, "Suíte Vista Piscina", "Suíte Vista Piscina",
                     "Varanda de frente para a piscina, sol da tarde e vista para o jardim.", "Piscina", 3, 45,
                     new BigDecimal("780.00"), "media/room-villa.jpg"));
@@ -173,9 +177,11 @@ public class HotelService {
     /**
      * 7 reservas semeadas (SISTEMA-SPEC.md §30.2): 401 e 407 ocupados hoje
      * (como no snapshot da auditoria 2026-11-26 §8.6), 402 com a reserva
-     * futura que cria o conflito (hoje+3 → hoje+5), e as demais nos
-     * andares 3 e 5 (a ocupação desses andares não consta das referências,
-     * §34.5 — definida aqui a partir das 7 reservas semeadas).
+     * fixa de 15/11 a 18/11/2026 (a do site ao vivo — selo "RESERVA CHEGA
+     * 15/11" no mapa; com ela, uma estadia de 03/12 a 05/12 não tem
+     * conflito, como no print original), e as demais nos andares 3 e 5
+     * (a ocupação desses andares não consta das referências, §34.5 —
+     * definida aqui a partir das 7 reservas semeadas).
      */
     private void semearReservas() {
         LocalDate dia = hoje();
@@ -183,7 +189,8 @@ public class HotelService {
                 new BigDecimal("500.00"));
         semearReservaPaga(407, "Hóspede demonstração", dia, dia.plusDays(2),
                 new BigDecimal("1250.00"));
-        semearReservaPaga(402, "Reserva futura (demonstração)", dia.plusDays(3), dia.plusDays(5),
+        semearReservaPaga(402, "Reserva futura (demonstração)",
+                LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18),
                 new BigDecimal("780.00"));
         semearReservaPaga(301, "Hóspede demonstração", dia.minusDays(2), dia.plusDays(1),
                 new BigDecimal("500.00"));
@@ -306,11 +313,15 @@ public class HotelService {
             linha.put("ocupadoAte", ocupacao.map(r -> r.getCheckout().toString()).orElse(""));
             // Aviso que aparece abaixo do quarto ocupado no mapa.
             linha.put("avisoOcupado", ocupacao.isPresent() ? "Quarto ocupado no momento" : "");
-            // Próxima reserva futura do quarto (selo "Reserva chega dd/mm" no mapa).
+            // Próxima reserva do quarto (selo "Reserva chega dd/mm" no mapa):
+            // a de menor check-in entre as ativas, mesmo que já tenha
+            // começado — no original, a do 402 é a fixa de 15/11/2026, e o
+            // selo continua visível depois dessa data (print do Fabiano).
             Optional<Reserva> futura = ativas.stream()
-                    .filter(r -> r.getQuartoNumero() == q.getNumero() && r.getCheckin().isAfter(dia))
+                    .filter(r -> r.getQuartoNumero() == q.getNumero())
                     .min(Comparator.comparing(Reserva::getCheckin));
             linha.put("reservaChega", futura.map(r -> r.getCheckin().toString()).orElse(""));
+            linha.put("reservaAte", futura.map(r -> r.getCheckout().toString()).orElse(""));
             return linha;
         }).toList();
     }

@@ -66,9 +66,10 @@ Correções da v3 no seed (o que estava errado na v2):
 - Fotos dos quartos são arquivos locais (`media/room-*.jpg`) — antes
   eram URLs do Unsplash (proibido pela spec §31.3).
 - 7 reservas semeadas: 401 e 407 ocupados hoje (como no snapshot),
-  402 com a reserva futura (hoje+3 → hoje+5) que cria o conflito
-  402→405, e as demais nos andares 3 e 5 (a ocupação desses andares
-  não consta das referências, §34.5).
+  402 com a reserva fixa de 15/11 a 18/11/2026 (a do site ao vivo —
+  selo "RESERVA CHEGA 15/11" no mapa; ver §6), e as demais nos
+  andares 3 e 5 (a ocupação desses andares não consta das referências,
+  §34.5).
 - Sino com 4 não lidas (como no snapshot §4.4): 5 notificações, uma
   marcada como lida.
 
@@ -124,7 +125,65 @@ galeria em tela cheia (13 fotos + 4 vídeos), assistente recortada
 - Primeira compilação precisa de internet (Maven baixa as
   dependências); depois roda offline.
 
-## 6. Como rodar
+## 6. Correções de 2026-12-01 — mapa, header e hero (prints do Fabiano)
+
+O Fabiano comparou a versão do GitHub com o site ao vivo (prints lado
+a lado) e apontou diferenças no mapa do 4º andar, no header e no hero.
+O que estava errado e foi corrigido:
+
+**Mapa — tipos de quarto errados no seed.** O seed definia, em todos
+os andares, x04 = Quarto Deluxe, x06 = Suíte Imperial e x07 = Quarto
+Deluxe. No ao vivo é x04 = Suíte Imperial (R$ 1.250), x06 = Quarto
+Deluxe (R$ 500) e x07 = Suíte Imperial (R$ 1.250). Corrigido no seed
+(`HotelService.semearQuartos`): 401 Deluxe R$ 500 (ocupado), 402
+Vista Piscina R$ 780, 403 Família R$ 950, 404 Imperial R$ 1.250,
+405 Vista Piscina R$ 780, 406 Deluxe R$ 500, 407 Imperial R$ 1.250
+(ocupado), 408 Vista Piscina R$ 780. Os testes do Clube Imperial que
+usavam o 404 como "quarto de R$ 500" passaram a usar o 406.
+
+**Mapa — reserva do 402.** Era dinâmica (hoje+3 → hoje+5), então o
+selo dizia "Reserva chega 04/12" e uma estadia de 03/12 a 05/12 caía
+no conflito com a caixa "Conflito de datas neste quarto". No ao vivo
+a reserva é a fixa de 15/11 a 18/11/2026: selo "RESERVA CHEGA 15/11",
+nota sob o mapa com "15/11" (o código substituía o 15/11 literal do
+i18n pela data dinâmica — removido) e estadia de 03/12 a 05/12 sem
+conflito. O backend agora devolve também `reservaAte` (check-out da
+reserva) e o selo mostra a reserva de menor check-in entre as ativas
+— sem ela, o selo sumiria depois de 18/11, porque 15/11 já passou.
+Consequência honesta: a sugestão 402→405 só dispara para estadias
+que se sobrepõem a 15/11–18/11.
+
+**Mapa — quarto ocupado.** Dentro do card aparecia o texto "Quarto
+ocupado no momento"; no ao vivo é uma pílula "OCUPADO" com contorno.
+A caixa rosa "Quarto ocupado no momento" abaixo do card foi mantida.
+
+**Mapa — faixa da piscina.** A faixa "— PISCINA & JARDINS DESTE
+LADO —" estava abaixo da grade; no ao vivo ela fica no topo do
+cartão branco do mapa, acima da grade.
+
+**Mapa — cartão de detalhe.** Check-in e check-out eram texto
+("Check-in: 03/12 · Check-out: 05/12"); no ao vivo são dois campos
+de data (03/12/2026 e 05/12/2026) com ícone de calendário. A caixa
+de conflito só aparece quando as datas escolhidas se sobrepõem de
+fato a uma reserva — com o seed novo, 03/12–05/12 não conflita.
+
+**Header.** O sino vinha antes do seletor de idioma; no ao vivo a
+ordem é: "PT ⌄", sino com selo vermelho 4, "Entrar", "Reservar →".
+O seletor "PT ⌄" era uma pílula com borda; no ao vivo é texto puro.
+O sino tinha círculo ao redor; no ao vivo é só o ícone do sino com
+o selo vermelho.
+
+**Hero.** O kicker "— ESTADIAS DE LUXO · JORNADAS INESQUECÍVEIS" era
+branco (cor de destaque); no ao vivo é azul-marinho. O conteúdo
+(kicker, título, subtítulo e barra de reserva) era centralizado com
+padding lateral grande; no ao vivo fica alinhado à esquerda, com
+pouco padding (15px), e a barra de reserva é mais estreita (~900px).
+Com a barra mais estreita, o campo "Destino" trunca o texto como no
+original ("Imperial Palace — I⌄") — o truncamento é o do original,
+não um defeito. O balão da assistente ("Posso ajudar?") aparece no
+canto inferior direito do hero, como no original.
+
+## 7. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`
