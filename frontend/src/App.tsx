@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BRL, ehHospede, getNotificacoes, guardarSessao, hojeMais, lerSessao, listarQuartos,
-  logout, mapaQuartos, marcarNotificacoesLidas,
+  logout, mapaQuartos, marcarNotificacoesLidas, trocarPlano,
   type Notificacao, type Quarto, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
 import { AuthModal } from './Auth';
@@ -10,14 +10,14 @@ import { BookingModal, CheckinModal, CheckoutModal } from './Booking';
 import { StayModal } from './Stay';
 import { AdminPanel } from './Admin';
 import { Tour360 } from './Tour360';
-import { DEPOIMENTOS, EXPERIENCIAS, FOTO_TIPO, GALERIA, GALERIA_VIDEOS, IMG, VIDEO, type GaleriaCat } from './data';
+import { DEPOIMENTOS, EXPERIENCIAS, FOTO_TIPO, GALERIA, GALERIA_VIDEOS, IMG, PLANOS, VIDEO, type GaleriaCat } from './data';
 import { LANGS, t, type Lang } from './i18n';
 
-const ORDEM_TIPOS = ['Deluxe', 'Vista Piscina', 'Imperial', 'Suíte Família'];
+const ORDEM_TIPOS = ['Quarto Deluxe', 'Suíte Vista Piscina', 'Suíte Imperial', 'Suíte Família'];
 const CAMA_TIPO: Record<string, string> = {
-  Deluxe: '1 cama King',
-  'Vista Piscina': '1 cama King',
-  Imperial: 'King + sala',
+  'Quarto Deluxe': '1 cama King',
+  'Suíte Vista Piscina': '1 cama King',
+  'Suíte Imperial': 'King + sala',
   'Suíte Família': '2 camas King',
 };
 const SETORES = ['Direção', 'Recepção e Reservas', 'Governança', 'Restaurante e Cozinha', 'Spa e Massagem', 'Financeiro e Administrativo', 'Manutenção', 'Segurança e Lazer'];
@@ -112,8 +112,10 @@ export default function App() {
     setTimeout(() => setToast(''), 4200);
   }, []);
 
-  const [depoIdx, setDepoIdx] = useState(0);
+  const [depoIdx, setDepoIdx] = useState(1); // snapshot da auditoria: carrossel em 2/3 (Ricardo Almeida)
   const [galeriaFiltro, setGaleriaFiltro] = useState<GaleriaCat>('todos');
+  const [galeriaAberta, setGaleriaAberta] = useState(false);
+  const [planosAberto, setPlanosAberto] = useState(false);
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [andarMapa, setAndarMapa] = useState(4);
   const [quartoSelMapa, setQuartoSelMapa] = useState(402);
@@ -195,7 +197,8 @@ export default function App() {
           <a href="#inicio" onClick={fecharMenu}>{t(lang, 'inicio')}</a>
           <a href="#quartos" onClick={fecharMenu}>{t(lang, 'quartos')}</a>
           <a href="#experiencias" onClick={fecharMenu}>{t(lang, 'experiencias')}</a>
-          <a href="#galeria" onClick={fecharMenu}>{t(lang, 'galeria')}</a>
+          <a href="#galeria" onClick={(e) => { e.preventDefault(); fecharMenu(); setGaleriaAberta(true); }}>{t(lang, 'galeria')}</a>
+          <a href="#planos" onClick={(e) => { e.preventDefault(); fecharMenu(); setPlanosAberto(true); }}>{t(lang, 'planos')}</a>
           <a href="#mapa" onClick={fecharMenu}>{t(lang, 'mapa')}</a>
           <a href="#vantagens" onClick={fecharMenu}>{t(lang, 'sobre')}</a>
           <a href="#contato" onClick={fecharMenu}>{t(lang, 'contato')}</a>
@@ -214,7 +217,7 @@ export default function App() {
         <div className="topo-acoes" style={{ marginLeft: 'auto' }}>
           <button
             className="sino"
-            aria-label={t(lang, 'notificacoes')}
+            aria-label={naoLidas > 0 ? `${t(lang, 'notificacoes')} — ${naoLidas}` : t(lang, 'notificacoes')}
             onClick={() => { setSinoAberto((v) => !v); if (!sinoAberto) carregarNotifs(); }}
           >
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
@@ -238,7 +241,7 @@ export default function App() {
               {t(lang, 'entrar')}
             </button>
           )}
-          <a className="btn btn-gold btn-sm book" href="#mapa">{t(lang, 'reservarAgora')} →</a>
+          <a className="btn btn-gold btn-sm book" href="#mapa">{t(lang, 'reservarBtn')} →</a>
           <button className="menu-btn" aria-label="Abrir menu" onClick={() => setMenuAberto((v) => !v)}>☰</button>
         </div>
         {sinoAberto && (
@@ -289,24 +292,24 @@ export default function App() {
             }}
           >
             <label>
-              {t(lang, 'destino')}
+              <span className="bb-label"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>{t(lang, 'destino')}</span>
               <select value={destino} onChange={(e) => setDestino(e.target.value as 'beira' | 'serra')}>
                 <option value="beira">{t(lang, 'destinoBeiraMar')}</option>
                 <option value="serra">{t(lang, 'destinoSerra')}</option>
               </select>
             </label>
             <label>
-              {t(lang, 'checkin')}
+              <span className="bb-label"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>{t(lang, 'checkin')}</span>
               <input type="date" lang="pt-BR" value={checkin} min={hojeMais(0)} onChange={(e) => setCheckin(e.target.value)} required />
             </label>
             <label>
-              {t(lang, 'checkout')}
+              <span className="bb-label"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>{t(lang, 'checkout')}</span>
               <input type="date" lang="pt-BR" value={checkout} min={hojeMais(1)} onChange={(e) => setCheckout(e.target.value)} required />
             </label>
             <label>
-              {t(lang, 'hospedes')}
+              <span className="bb-label"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>{t(lang, 'hospedes')}</span>
               <select value={hospedes} onChange={(e) => setHospedes(+e.target.value)}>
-                {[1, 2, 3, 4].map((n) => (
+                {[1, 2, 3, 4, 5, 6].map((n) => (
                   <option key={n} value={n}>{n} {n === 1 ? t(lang, 'adulto') : t(lang, 'adultos')}</option>
                 ))}
               </select>
@@ -321,15 +324,18 @@ export default function App() {
       <div className="trustbar">
         <div className="trust-grid">
           {[
-            { t: 'trust1T', s: 'trust1S' },
-            { t: 'trust2T', s: 'trust2S' },
-            { t: 'trust3T', s: 'trust3S' },
-            { t: 'trust4T', s: 'trust4S' },
-            { t: 'trust5T', s: 'trust5S' },
+            { t: 'trust1T', s: 'trust1S', ico: (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 4v16" /><path d="M2 8h18a2 2 0 0 1 2 2v10" /><path d="M2 17h20" /><path d="M6 8v9" /></svg>) },
+            { t: 'trust2T', s: 'trust2S', ico: (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" /></svg>) },
+            { t: 'trust3T', s: 'trust3S', ico: (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" /><path d="M7 2v20" /><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" /></svg>) },
+            { t: 'trust4T', s: 'trust4S', ico: (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>) },
+            { t: 'trust5T', s: 'trust5S', ico: (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /></svg>) },
           ].map((it) => (
             <div className="trust-item" key={it.t}>
-              <b>{t(lang, it.t)}</b>
-              <span>{t(lang, it.s)}</span>
+              <span className="trust-ico">{it.ico}</span>
+              <div>
+                <b>{t(lang, it.t)}</b>
+                <span>{t(lang, it.s)}</span>
+              </div>
             </div>
           ))}
         </div>
@@ -359,13 +365,14 @@ export default function App() {
                   <div className="linha">
                     <button
                       className="btn btn-outline btn-sm"
+                      aria-label={`Tour 360° — ${q.nome}`}
                       onClick={() => setTour({ numero: q.numero, tipo: q.tipo })}
                     >
                       {t(lang, 'tour360')}
                     </button>
                     <button
                       className="gobtn"
-                      aria-label={`${t(lang, 'verNoMapa')} — ${q.nome}`}
+                      aria-label={`${q.nome} — ${t(lang, 'mapa')}`}
                       onClick={() => {
                         setQuartoSelMapa(q.numero);
                         setAndarMapa(Math.floor(q.numero / 100));
@@ -421,24 +428,30 @@ export default function App() {
                       <strong>{q.numero}</strong>
                       <small>{q.tipo}</small>
                       <small>{BRL(q.diaria)}/noite</small>
-                      <small>{q.ocupado ? t(lang, 'quartoOcupado') : t(lang, 'livre')}</small>
+                      {q.ocupado
+                        ? <small>{t(lang, 'quartoOcupado')}</small>
+                        : q.reservaChega
+                          ? <small>{t(lang, 'reservaChega')} {fmtData(q.reservaChega)}</small>
+                          : <small>{t(lang, 'livre')}</small>}
                     </button>
                     {q.ocupado && (
                       <div className="aviso-ocupado">
-                        <span className="sino-ico">🔔</span> {t(lang, 'quartoOcupado')}
-                        {q.ocupadoAte ? ` · ${t(lang, 'ocupadoAte')} ${q.ocupadoAte}` : ''}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
+                        {t(lang, 'quartoOcupado')}
                       </div>
                     )}
                   </div>
                 ))}
               </div>
               <div className="poolband">{t(lang, 'piscinaBand')}</div>
-              <p className="mapa-nota">{t(lang, 'mapaNota')}</p>
+              <p className="mapa-nota">{t(lang, 'mapaNota').replace(/15[./]11\.?/, fmtData(hojeMais(3)))}</p>
               <div className="mapfill">
-                <h3>{t(lang, 'mapfillT')}</h3>
-                <p>{t(lang, 'mapfill1')}</p>
-                <p>{t(lang, 'mapfill2')}</p>
-                <p>{t(lang, 'mapfill3')}</p>
+                <h4>{t(lang, 'mapfillT')}</h4>
+                <ul>
+                  <li>{t(lang, 'mapfill1')}</li>
+                  <li>{t(lang, 'mapfill2')}</li>
+                  <li>{t(lang, 'mapfill3')}</li>
+                </ul>
               </div>
             </div>
             <aside className="detail" id="detail">
@@ -479,29 +492,32 @@ export default function App() {
           <div className="mapstrip">
             <div><b>{t(lang, 'mapstrip1T')}</b><p>{t(lang, 'mapstrip1S')}</p></div>
             <div><b>{t(lang, 'mapstrip2T')}</b><p>{t(lang, 'mapstrip2S')}</p></div>
-            <div><b>{t(lang, 'mapstrip3T')}</b><p>{t(lang, 'mapstrip3S')}</p></div>
+            <div><b>{t(lang, 'mapstrip3T')}</b><p>{t(lang, 'mapstrip3S').replace(/15[./]11\.?/, fmtData(hojeMais(3)))}</p></div>
           </div>
+        </div>
+      </section>
+
+      {/* RESORT — DESTINO EM DESTAQUE (seção própria, como no ao vivo) */}
+      <section className="resort" id="resort">
+        <video className="resort-video" src={VIDEO.resort} poster={IMG.img5} autoPlay muted loop playsInline aria-label="Vídeo aéreo do resort à beira-mar, com o mar turquesa em movimento contínuo" />
+        <div className="resort-shade" />
+        <div className="resort-conteudo">
+          <p className="kicker" style={{ color: '#ffd9a0' }}>{t(lang, 'expKicker')}</p>
+          <h2>{t(lang, 'expTitulo')}</h2>
+          <p>{t(lang, 'expTexto')}</p>
+          <p className="resort-local">{t(lang, 'expLocal')}</p>
+          <a className="btn btn-branco" href="#mapa">{t(lang, 'expBotao')}</a>
         </div>
       </section>
 
       {/* EXPERIÊNCIAS */}
       <section className="secao faixa exp-bg" id="experiencias">
         <div className="interno">
-          <div className="exp-grid">
-            <div className="exp-photo">
-              <video src={VIDEO.resort} poster={IMG.img5} autoPlay muted loop playsInline aria-label="Vídeo aéreo do resort à beira-mar, com o mar turquesa em movimento contínuo" />
-              <div className="exp-overlay">
-                <p className="kicker" style={{ color: '#ffd9a0' }}>{t(lang, 'expKicker')}</p>
-                <h2>{t(lang, 'expTitulo')}</h2>
-                <p>{t(lang, 'expTexto')}</p>
-                <p className="exp-local">{t(lang, 'expLocal')}</p>
-                <a className="btn btn-branco" href="#mapa">{t(lang, 'expBotao')}</a>
-              </div>
-            </div>
-            <div className="exp-side">
-              <h2>{t(lang, 'expTitulo2')}</h2>
-              <p className="muted">{t(lang, 'expSub')}</p>
-              <div className="exp-cards">
+          <div className="exp-head">
+            <h2>{t(lang, 'expTitulo2')}</h2>
+            <p className="muted">{t(lang, 'expSub')}</p>
+          </div>
+          <div className="exp-cards">
                 {EXPERIENCIAS.map((e) => (
                   <article className="exp-card" key={e.tituloKey}>
                     <img src={e.foto} alt={t(lang, e.tituloKey)} loading="lazy" />
@@ -512,8 +528,6 @@ export default function App() {
                   </article>
                 ))}
               </div>
-            </div>
-          </div>
           <div className="dinestrip" id="gastronomia">
             {[
               { t: 'gas1T', s: 'gas1S' },
@@ -544,9 +558,6 @@ export default function App() {
                 ))}
               </ol>
             </div>
-            <div className="advphoto">
-              <img src={IMG.img1} alt="Piscina infinita ao entardecer" loading="lazy" />
-            </div>
             <div id="avaliacoes">
               <div className="depo-wrap">
                 <div className="depo-card">
@@ -558,9 +569,9 @@ export default function App() {
                   <p className="onde">{depo.local}</p>
                 </div>
                 <div className="depo-nav">
-                  <button aria-label="Anterior" onClick={() => setDepoIdx((depoIdx + DEPOIMENTOS.length - 1) % DEPOIMENTOS.length)}>←</button>
+                  <button aria-label={t(lang, 'avalAnterior')} onClick={() => setDepoIdx((depoIdx + DEPOIMENTOS.length - 1) % DEPOIMENTOS.length)}>←</button>
                   <span>{depoIdx + 1} / {DEPOIMENTOS.length}</span>
-                  <button aria-label="Próximo" onClick={() => setDepoIdx((depoIdx + 1) % DEPOIMENTOS.length)}>→</button>
+                  <button aria-label={t(lang, 'avalProxima')} onClick={() => setDepoIdx((depoIdx + 1) % DEPOIMENTOS.length)}>→</button>
                 </div>
               </div>
               <div className="revfill">
@@ -585,7 +596,15 @@ export default function App() {
           <p className="secao-sub">{t(lang, 'estSub')}</p>
           <div className="stay-locked">
             <p>
-              {t(lang, 'estLocked')}
+              {t(lang, 'estLockedA')}
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' })}
+              >
+                {t(lang, 'estLockedBtn')}
+              </button>
+              {t(lang, 'estLockedB')}
             </p>
             <div className="stay-cards">
               <div><b>{t(lang, 'estCard1T')}</b><p>{t(lang, 'estCard1S')}</p></div>
@@ -602,6 +621,56 @@ export default function App() {
           </div>
         </div>
       </section>
+
+      {/* PLANOS — visão própria em tela cheia (como no ao vivo: sem seção na home) */}
+      {planosAberto && (
+        <div className="planos-overlay" role="dialog" aria-modal="true" aria-label={t(lang, 'planos')}>
+          <div className="planos-overlay-bar">
+            <div>
+              <p className="kicker" style={{ color: '#ffd9a0' }}>{t(lang, 'planosKicker')}</p>
+              <h2 style={{ color: '#fff', margin: 0 }}>{t(lang, 'planosTituloA')} <em>{t(lang, 'planosTituloB')}</em></h2>
+            </div>
+            <button className="galeria-fechar" onClick={() => setPlanosAberto(false)} aria-label={t(lang, 'fechar')}>✕</button>
+          </div>
+          <div className="planos-overlay-conteudo">
+            <p style={{ color: '#cfe0d8' }}>{t(lang, 'planosSub')}</p>
+            <div className="planos-grade">
+            {PLANOS.map((p) => (
+              <div className={`plano-card${p.id === 'PLUS' ? ' destaque' : ''}`} key={p.id}>
+                {p.id === 'PLUS' && <span className="selo-destaque">Mais escolhido</span>}
+                <h3>{p.nome}</h3>
+                <p className="valor">
+                  {p.mensalidade === 0 ? t(lang, 'gratis') : BRL(p.mensalidade)}
+                  <small>{p.mensalidade === 0 ? '' : ` ${t(lang, 'porMes')}`}</small>
+                </p>
+                <p><strong>{p.desconto}</strong> {t(lang, 'offDiarias')}</p>
+                {p.id === 'ESSENCIAL' && <p className="muted">{t(lang, 'planosTagline')}</p>}
+                <ul>
+                  {p.beneficios.map((b) => <li key={b}>{b}</li>)}
+                </ul>
+                <button
+                  className={`btn btn-block ${sessao?.plano === p.id ? 'btn-dark' : 'btn-gold'}`}
+                  disabled={sessao?.plano === p.id}
+                  onClick={async () => {
+                    if (!sessao) { setAuthAberto(true); return; }
+                    if (!ehHospede(sessao)) { notify('Planos são para hóspedes — entre com uma conta de hóspede.'); return; }
+                    try {
+                      const r = await trocarPlano(p.id);
+                      setSessao({ ...sessao, plano: r.plano || p.id });
+                      notify(r.mensagem);
+                    } catch (e) {
+                      notify(e instanceof Error ? e.message : 'Não consegui trocar o plano.');
+                    }
+                  }}
+                >
+                  {sessao?.plano === p.id ? t(lang, 'planoAtivo') : t(lang, 'ativarPlano')}
+                </button>
+              </div>
+            ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* BASTIDORES */}
       <section className="secao faixa gestao-bg" id="gestao">
@@ -625,74 +694,46 @@ export default function App() {
 
       <OfferBand lang={lang} />
 
-      {/* SEU PAINEL */}
-      <section className="secao faixa painel-bg" id="painel">
-        <div className="interno">
-          <p className="kicker">{t(lang, 'painelKicker')}</p>
-          <h2>{t(lang, 'painelTitulo')}</h2>
-          <p className="secao-sub">{t(lang, 'painelSub')}</p>
-          {!sessao && (
+      {/* GALERIA — overlay em tela cheia (abre pelo menu, rodapé ou assistente) */}
+      {galeriaAberta && (
+        <div className="galeria-overlay" role="dialog" aria-modal="true" aria-label={t(lang, 'galeria')}>
+          <div className="galeria-overlay-bar">
             <div>
-              <p>{t(lang, 'painelEntrar')}</p>
-              <button className="btn btn-gold" style={{ marginTop: '.8rem' }} onClick={() => setAuthAberto(true)}>{t(lang, 'entrarEquipe')}</button>
+              <p className="kicker" style={{ color: '#ffd9a0' }}>{t(lang, 'galeriaKicker')}</p>
+              <h2 style={{ color: '#fff', margin: 0 }}>{t(lang, 'galeriaH2A')} <em>{t(lang, 'galeriaH2B')}</em></h2>
             </div>
-          )}
-          {sessao && ehHospede(sessao) && (
-            <div>
-              <p><strong>{sessao.nome}</strong> · {sessao.cargo}</p>
-              <div className="linha" style={{ marginTop: '.8rem' }}>
-                <a className="btn btn-gold" href="#mapa">{t(lang, 'escolherQuarto')}</a>
-                <button className="btn btn-outline" onClick={() => setStayAberto(true)}>{t(lang, 'irEstadia')}</button>
-              </div>
+            <button className="galeria-fechar" onClick={() => setGaleriaAberta(false)} aria-label={t(lang, 'fechar')}>✕</button>
+          </div>
+          <div className="galeria-overlay-conteudo">
+            <p style={{ color: '#cfe0d8' }}>{t(lang, 'galeriaSub2')}</p>
+            <h3 style={{ color: '#fff', margin: '1.4rem 0 .8rem' }}>{t(lang, 'galVideosT')}</h3>
+            <div className="galeria-videos">
+              {GALERIA_VIDEOS.map((v) => (
+                <figure key={v.video} className="galeria-video">
+                  <video src={v.video} poster={v.poster} autoPlay muted loop playsInline />
+                  <span className="duracao">{v.duracao}</span>
+                  <figcaption>{v.titulo}</figcaption>
+                </figure>
+              ))}
             </div>
-          )}
-          {sessao && !ehHospede(sessao) && (
-            <div>
-              <p><strong>{sessao.nome}</strong> · {sessao.cargo} · {sessao.setor ?? ''}</p>
-              <button className="btn btn-gold" style={{ marginTop: '.8rem' }} onClick={() => setAdminAberto(true)}>{t(lang, 'abrirAdmin')}</button>
+            <div className="filtros" style={{ marginTop: '1.6rem' }}>
+              {(['todos', 'quartos', 'spa', 'piscina', 'restaurante', 'lazer'] as GaleriaCat[]).map((f) => (
+                <button key={f} className={`chip${galeriaFiltro === f ? ' ativo' : ''}`} onClick={() => setGaleriaFiltro(f)}>
+                  {t(lang, f)}
+                </button>
+              ))}
             </div>
-          )}
+            <div className="galeria-grade">
+              {galeriaFiltrada.map((g, i) => (
+                <figure key={g.foto + i} className="galeria-item" onClick={() => setLightbox(i)}>
+                  <img src={g.foto} alt={g.titulo} loading="lazy" />
+                  <figcaption>{g.titulo}</figcaption>
+                </figure>
+              ))}
+            </div>
+          </div>
         </div>
-      </section>
-
-      {/* GALERIA */}
-      <section className="secao" id="galeria" style={{ paddingTop: 0 }}>
-        <p className="kicker">{t(lang, 'galeriaKicker')}</p>
-        <h2>{t(lang, 'galeriaH2A')} <em>{t(lang, 'galeriaH2B')}</em></h2>
-        <p className="secao-sub">{t(lang, 'galeriaSub2')}</p>
-        <h3 style={{ margin: '1.4rem 0 .8rem' }}>{t(lang, 'galVideosT')}</h3>
-        <div className="galeria-videos">
-          {GALERIA_VIDEOS.map((v) => (
-            <figure
-              key={v.video}
-              className="galeria-video"
-              onClick={(e) => {
-                const vid = (e.currentTarget.querySelector('video') as HTMLVideoElement | null);
-                if (vid) { if (vid.paused) void vid.play(); else vid.pause(); }
-              }}
-            >
-              <video src={v.video} poster={v.poster} autoPlay muted loop playsInline />
-              <span className="duracao">{v.duracao}</span>
-              <figcaption>{v.titulo}</figcaption>
-            </figure>
-          ))}
-        </div>
-        <div className="filtros" style={{ marginTop: '1.6rem' }}>
-          {(['todos', 'quartos', 'spa', 'piscina', 'restaurante', 'lazer'] as GaleriaCat[]).map((f) => (
-            <button key={f} className={`chip${galeriaFiltro === f ? ' ativo' : ''}`} onClick={() => setGaleriaFiltro(f)}>
-              {t(lang, f)}
-            </button>
-          ))}
-        </div>
-        <div className="galeria-grade">
-          {galeriaFiltrada.map((g, i) => (
-            <figure key={g.foto + i} className="galeria-item" onClick={() => setLightbox(i)}>
-              <img src={g.foto} alt={g.titulo} loading="lazy" />
-              <figcaption>{g.titulo}</figcaption>
-            </figure>
-          ))}
-        </div>
-      </section>
+      )}
 
       <footer id="contato">
         <div className="toprow">
@@ -707,11 +748,12 @@ export default function App() {
             <a href="#mapa">{t(lang, 'mapa')}</a>
             <a href="#vantagens">{t(lang, 'sobre')}</a>
             <a href="#contato">{t(lang, 'contato')}</a>
-            <a href="#galeria">{t(lang, 'galeria')}</a>
+            <a href="#galeria" onClick={(e) => { e.preventDefault(); setGaleriaAberta(true); }}>{t(lang, 'galeria')}</a>
+            <a href="#planos" onClick={(e) => { e.preventDefault(); setPlanosAberto(true); }}>{t(lang, 'planos')}</a>
           </nav>
           <div className="social">
-            {['Instagram', 'Facebook', 'X', 'YouTube', 'Pinterest'].map((s) => (
-              <a key={s} href="#contato" aria-label={s}>{s[0]}</a>
+            {['Instagram', 'Facebook', 'X', 'YouTube'].map((s) => (
+              <a key={s} href="#contato">{s}</a>
             ))}
           </div>
         </div>
@@ -822,6 +864,8 @@ export default function App() {
         onAbrirEstadia={() => setStayAberto(true)}
         onAbrirMapa={() => document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' })}
         onAbrirAdmin={() => setAdminAberto(true)}
+        onAbrirGaleria={() => setGaleriaAberta(true)}
+        onAbrirPlanos={() => setPlanosAberto(true)}
       />
 
       <div className={`toast${toast ? ' mostrar' : ''}`}>{toast}</div>

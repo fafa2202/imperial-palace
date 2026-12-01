@@ -26,7 +26,7 @@ Java 21.
 - `frontend/` — React + Vite + TypeScript: mapa de quartos, pagamento em
   abas, "Minha estadia" em 7 abas, galeria, assistente virtual e painel
   administrativo, em 5 idiomas (PT/EN/ES/FR/DE).
-- `src/test/` — 46 testes das regras dos quadros (trava, PIX, conflito
+- `src/test/` — 50 testes das regras dos quadros (trava, PIX, conflito
   402 → 405, CPF, pontos, login por cargo).
 - `docs/ESPECIFICACAO.md` — especificação original do projeto (12 de
   novembro de 2026): identidade visual, estrutura e regras dos quadros.
@@ -48,8 +48,8 @@ Java 21.
   inferior direito do site e responde com os dados reais do hotel (quartos
   livres, preços, regras, pontos). No site ao vivo ela aparece sem fundo,
   recortada.
-- **Galeria (versão Java):** só as 13 fotos — os 4 vídeos da versão ao
-  vivo não foram reproduzidos aqui.
+- **Galeria:** 13 fotos e 4 vídeos, incluídos no repositório em
+  `frontend/public/media/`.
 - **Planos:** conta nova começa **sem plano**. Essencial é grátis (10%
   off), Plus R$ 49/mês (20% off), Premium R$ 99/mês (30% off).
 
@@ -57,5 +57,5 @@ Java 21.
 
 - [ ] Login por pessoa (senha própria por funcionário) em vez de senha única por cargo.
 - [ ] Pagamento real com Mercado Pago (o código já tem o provedor; falta o token e o webhook).
-- [ ] Subir as fotos e os vídeos da galeria para `frontend/public/media/`.
+- [x] Subir as fotos e os vídeos da galeria para `frontend/public/media/` (feito em 1º de dezembro de 2026).
 - [ ] Testar o frontend desta versão clicando nas telas num navegador de verdade.

@@ -15,7 +15,7 @@ export function Tour360({
   onFechar: () => void;
   onReservar: () => void;
 }) {
-  const pano = PANOS[tipo] ?? PANOS['Vista Piscina'];
+  const pano = PANOS[tipo] ?? PANOS['Suíte Vista Piscina'];
   const [pos, setPos] = useState(0); // background-position-x em px
   const [zoom, setZoom] = useState(1);
   const [auto, setAuto] = useState(true);

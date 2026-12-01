@@ -31,9 +31,8 @@ Nunca cole o token no código: use a variável de ambiente
 
 - O código do site ao vivo (TypeScript + SQLite) — ele vive no aplicativo
   do Muse, não em arquivos soltos. Aqui está a versão Java + React.
-- As fotos e os vídeos da galeria — são arquivos grandes e não foram
-  enviados. O site roda sem eles; a galeria mostra as mídias quando os
-  arquivos estiverem em `frontend/public/media/`.
+- As fotos e os vídeos da galeria — nesta versão eles VÊM junto
+  (pasta `frontend/public/media/`: 13 fotos e 4 vídeos da galeria).
 - Banco de dados com dados reais — o banco é criado na primeira execução,
   com 24 quartos, as 32 contas da equipe e o painel padrão.
 
@@ -46,7 +45,7 @@ Nunca cole o token no código: use a variável de ambiente
 
 ## Testes
 
-O fluxo completo foi testado no servidor em 24 de novembro de 2026
-(reserva do 402, PIX, check-in com CPF, pontos e check-out). O frontend
-desta versão não foi testado clicando nas telas num navegador de verdade —
-só o build e a API.
+O fluxo completo foi testado no servidor em 1º de dezembro de 2026
+(reserva do 402, PIX, check-in com CPF, pontos e check-out; 50 testes
+passando). O frontend desta versão foi conferido por capturas de tela
+(home, mapa, planos, painel e galeria).

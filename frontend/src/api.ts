@@ -33,6 +33,8 @@ export interface QuartoMapa extends Quarto {
   ocupado: boolean;
   ocupadoAte: string;
   avisoOcupado: string;
+  /** Próxima reserva futura (ISO, '' se nenhuma) — selo "Reserva chega dd/mm". */
+  reservaChega: string;
 }
 
 export interface Consumo {
@@ -292,6 +294,8 @@ export const checkoutDigital = (
 export const getExtrato = (id: string) => api<Extrato>(`/api/reservas/${id}/extrato`);
 export const pedirNoQuarto = (id: string, item: string, quantidade: number) =>
   api<Reserva>(`/api/reservas/${id}/pedido`, { method: 'POST', body: JSON.stringify({ item, quantidade }) });
+export const removerConsumo = (id: string, item: string) =>
+  api<Reserva>(`/api/reservas/${id}/consumo-remover`, { method: 'POST', body: JSON.stringify({ item }) });
 export const lancarConsumo = (id: string, descricao: string, valor: number) =>
   api<Reserva>(`/api/hospede/${id}/consumo`, { method: 'POST', body: JSON.stringify({ descricao, valor }) });
 export const ficarMaisDias = (id: string, dias: number, aceitarTrocaPara?: number | null) =>

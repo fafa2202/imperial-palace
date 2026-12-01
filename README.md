@@ -26,7 +26,7 @@ gerencia tudo em painéis próprios por cargo.
 
 ## Tecnologias
 
-Java 21 · Spring Boot 3 · React + Vite + TypeScript · H2 · 46 testes
+Java 21 · Spring Boot 3 · React + Vite + TypeScript · H2 · 50 testes
 
 ## Documentação
 
@@ -43,5 +43,8 @@ Tudo separado, cada assunto no seu arquivo:
 ## Status
 
 Versão Java + React entregue em novembro de 2026, com fluxo completo
-testado (reserva, PIX, check-in, pontos e check-out). O site ao vivo
-(TypeScript + SQLite) continua sendo a versão usada no dia a dia.
+testado (reserva, PIX, check-in, pontos e check-out). Em 1º de dezembro de
+2026 o site completo foi atualizado (v3): 50 testes passando, galeria com
+13 fotos e 4 vídeos incluída no repositório, e dados de demonstração em
+português. O site ao vivo (TypeScript + SQLite) continua sendo a versão
+usada no dia a dia.

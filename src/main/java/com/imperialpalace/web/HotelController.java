@@ -451,6 +451,13 @@ public class HotelController {
         return ResponseEntity.ok(reservaView(hotel.pedirNoQuarto(id, req.item(), req.quantidade())));
     }
 
+    public record ConsumoRemoverReq(String item) {}
+
+    @PostMapping("/reservas/{id}/consumo-remover")
+    public ResponseEntity<?> removerConsumo(@PathVariable String id, @RequestBody ConsumoRemoverReq req) {
+        return ResponseEntity.ok(reservaView(hotel.removerConsumo(id, req.item())));
+    }
+
     public record FicarMaisDiasReq(int dias, Integer aceitarTrocaPara) {}
 
     @PostMapping("/hospede/{id}/ficar-mais-dias")
@@ -537,6 +544,12 @@ public class HotelController {
         Usuario u = exigirLideranca(token);
         hotel.salvarPainelAdmin(u.cargo(), req.conteudoJson());
         return ResponseEntity.ok(Map.of("status", "ok", "mensagem", "Painel salvo no banco."));
+    }
+
+    @GetMapping("/admin/usuarios")
+    public ResponseEntity<?> listarUsuarios(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        exigirLideranca(token);
+        return ResponseEntity.ok(hotel.listarUsuarios());
     }
 
     @PostMapping("/admin/quartos")

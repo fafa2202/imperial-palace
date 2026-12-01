@@ -1,56 +1,64 @@
-// Conteúdo estático do site — arquivos ORIGINAIS do export
-// (~/workspace/imperial-palace-original-cloudflare/assets/), copiados para
-// public/media/. Todas as imagens e vídeos são arquivos locais.
+// Conteúdo estático do site — mídia do Sistema, com os nomes-alvo do
+// MEDIA-MAP.md (~/workspace/imperial-palace-sistema-zip/media/), copiada
+// para public/media/. Arquivos locais; nada de Unsplash ou hotlink.
 const B = import.meta.env.BASE_URL;
 const M = (f: string) => `${B}media/${f}`;
 
 export const IMG = {
-  img1: M('img-1-55796655da.jpg'),
-  img2: M('img-2-a2cae51d7a.jpg'),
-  img3: M('img-3-b8f03a1726.jpg'),
-  img4: M('img-4-d1dad0b7c0.jpg'),
-  img5: M('img-5-5f1cb48e4a.jpg'),
-  img6: M('img-6-cb5a20097b.jpg'),
-  img7: M('img-7-c6e6e01050.jpg'),
-  img8: M('img-8-49794f75ed.jpg'),
-  img9: M('img-9-6e0eee3c11.jpg'),
-  img10: M('img-10-d9b9c4f7c1.jpg'),
-  img11: M('img-11-34937e6a98.jpg'),
-  img12: M('img-12-b8628929c6.jpg'),
-  img13: M('img-13-6106267126.jpg'),
-  img14: M('img-14-c2f8025c9f.jpg'),
-  img15: M('img-15-36c65e91a7.jpg'),
-  img16: M('img-16-bac6126422.jpg'),
-  familia: M('familia.jpg'),
-  offerPoster: M('offer-poster.jpg'),
+  img1: M('hero.jpg'),
+  img2: M('room-deluxe.jpg'),
+  // img-3 do export original é a Suíte Vista Piscina (cama + terraço sobre
+  // a piscina); o arquivo-alvo do MEDIA-MAP chama-se room-villa.jpg porque
+  // não existe tipo "Villa" no Sistema — o conteúdo é o da Vista Piscina.
+  img3: M('room-villa.jpg'),
+  img4: M('room-suite.jpg'),
+  img5: M('cove.jpg'),
+  img6: M('gym.jpg'),
+  img7: M('dining.jpg'),
+  img8: M('pano-deluxe.jpg'),
+  img9: M('pano-piscina.jpg'),
+  img10: M('pano-imperial.jpg'),
+  img11: M('pano-familia.jpg'),
+  img12: M('spa.jpg'),
+  img13: M('pool.jpg'),
+  img14: M('galeria-restaurante.jpg'),
+  img15: M('galeria-lobby.jpg'),
+  img16: M('galeria-jardim.jpg'),
+  familia: M('room-family.jpg'),
+  offerPoster: M('oferta-poster.jpg'),
+  galeriaSpa: M('galeria-spa.jpg'),
+  posterPiscina: M('galeria-piscina-poster.jpg'),
+  posterSpa: M('galeria-spa-poster.jpg'),
+  posterQuarto: M('galeria-quarto-poster.jpg'),
+  posterRestaurante: M('galeria-restaurante-poster.jpg'),
 };
 
 export const VIDEO = {
-  hero: M('video-1-1925fbbac7.mp4'), // 20 s, hero
-  resort: M('video-2-ff5392bd2e.mp4'), // 10 s, Experiências
-  oferta: M('video-3-3440a590db.mp4'), // 10 s, faixa de oferta
-  piscina: M('video-4-bf8f36e868.mp4'), // galeria — Tour pela piscina
-  spa: M('video-5-ae56322d40.mp4'), // galeria — Tour pelo spa
-  suite: M('video-6-dfff796a75.mp4'), // galeria — Tour pela Suíte Imperial
-  restaurante: M('video-7-56d036dafa.mp4'), // galeria — Tour pelo restaurante
+  hero: M('hero-loop.mp4'), // 20 s, hero
+  resort: M('resort-loop.mp4'), // 10 s, resort
+  oferta: M('oferta-ultrawide.mp4'), // 10 s, faixa de oferta
+  piscina: M('galeria-piscina.mp4'), // galeria — Tour pela piscina
+  spa: M('galeria-spa.mp4'), // galeria — Tour pelo spa
+  suite: M('galeria-quarto.mp4'), // galeria — Tour pela Suíte Imperial
+  restaurante: M('galeria-restaurante.mp4'), // galeria — Tour pelo restaurante
 };
 
 export const HERO_FOTO = IMG.img1;
 
 /** Panorâmicas 360° por tipo de quarto (spec §14.4). */
 export const PANOS: Record<string, { pano: string; fallback: string; specs: string }> = {
-  Deluxe: { pano: IMG.img8, fallback: IMG.img3, specs: 'Quarto Deluxe — 32 m² · 2 hóspedes' },
-  'Vista Piscina': { pano: IMG.img9, fallback: IMG.img3, specs: 'Suíte Vista Piscina — 45 m² · 3 hóspedes' },
-  Imperial: { pano: IMG.img10, fallback: IMG.img3, specs: 'Suíte Imperial — 68 m² · 4 hóspedes' },
+  'Quarto Deluxe': { pano: IMG.img8, fallback: IMG.img3, specs: 'Quarto Deluxe — 32 m² · 2 hóspedes' },
+  'Suíte Vista Piscina': { pano: IMG.img9, fallback: IMG.img3, specs: 'Suíte Vista Piscina — 45 m² · 3 hóspedes' },
+  'Suíte Imperial': { pano: IMG.img10, fallback: IMG.img3, specs: 'Suíte Imperial — 68 m² · 4 hóspedes' },
   'Suíte Família': { pano: IMG.img11, fallback: IMG.img3, specs: 'Suíte Família — 56 m² · 5 hóspedes' },
 };
 
-/** Foto do card de cada tipo de quarto. Família NÃO tem foto no card (quirk do original, spec §5). */
+/** Foto do card de cada tipo de quarto. */
 export const FOTO_TIPO: Record<string, string> = {
-  Deluxe: IMG.img2,
-  'Vista Piscina': IMG.img3,
-  Imperial: IMG.img4,
-  'Suíte Família': '',
+  'Quarto Deluxe': IMG.img2,
+  'Suíte Vista Piscina': IMG.img3,
+  'Suíte Imperial': IMG.img4,
+  'Suíte Família': IMG.familia,
 };
 
 export interface Testimonial {
@@ -60,8 +68,13 @@ export interface Testimonial {
   texto: string;
 }
 
-// Depoimentos verbatim do original (spec §8.3) — SÓ TEXTO, como no original.
-// Não existem vídeos de depoimento no export; nada foi inventado.
+// Depoimentos — o texto 2/3 (Ricardo Almeida) é VERBATIM do snapshot aria
+// do Sistema (SISTEMA-SPEC.md §11.5). Os textos 1/3 (Mariana Costa) e 3/3
+// (Juliana Ferreira) NÃO constam do snapshot (ambiguidade §34.1); foram
+// extraídos do bundle do ZIP recente (old-static) como aproximação — nomes,
+// cidades e quartos conferem com o Sistema, mas a redação não é verificada
+// contra o Sistema. Os vídeos verticais 9:16 NÃO existem no workspace
+// (GAP do MEDIA-MAP): o carrossel é só texto, com avatar de inicial.
 export const DEPOIMENTOS: Testimonial[] = [
   {
     nome: 'Mariana Costa',
@@ -75,7 +88,7 @@ export const DEPOIMENTOS: Testimonial[] = [
     local: 'São Paulo · Quarto Deluxe',
     inicial: 'R',
     texto:
-      'O extrato ao vivo é genial: cada consumo aparecia na hora, sem aquela surpresa desagradável no check-out. Hotel impecável do café da manhã ao spa.',
+      'O quarto é um capítulo à parte: cama enorme e macia, silêncio total pra dormir e uma vista linda logo ao acordar. Conforto de verdade, daqueles que a gente sente no primeiro minuto.',
   },
   {
     nome: 'Juliana Ferreira',
@@ -95,7 +108,9 @@ export interface GaleriaItem {
   video?: string;
 }
 
-// Galeria do original (spec §14.5): 13 fotos com legendas verbatim + 4 vídeos.
+// Galeria do original (spec §24): 13 fotos + 4 vídeos. As legendas exatas
+// das 13 fotos NÃO constam das referências (ambiguidade §34.4) — os títulos
+// abaixo são descritivos, não verbatim do Sistema.
 export const GALERIA: GaleriaItem[] = [
   { foto: IMG.img2, titulo: 'Quarto Deluxe — varanda para o jardim', categoria: 'quartos' },
   { foto: IMG.img3, titulo: 'Suíte Vista Piscina — de frente para a piscina', categoria: 'quartos' },
@@ -120,13 +135,14 @@ export interface GaleriaVideo {
 }
 
 export const GALERIA_VIDEOS: GaleriaVideo[] = [
-  { video: VIDEO.piscina, poster: IMG.img13, titulo: 'Tour pela piscina', duracao: '0:10' },
-  { video: VIDEO.spa, poster: IMG.img12, titulo: 'Tour pelo spa', duracao: '0:10' },
-  { video: VIDEO.suite, poster: IMG.img4, titulo: 'Tour pela Suíte Imperial', duracao: '0:10' },
-  { video: VIDEO.restaurante, poster: IMG.img14, titulo: 'Tour pelo restaurante', duracao: '0:10' },
+  { video: VIDEO.piscina, poster: IMG.posterPiscina, titulo: 'Tour pela piscina', duracao: '0:10' },
+  { video: VIDEO.spa, poster: IMG.posterSpa, titulo: 'Tour pelo spa', duracao: '0:10' },
+  { video: VIDEO.suite, poster: IMG.posterQuarto, titulo: 'Tour pela Suíte Imperial', duracao: '0:10' },
+  { video: VIDEO.restaurante, poster: IMG.posterRestaurante, titulo: 'Tour pelo restaurante', duracao: '0:10' },
 ];
 
-// Experiências do original (spec §7): 4 cards com foto.
+// Experiências (SISTEMA-SPEC.md §10): as fotos seguem o alt do Sistema —
+// spa.jpg na massagem do spa e pool.jpg na piscina ao entardecer.
 export interface Experiencia {
   foto: string;
   tituloKey: string;
@@ -134,9 +150,9 @@ export interface Experiencia {
 }
 
 export const EXPERIENCIAS: Experiencia[] = [
-  { foto: IMG.img6, tituloKey: 'expCard1T', textoKey: 'expCard1S' },
+  { foto: IMG.img12, tituloKey: 'expCard1T', textoKey: 'expCard1S' },
   { foto: IMG.img7, tituloKey: 'expCard2T', textoKey: 'expCard2S' },
-  { foto: IMG.img1, tituloKey: 'expCard3T', textoKey: 'expCard3S' },
+  { foto: IMG.img13, tituloKey: 'expCard3T', textoKey: 'expCard3S' },
   { foto: IMG.img4, tituloKey: 'expCard4T', textoKey: 'expCard4S' },
 ];
 
@@ -161,7 +177,7 @@ export const PLANOS = [
     nome: 'Essencial',
     mensalidade: 0,
     desconto: '10%',
-    beneficios: ['10% de desconto nas diárias', 'Wi-Fi premium', 'Check-in online'],
+    beneficios: ['10% de desconto nas diárias', 'Wi-Fi grátis em todo o hotel', 'Check-in online'],
   },
   {
     id: 'PLUS',

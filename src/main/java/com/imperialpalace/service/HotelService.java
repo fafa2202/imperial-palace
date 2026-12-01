@@ -123,7 +123,7 @@ public class HotelService {
             semearQuartos();
         }
         if (reservasRepo.count() == 0) {
-            semearReservaFutura402();
+            semearReservas();
         }
         if (notificacoesRepo.count() == 0) {
             semearNotificacoesGerais();
@@ -135,58 +135,80 @@ public class HotelService {
 
     private void semearQuartos() {
         // 24 quartos: andares 3, 4 e 5, 8 quartos por andar (x01–x08).
-        // 402 e 405 são Vista Piscina (R$ 780) — o 405 é a alternativa do 402.
+        // 402 e 405 são Suíte Vista Piscina (R$ 780) — o 405 é a alternativa do 402.
         // 403 é Suíte Família (R$ 950).
-        String fotoDeluxe = "https://images.unsplash.com/photo-1611892440504-42a792e24d32?w=900&q=80";
-        String fotoVista1 = "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?w=900&q=80";
-        String fotoVista2 = "https://images.unsplash.com/photo-1578683010236-d716f9a3f461?w=900&q=80";
-        String fotoVista3 = "https://images.unsplash.com/photo-1591088398332-8a7791972843?w=900&q=80";
-        String fotoFamilia = "https://images.unsplash.com/photo-1590490360182-c33d57733427?w=900&q=80";
-        String fotoImperial = "https://images.unsplash.com/photo-1584132967334-10e028bd69f7?w=900&q=80";
+        // Nomes, descrições, capacidades e áreas são os do Sistema ao vivo
+        // (SISTEMA-SPEC.md §7.5 / §8.6): títulos em PT, capacidades
+        // 2/3/4/5 hóspedes e áreas 32/45/68/56 m². Fotos locais
+        // (public/media) — sem Unsplash nem hotlink (spec §31.3).
         for (int andar : new int[]{3, 4, 5}) {
             int base = andar * 100;
-            quartosRepo.save(new Quarto(base + 1, "Deluxe", "Deluxe Room",
-                    "Cama king, 2 hóspedes, vista para o jardim.", "Jardim", 2, 32,
-                    new BigDecimal("500.00"), fotoDeluxe));
-            quartosRepo.save(new Quarto(base + 2, "Vista Piscina", "Ocean View Suite — vista para a piscina",
-                    "Cama king, 2 hóspedes, varanda com vista para a piscina.", "Piscina", 2, 45,
-                    new BigDecimal("780.00"), fotoVista1));
-            quartosRepo.save(new Quarto(base + 3, "Suíte Família", "Family Suite",
-                    "Suíte família, 4 hóspedes, dois quartos e sala de estar.", "Jardim", 4, 60,
-                    new BigDecimal("950.00"), fotoFamilia));
-            quartosRepo.save(new Quarto(base + 4, "Deluxe", "Deluxe Room",
-                    "Cama king, 2 hóspedes, vista para o jardim.", "Jardim", 2, 32,
-                    new BigDecimal("500.00"), fotoDeluxe));
-            quartosRepo.save(new Quarto(base + 5, "Vista Piscina", "Ocean View Suite",
-                    "Cama king, 2 hóspedes, vista para a piscina. Alternativa ao 402.", "Piscina", 2, 45,
-                    new BigDecimal("780.00"), fotoVista2));
-            quartosRepo.save(new Quarto(base + 6, "Imperial", "Presidential Villa",
-                    "Suíte presidencial, 4 hóspedes, sala de estar e terraço.", "Piscina e mar", 4, 120,
-                    new BigDecimal("1250.00"), fotoImperial));
-            quartosRepo.save(new Quarto(base + 7, "Deluxe", "Deluxe Room",
-                    "Cama king, 2 hóspedes, vista para o jardim.", "Jardim", 2, 32,
-                    new BigDecimal("500.00"), fotoDeluxe));
-            quartosRepo.save(new Quarto(base + 8, "Vista Piscina", "Ocean View Suite",
-                    "Cama king, 2 hóspedes, varanda com vista para a piscina.", "Piscina", 2, 45,
-                    new BigDecimal("780.00"), fotoVista3));
+            quartosRepo.save(new Quarto(base + 1, "Quarto Deluxe", "Quarto Deluxe",
+                    "Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.", "Jardim", 2, 32,
+                    new BigDecimal("500.00"), "media/room-deluxe.jpg"));
+            quartosRepo.save(new Quarto(base + 2, "Suíte Vista Piscina", "Suíte Vista Piscina",
+                    "Varanda de frente para a piscina, sol da tarde e vista para o jardim.", "Piscina", 3, 45,
+                    new BigDecimal("780.00"), "media/room-villa.jpg"));
+            quartosRepo.save(new Quarto(base + 3, "Suíte Família", "Suíte Família",
+                    "Dois ambientes, varanda ampla e espaço de sobra para toda a família.", "Jardim", 5, 56,
+                    new BigDecimal("950.00"), "media/room-family.jpg"));
+            quartosRepo.save(new Quarto(base + 4, "Quarto Deluxe", "Quarto Deluxe",
+                    "Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.", "Jardim", 2, 32,
+                    new BigDecimal("500.00"), "media/room-deluxe.jpg"));
+            quartosRepo.save(new Quarto(base + 5, "Suíte Vista Piscina", "Suíte Vista Piscina",
+                    "Varanda de frente para a piscina, sol da tarde e vista para o jardim.", "Piscina", 3, 45,
+                    new BigDecimal("780.00"), "media/room-villa.jpg"));
+            quartosRepo.save(new Quarto(base + 6, "Suíte Imperial", "Suíte Imperial",
+                    "Sala de estar, piscina privativa e o pôr do sol mais disputado do hotel.", "Piscina e mar", 4, 68,
+                    new BigDecimal("1250.00"), "media/room-suite.jpg"));
+            quartosRepo.save(new Quarto(base + 7, "Quarto Deluxe", "Quarto Deluxe",
+                    "Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.", "Jardim", 2, 32,
+                    new BigDecimal("500.00"), "media/room-deluxe.jpg"));
+            quartosRepo.save(new Quarto(base + 8, "Suíte Vista Piscina", "Suíte Vista Piscina",
+                    "Varanda de frente para a piscina, sol da tarde e vista para o jardim.", "Piscina", 3, 45,
+                    new BigDecimal("780.00"), "media/room-villa.jpg"));
         }
     }
 
     /**
-     * Reserva futura já paga no 402 — é ela que cria o conflito na
-     * demonstração de "ficar mais dias": check-in hoje, 2 diárias, e ao
-     * pedir +2 dias o 402 já estará ocupado a partir de hoje+3.
+     * 7 reservas semeadas (SISTEMA-SPEC.md §30.2): 401 e 407 ocupados hoje
+     * (como no snapshot da auditoria 2026-11-26 §8.6), 402 com a reserva
+     * futura que cria o conflito (hoje+3 → hoje+5), e as demais nos
+     * andares 3 e 5 (a ocupação desses andares não consta das referências,
+     * §34.5 — definida aqui a partir das 7 reservas semeadas).
      */
-    private void semearReservaFutura402() {
+    private void semearReservas() {
         LocalDate dia = hoje();
-        Reserva futura = new Reserva(402, "Reserva futura (demonstração)",
-                dia.plusDays(3), dia.plusDays(5),
-                quartosRepo.findById(402).map(Quarto::diaria).orElse(new BigDecimal("780.00")),
-                agora());
-        futura.setStatus(Reserva.Status.PAGA);
-        futura.setPagoCom("DEMO");
-        futura.setValorPago(futura.totalAPagar());
-        reservasRepo.save(futura);
+        semearReservaPaga(401, "Hóspede demonstração", dia.minusDays(1), dia.plusDays(1),
+                new BigDecimal("500.00"));
+        semearReservaPaga(407, "Hóspede demonstração", dia, dia.plusDays(2),
+                new BigDecimal("1250.00"));
+        semearReservaPaga(402, "Reserva futura (demonstração)", dia.plusDays(3), dia.plusDays(5),
+                new BigDecimal("780.00"));
+        semearReservaPaga(301, "Hóspede demonstração", dia.minusDays(2), dia.plusDays(1),
+                new BigDecimal("500.00"));
+        semearReservaPaga(508, "Hóspede demonstração", dia.plusDays(2), dia.plusDays(4),
+                new BigDecimal("780.00"));
+        semearReservaPaga(502, "Hóspede demonstração", dia.plusDays(6), dia.plusDays(8),
+                new BigDecimal("780.00"));
+        // Reserva passada, cancelada (não concluída: não consome número de
+        // recibo — o primeiro check-out gera REC-1-2026, como na spec §27.7).
+        Reserva passada = new Reserva(305, "Hóspede demonstração",
+                dia.minusDays(4), dia.minusDays(2),
+                new BigDecimal("780.00"), agora());
+        passada.setStatus(Reserva.Status.CANCELADA);
+        passada.setPagoCom("DEMO");
+        passada.setValorPago(passada.totalAPagar());
+        reservasRepo.save(passada);
+    }
+
+    private void semearReservaPaga(int quarto, String hospede, LocalDate checkin,
+                                   LocalDate checkout, BigDecimal diaria) {
+        Reserva r = new Reserva(quarto, hospede, checkin, checkout, diaria, agora());
+        r.setStatus(Reserva.Status.PAGA);
+        r.setPagoCom("DEMO");
+        r.setValorPago(r.totalAPagar());
+        reservasRepo.save(r);
     }
 
     private void semearNotificacoesGerais() {
@@ -198,8 +220,12 @@ public class HotelService {
                 "Conheça a nossa suíte presidencial com vista para o mar.", "novidade");
         notificar("GERAL", "Evento no hotel",
                 "Jantar especial neste fim de semana no restaurante do hotel.", "novidade");
-        notificar("GERAL", "Oferta da semana",
-                "Reserve 2 diárias e ganhe 50% na segunda diária.", "desconto");
+        // 5 notificações, 4 não lidas — o sino do snapshot da auditoria
+        // marcava 4 (SISTEMA-SPEC.md §4.4 / §23.1).
+        Notificacao ofertaSemana = new Notificacao("GERAL", "Oferta da semana",
+                "Reserve 2 diárias e ganhe 50% na segunda diária.", "desconto", agora());
+        ofertaSemana.setLida(true);
+        notificacoesRepo.save(ofertaSemana);
     }
 
     private void semearPaineisAdmin() {
@@ -266,7 +292,10 @@ public class HotelService {
             linha.put("numero", q.getNumero());
             linha.put("tipo", q.getTipo());
             linha.put("nome", q.getNome());
+            linha.put("descricao", q.getDescricao());
             linha.put("vista", q.getVista());
+            linha.put("capacidade", q.getCapacidade());
+            linha.put("metragemM2", q.getMetragemM2());
             linha.put("diaria", q.getDiaria());
             linha.put("foto", q.getFoto());
             Optional<Reserva> ocupacao = ativas.stream()
@@ -277,6 +306,11 @@ public class HotelService {
             linha.put("ocupadoAte", ocupacao.map(r -> r.getCheckout().toString()).orElse(""));
             // Aviso que aparece abaixo do quarto ocupado no mapa.
             linha.put("avisoOcupado", ocupacao.isPresent() ? "Quarto ocupado no momento" : "");
+            // Próxima reserva futura do quarto (selo "Reserva chega dd/mm" no mapa).
+            Optional<Reserva> futura = ativas.stream()
+                    .filter(r -> r.getQuartoNumero() == q.getNumero() && r.getCheckin().isAfter(dia))
+                    .min(Comparator.comparing(Reserva::getCheckin));
+            linha.put("reservaChega", futura.map(r -> r.getCheckin().toString()).orElse(""));
             return linha;
         }).toList();
     }
@@ -892,6 +926,42 @@ public class HotelService {
         }
         reserva.addConsumo(new Consumo(item, preco, quantidade, agora()));
         return reservasRepo.save(reserva);
+    }
+
+    /**
+     * Remover 1 unidade de um consumo do extrato (botão −; zera e some a linha).
+     * Igual ao comportamento do site ao vivo: só depois do pagamento.
+     */
+    public Reserva removerConsumo(String reservaId, String item) {
+        Reserva reserva = buscarReservaOuErro(reservaId);
+        if (!reserva.isPago()) {
+            throw new IllegalStateException("Faça o pagamento da reserva antes de ajustar o extrato.");
+        }
+        Consumo linha = reserva.getConsumos().stream()
+                .filter(c -> c.getDescricao().equals(item))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Item não encontrado no extrato."));
+        linha.setQuantidade(linha.getQuantidade() - 1);
+        if (linha.getQuantidade() <= 0) {
+            reserva.getConsumos().remove(linha);
+        }
+        return reservasRepo.save(reserva);
+    }
+
+    /** Lista de usuários para os filtros do painel administrativo (só liderança). */
+    public List<Map<String, Object>> listarUsuarios() {
+        return contasRepo.findAll().stream().map(c -> {
+            Map<String, Object> linha = new LinkedHashMap<>();
+            linha.put("usuario", c.getEmail());
+            linha.put("nome", c.getNome());
+            linha.put("cargo", c.getCargo() == null ? "" : c.getCargo());
+            linha.put("setor", c.getSetor() == null ? "" : c.getSetor());
+            linha.put("tipo", "GUEST".equals(c.getTipo()) ? "Hóspede" : "Equipe");
+            linha.put("plano", c.getPlano());
+            linha.put("pontos", c.getPontos());
+            linha.put("dataNascimento", c.getDataNascimento() == null ? "" : c.getDataNascimento().toString());
+            return linha;
+        }).toList();
     }
 
     public record ExtensaoResult(boolean conflito, String mensagem,

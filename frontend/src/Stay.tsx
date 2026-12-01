@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   BRL, cancelarReserva, ficarMaisDias, getClube, getConta, getExtrato, listarCartoes,
-  listarFrigobar, minhasReservas, pedirNoQuarto, removerCartao, salvarCartao,
+  listarFrigobar, minhasReservas, pedirNoQuarto, removerCartao, removerConsumo, salvarCartao,
   salvarPreferencias, trocarPlano,
   type CartaoSalvo, type Clube, type Conta, type Extrato, type Reserva, type Sessao,
 } from './api';
@@ -148,7 +148,7 @@ function ReservasTab({
               </p>
               <p>
                 <span className={`badge ${statusBadge(r.status)}`}>{statusLabel[r.status] ?? r.status}</span>{' '}
-                {r.chaveDigital ? <span className="badge info">🔑 {r.chaveDigital}</span> : null}{' '}
+                {r.chaveDigital ? <span className="badge info">Chave {r.chaveDigital}</span> : null}{' '}
                 {r.checkinFeito ? <span className="badge pago">Check-in feito</span> : null}
               </p>
               <p style={{ marginTop: '.4rem' }}>
@@ -222,6 +222,17 @@ function ExtratoTab({
     }
   }
 
+  async function menosUm(item: string) {
+    try {
+      await removerConsumo(reserva.id, item);
+      notify(`${item}: −1 unidade no extrato.`);
+      carregar();
+      onRecarregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui ajustar o consumo.');
+    }
+  }
+
   if (!extrato) return <p className="muted">{t(lang, 'carregando')}</p>;
   return (
     <div>
@@ -236,7 +247,7 @@ function ExtratoTab({
       </Campo>
       <p>
         <strong>{extrato.hospede}</strong> · Quarto {extrato.quarto} ·{' '}
-        {extrato.chaveLiberada && extrato.chaveDigital ? `🔑 ${extrato.chaveDigital}` : 'Chave liberada às 11h'}
+        {extrato.chaveLiberada && extrato.chaveDigital ? `Chave digital: ${extrato.chaveDigital}` : 'Chave liberada às 11h'}
       </p>
       <div style={{ marginTop: '.6rem' }}>
         {extrato.consumos.length === 0 && <p className="muted">Nenhum consumo ainda.</p>}
@@ -249,19 +260,18 @@ function ExtratoTab({
               </small>
             </div>
             <span className="qty">
+              <button type="button" title="Tirar 1 unidade" onClick={() => menosUm(c.descricao)}>
+                −
+              </button>
+              <b>{c.quantidade}</b>
               <button type="button" title="Pedir mais 1 unidade" onClick={() => maisUm(c.descricao)}>
                 +
               </button>
-              <b>{c.quantidade}</b>
             </span>
             <span className="total-linha">{BRL(c.valor)}</span>
           </div>
         ))}
       </div>
-      <p className="muted" style={{ marginTop: '.4rem', fontSize: '.82rem' }}>
-        O botão + pede mais 1 unidade do item. A API não tem remoção de consumo, por isso não há
-        botão − no extrato — a quantidade é ajustada pedindo novamente no quarto.
-      </p>
       <table className="tabela" style={{ marginTop: '.8rem' }}>
         <tbody>
           <tr><td>{t(lang, 'diarias')}</td><td>{BRL(extrato.totalDiarias)}</td></tr>
@@ -314,7 +324,7 @@ function ClubeTab({ lang }: { lang: Lang }) {
         </small>
         <p style={{ marginTop: '.4rem', fontSize: '.88rem', fontWeight: 600 }}>
           Multiplicador {clube.multiplicador}
-          {clube.aniversarioEsteMes ? ' · 🎂 Pontos em dobro no mês do aniversário!' : ''}
+          {clube.aniversarioEsteMes ? ' · Pontos em dobro no mês do aniversário!' : ''}
         </p>
       </div>
       <h3 style={{ marginTop: '1.4rem' }}>Níveis</h3>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  BRL, atualizarQuarto, chegadasHoje, criarQuarto, listarQuartos, listarUsuarios, meuPainel,
+  BRL, atualizarQuarto, chegadasHoje, criarQuarto, getNotificacoes, listarQuartos, listarUsuarios, meuPainel,
   painelAdmin, painelEquipe, removerQuarto, saidasHoje, salvarPainelAdmin,
   type PainelEquipeLinha, type Quarto, type Sessao, type UsuarioAdmin,
 } from './api';
@@ -36,6 +36,8 @@ export function AdminPanel({
   const [painel, setPainel] = useState<Record<string, unknown> | null>(null);
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(true);
+  const [busca, setBusca] = useState('');
+  const [naoLidas, setNaoLidas] = useState(0);
   const lideranca = !!sessao.ehLideranca;
 
   useEffect(() => {
@@ -48,7 +50,21 @@ export function AdminPanel({
       if (p.status === 'rejected') setErro('Não consegui carregar o painel.');
       setCarregando(false);
     });
+    getNotificacoes().then((n) => setNaoLidas(n.naoLidas)).catch(() => undefined);
   }, [lideranca]);
+
+  // Busca do topo: salta para a aba certa conforme a palavra.
+  function buscarAdmin(q: string) {
+    setBusca(q);
+    const n = q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (!n.trim()) return;
+    if (/reserva|quarto|hospede|chegada|saida|movimento/.test(n)) setAba('reservas');
+    else if (/alerta/.test(n)) setAba('alertas');
+    else if (/equipe|funcionario|cargo|usuario|pessoa/.test(n)) setAba('equipe');
+    else if (/finan|lucro|receita|despesa/.test(n)) setAba('financeiro');
+    else if (/relatorio/.test(n)) setAba('relatorios');
+    else setAba('visao');
+  }
 
   const abas: { id: AbaAdmin; label: string }[] = lideranca
     ? [
@@ -96,20 +112,43 @@ export function AdminPanel({
           ✦ IMPERIAL <span>PALACE</span>
         </a>
         <p style={{ fontSize: '.85rem', marginBottom: '1rem' }}>
-          <strong style={{ color: '#fff' }}>{sessao.nome}</strong>
+          <strong style={{ color: 'var(--navy)' }}>{sessao.nome}</strong>
           <br />
           {sessao.cargo} · {sessao.setor ?? ''}
         </p>
+        <p className="admin-secao">Menu</p>
         {abas.map((a) => (
           <button key={a.id} className={aba === a.id ? 'ativo' : ''} onClick={() => setAba(a.id)}>
             {a.label}
           </button>
         ))}
+        <div className="admin-ocupacao">
+          <small>Ocupação agora</small>
+          <b>80%</b>
+          <span>Diária média R$ 500 · RevPAR R$ 400</span>
+        </div>
+        <p className="admin-secao">Geral</p>
         <button className="voltar" onClick={onVoltar}>
           ← {t(lang, 'voltarSite')}
         </button>
       </aside>
       <main className="admin-conteudo">
+        <div className="admin-topo">
+          <div className="admin-busca">
+            <input
+              value={busca}
+              onChange={(e) => buscarAdmin(e.target.value)}
+              placeholder="Buscar hóspedes, quartos, equipe, tarefas, alertas…"
+              aria-label="Buscar no painel"
+            />
+            <span className="cmd-chip">⌘F</span>
+          </div>
+          <button className="admin-sino" aria-label={t(lang, 'notificacoes')} onClick={() => setAba('alertas')}>
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
+            {naoLidas > 0 && <span className="bolinha">{naoLidas}</span>}
+          </button>
+          <span className="admin-avatar" aria-hidden="true">{sessao.nome.split(' ').map((p) => p[0]).slice(0, 2).join('')}</span>
+        </div>
         {carregando && <p className="muted">{t(lang, 'carregando')}</p>}
         {erro && <p className="msg erro">{erro}</p>}
 
@@ -119,14 +158,20 @@ export function AdminPanel({
             <p className="muted">{String(painel?.subtitulo ?? '')}</p>
             {lideranca ? (
               <>
-                <div className="indicadores">
-                  {Object.entries(indicadores).map(([k, v]) => (
-                    <div className="indicador" key={k}>
-                      <small>{k}</small>
+                <div className="indicadores kpis">
+                  {([
+                    ['Ocupação', 'Ocupação'],
+                    ['Diária média', 'Diária média'],
+                    ['RevPAR', 'RevPAR'],
+                    ['Funcionários', 'Funcionários'],
+                    ['Lucro e resultado', 'Lucro'],
+                  ] as const).map(([rotulo, chave]) => (
+                    <div className="indicador" key={chave}>
+                      <small>{rotulo}</small>
                       <input
-                        value={v}
-                        onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, [k]: e.target.value } })}
-                        onBlur={(e) => setIndicador(k, e.target.value)}
+                        value={indicadores[chave] ?? ''}
+                        onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, [chave]: e.target.value } })}
+                        onBlur={(e) => setIndicador(chave, e.target.value)}
                       />
                     </div>
                   ))}
@@ -169,11 +214,15 @@ export function AdminPanel({
         {aba === 'alertas' && (
           <div>
             <h2>{t(lang, 'alertas')}</h2>
-            {alertasDoc.length === 0 && <p className="muted">Nenhum alerta automático ainda.</p>}
-            {alertasDoc.map((a, i) => (
-              <div className="alerta" key={i}>{a}</div>
-            ))}
-            <AlertasEquipe />
+            <div className="alertas-lado">
+              <div>
+                {alertasDoc.length === 0 && <p className="muted">Nenhum alerta automático ainda.</p>}
+                {alertasDoc.map((a, i) => (
+                  <div className="alerta" key={i}>{a}</div>
+                ))}
+              </div>
+              <AlertasEquipe />
+            </div>
           </div>
         )}
 
@@ -197,10 +246,41 @@ export function AdminPanel({
         {aba === 'financeiro' && lideranca && (
           <div>
             <h2>{t(lang, 'financeiro')}</h2>
-            <div className="indicadores">
-              <div className="indicador"><small>{t(lang, 'receita')}</small><b>{BRL(receita)}</b></div>
-              <div className="indicador"><small>{t(lang, 'despesas')}</small><b>{BRL(despesas)}</b></div>
-              <div className="indicador"><small>{t(lang, 'lucro')}</small><b>{BRL(lucro)}</b></div>
+            <div className="indicadores kpis-3">
+              <div className="indicador">
+                <small>{t(lang, 'receita')}</small>
+                <input
+                  value={BRL(receita)}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^\d,]/g, '');
+                    if (!raw) return;
+                    const n = Number(raw.replace(',', '.'));
+                    if (!Number.isNaN(n)) setDoc({ ...doc, receita: Math.round(n * 100) / 100 });
+                  }}
+                  onBlur={() => doc && salvarDoc({ ...doc, lucro: (doc.receita as number) - (doc.despesas as number) })}
+                />
+              </div>
+              <div className="indicador">
+                <small>{t(lang, 'despesas')}</small>
+                <input
+                  value={BRL(despesas)}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^\d,]/g, '');
+                    if (!raw) return;
+                    const n = Number(raw.replace(',', '.'));
+                    if (!Number.isNaN(n)) setDoc({ ...doc, despesas: Math.round(n * 100) / 100 });
+                  }}
+                  onBlur={() => doc && salvarDoc({ ...doc, lucro: (doc.receita as number) - (doc.despesas as number) })}
+                />
+              </div>
+              <div className="indicador">
+                <small>{t(lang, 'lucro')}</small>
+                <input
+                  value={BRL(receita - despesas)}
+                  readOnly
+                  aria-label={`${t(lang, 'lucro')} — ${BRL(receita - despesas)}`}
+                />
+              </div>
             </div>
             <p className="muted">
               {BRL(receita)} − {BRL(despesas)} = <strong>{BRL(lucro)}</strong>
@@ -381,35 +461,41 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
         {perfil === 'camareira' ? ' Camareira não vê valores financeiros — só os alertas de limpeza.' : ''}
       </p>
 
-      <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'chegadasHoje')}</h3>
-      {chegadas.length === 0 ? <p className="muted">Nenhuma chegada hoje.</p> : (
-        <table className="tabela">
-          <tbody>
-            {chegadas.map((c) => (
-              <tr key={c.reservaId}>
-                <td><strong>{c.hospede}</strong></td>
-                <td>Quarto {c.quarto}</td>
-                <td>{c.horaChegada ? `Chegada prevista ${c.horaChegada}` : ''}</td>
-                <td>{c.checkinFeito ? <span className="badge pago">Check-in feito</span> : <span className="badge aguardando">Check-in pendente</span>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <h3 style={{ marginTop: '1.2rem' }}>{t(lang, 'saidasHoje')}</h3>
-      {saidas.length === 0 ? <p className="muted">Nenhuma saída hoje.</p> : (
-        <table className="tabela">
-          <tbody>
-            {saidas.map((c) => (
-              <tr key={c.reservaId}>
-                <td><strong>{c.hospede}</strong></td>
-                <td>Quarto {c.quarto}</td>
-                <td>{c.checkoutFeito ? <span className="badge pago">Check-out feito</span> : <span className="badge aguardando">Check-out pendente</span>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <div className="mov-lado">
+        <div>
+          <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'chegadasHoje')}</h3>
+          {chegadas.length === 0 ? <p className="muted">Nenhuma chegada hoje.</p> : (
+            <table className="tabela">
+              <tbody>
+                {chegadas.map((c) => (
+                  <tr key={c.reservaId}>
+                    <td><strong>{c.hospede}</strong></td>
+                    <td>Quarto {c.quarto}</td>
+                    <td>{c.horaChegada ? `Chegada prevista ${c.horaChegada}` : ''}</td>
+                    <td>{c.checkinFeito ? <span className="badge pago">Check-in feito</span> : <span className="badge aguardando">Check-in pendente</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div>
+          <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'saidasHoje')}</h3>
+          {saidas.length === 0 ? <p className="muted">Nenhuma saída hoje.</p> : (
+            <table className="tabela">
+              <tbody>
+                {saidas.map((c) => (
+                  <tr key={c.reservaId}>
+                    <td><strong>{c.hospede}</strong></td>
+                    <td>Quarto {c.quarto}</td>
+                    <td>{c.checkoutFeito ? <span className="badge pago">Check-out feito</span> : <span className="badge aguardando">Check-out pendente</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
 
       {sessao.podeGerenciarQuartos && <GestaoQuartos lang={lang} notify={notify} />}
     </div>
@@ -420,7 +506,7 @@ function GestaoQuartos({ lang, notify }: { lang: Lang; notify: (m: string) => vo
   const [quartos, setQuartos] = useState<Quarto[]>([]);
   const [erro, setErro] = useState('');
   const [editando, setEditando] = useState<Quarto | null>(null);
-  const [novo, setNovo] = useState<Partial<Quarto>>({ numero: 0, tipo: 'Deluxe', nome: 'Deluxe Room', descricao: '', vista: 'Jardim', capacidade: 2, metragemM2: 32, diaria: 500, foto: '' });
+  const [novo, setNovo] = useState<Partial<Quarto>>({ numero: 0, tipo: 'Quarto Deluxe', nome: 'Quarto Deluxe', descricao: '', vista: 'Jardim', capacidade: 2, metragemM2: 32, diaria: 500, foto: '' });
   const carregar = () => listarQuartos().then(setQuartos).catch(() => undefined);
   useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -452,29 +538,55 @@ function GestaoQuartos({ lang, notify }: { lang: Lang; notify: (m: string) => vo
   return (
     <div style={{ marginTop: '1.8rem' }}>
       <h3>{t(lang, 'quartosDoHotel')}</h3>
-      <table className="tabela">
-        <thead><tr><th>Nº</th><th>Tipo</th><th>Vista</th><th>Diária</th><th></th></tr></thead>
-        <tbody>
-          {quartos.map((q) => (
-            <tr key={q.numero}>
-              <td>{q.numero}</td><td>{q.tipo}</td><td>{q.vista}</td><td>{BRL(q.diaria)}</td>
-              <td style={{ whiteSpace: 'nowrap' }}>
-                <button className="btn btn-outline btn-sm" onClick={() => setEditando(q)}>{t(lang, 'editar')}</button>{' '}
-                <button
-                  className="btn btn-outline btn-sm"
-                  onClick={async () => {
-                    if (!window.confirm(`Remover o quarto ${q.numero}?`)) return;
-                    try { await removerQuarto(q.numero); notify(`Quarto ${q.numero} removido.`); carregar(); }
-                    catch (err) { setErro(err instanceof Error ? err.message : 'Não consegui remover.'); }
-                  }}
-                >
-                  {t(lang, 'remover')}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="quartos-lado">
+        <div>
+          <table className="tabela">
+            <thead><tr><th>Nº</th><th>Tipo</th><th>Vista</th><th>Diária</th><th></th></tr></thead>
+            <tbody>
+              {quartos.map((q) => (
+                <tr key={q.numero}>
+                  <td>{q.numero}</td><td>{q.tipo}</td><td>{q.vista}</td><td>{BRL(q.diaria)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <button className="btn btn-outline btn-sm" onClick={() => setEditando(q)}>{t(lang, 'editar')}</button>{' '}
+                    <button
+                      className="btn btn-outline btn-sm"
+                      onClick={async () => {
+                        if (!window.confirm(`Remover o quarto ${q.numero}?`)) return;
+                        try { await removerQuarto(q.numero); notify(`Quarto ${q.numero} removido.`); carregar(); }
+                        catch (err) { setErro(err instanceof Error ? err.message : 'Não consegui remover.'); }
+                      }}
+                    >
+                      {t(lang, 'remover')}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <form onSubmit={salvarNovo} className="card" style={{ marginTop: 0 }}>
+          <h3>{t(lang, 'adicionarQuarto')}</h3>
+          <div className="campo-row">
+            <div className="campo"><label>Número</label><input type="number" value={novo.numero || ''} onChange={(e) => setNovo({ ...novo, numero: +e.target.value })} required /></div>
+            <div className="campo"><label>Tipo</label><input value={novo.tipo} onChange={(e) => setNovo({ ...novo, tipo: e.target.value })} /></div>
+          </div>
+          <div className="campo-row">
+            <div className="campo"><label>Nome</label><input value={novo.nome} onChange={(e) => setNovo({ ...novo, nome: e.target.value })} /></div>
+            <div className="campo"><label>Vista</label><input value={novo.vista} onChange={(e) => setNovo({ ...novo, vista: e.target.value })} /></div>
+          </div>
+          <div className="campo-row">
+            <div className="campo"><label>Capacidade</label><input type="number" value={novo.capacidade} onChange={(e) => setNovo({ ...novo, capacidade: +e.target.value })} /></div>
+            <div className="campo"><label>Metragem (m²)</label><input type="number" value={novo.metragemM2} onChange={(e) => setNovo({ ...novo, metragemM2: +e.target.value })} /></div>
+          </div>
+          <div className="campo-row">
+            <div className="campo"><label>Diária (R$)</label><input type="number" value={novo.diaria} onChange={(e) => setNovo({ ...novo, diaria: +e.target.value })} /></div>
+            <div className="campo"><label>Foto (URL)</label><input value={novo.foto} onChange={(e) => setNovo({ ...novo, foto: e.target.value })} placeholder="https://…" /></div>
+          </div>
+          <button className="btn btn-gold btn-sm" type="submit">{t(lang, 'adicionarQuarto')}</button>
+          {erro && <p className="msg erro">{erro}</p>}
+        </form>
+      </div>
 
       {editando && (
         <form onSubmit={salvarEdicao} className="card" style={{ marginTop: '1rem' }}>
@@ -494,28 +606,6 @@ function GestaoQuartos({ lang, notify }: { lang: Lang; notify: (m: string) => vo
           </div>
         </form>
       )}
-
-      <form onSubmit={salvarNovo} className="card" style={{ marginTop: '1rem' }}>
-        <h3>{t(lang, 'adicionarQuarto')}</h3>
-        <div className="campo-row">
-          <div className="campo"><label>Número</label><input type="number" value={novo.numero || ''} onChange={(e) => setNovo({ ...novo, numero: +e.target.value })} required /></div>
-          <div className="campo"><label>Tipo</label><input value={novo.tipo} onChange={(e) => setNovo({ ...novo, tipo: e.target.value })} /></div>
-        </div>
-        <div className="campo-row">
-          <div className="campo"><label>Nome</label><input value={novo.nome} onChange={(e) => setNovo({ ...novo, nome: e.target.value })} /></div>
-          <div className="campo"><label>Vista</label><input value={novo.vista} onChange={(e) => setNovo({ ...novo, vista: e.target.value })} /></div>
-        </div>
-        <div className="campo-row">
-          <div className="campo"><label>Capacidade</label><input type="number" value={novo.capacidade} onChange={(e) => setNovo({ ...novo, capacidade: +e.target.value })} /></div>
-          <div className="campo"><label>Metragem (m²)</label><input type="number" value={novo.metragemM2} onChange={(e) => setNovo({ ...novo, metragemM2: +e.target.value })} /></div>
-        </div>
-        <div className="campo-row">
-          <div className="campo"><label>Diária (R$)</label><input type="number" value={novo.diaria} onChange={(e) => setNovo({ ...novo, diaria: +e.target.value })} /></div>
-          <div className="campo"><label>Foto (URL)</label><input value={novo.foto} onChange={(e) => setNovo({ ...novo, foto: e.target.value })} placeholder="https://…" /></div>
-        </div>
-        <button className="btn btn-gold btn-sm" type="submit">{t(lang, 'adicionarQuarto')}</button>
-        {erro && <p className="msg erro">{erro}</p>}
-      </form>
     </div>
   );
 }

@@ -23,6 +23,8 @@ interface AssistenteProps {
   onAbrirEstadia: () => void;
   onAbrirMapa: () => void;
   onAbrirAdmin: () => void;
+  onAbrirGaleria: () => void;
+  onAbrirPlanos: () => void;
 }
 
 const FOTO = `${import.meta.env.BASE_URL}assistente.png`;
@@ -225,7 +227,7 @@ async function construirResposta(
   }
 }
 
-export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirAdmin }: AssistenteProps) {
+export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirAdmin, onAbrirGaleria, onAbrirPlanos }: AssistenteProps) {
   const [aberto, setAberto] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [digitando, setDigitando] = useState(false);
@@ -291,8 +293,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
     if (acao === 'mapa') onAbrirMapa();
     else if (acao === 'estadia') onAbrirEstadia();
     else if (acao === 'admin') onAbrirAdmin();
-    else if (acao === 'planos') document.querySelector('#planos')?.scrollIntoView({ behavior: 'smooth' });
-    else if (acao === 'galeria') document.querySelector('#galeria')?.scrollIntoView({ behavior: 'smooth' });
+    else if (acao === 'planos') onAbrirPlanos();
+    else if (acao === 'galeria') onAbrirGaleria();
   }
 
   const rotuloAcao: Record<AcaoTipo, string> = {

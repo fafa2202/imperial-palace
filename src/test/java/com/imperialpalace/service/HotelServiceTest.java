@@ -34,6 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 2) expiração da trava de 15 min e do PIX de 30 min;
  * 3) chave digital só após check-in online e às 11h do dia da chegada;
  * 4) check-in online valida CPF; PIX gera BR Code válido.
+ * Nota: os testes usam o 404 como "quarto livre" porque o 401 nasce
+ * ocupado no seed (como no snapshot da auditoria 2026-11-26).
  */
 @SpringBootTest
 @Transactional
@@ -108,14 +110,14 @@ class HotelServiceTest {
         LocalDate dia = DIA;
         Instant agora = TestClockConfig.AGORA;
 
-        Reserva reserva = hotel.criarReserva(401, "Fabiano", dia, dia.plusDays(1));
+        Reserva reserva = hotel.criarReserva(404, "Fabiano", dia, dia.plusDays(1));
         assertEquals(Reserva.Status.TRAVADA, reserva.getStatus());
 
         hotel.verificarExpiracoes(agora.plusSeconds(16 * 60));
         assertEquals(Reserva.Status.CANCELADA, reserva.getStatus());
 
         // Quarto liberado: dá para reservar de novo no mesmo período.
-        Reserva nova = hotel.criarReserva(401, "Outro Hóspede", dia, dia.plusDays(1));
+        Reserva nova = hotel.criarReserva(404, "Outro Hóspede", dia, dia.plusDays(1));
         assertEquals(Reserva.Status.TRAVADA, nova.getStatus());
     }
 
@@ -231,18 +233,61 @@ class HotelServiceTest {
     }
 
     @Test
-    void mapaMostraAvisoAbaixoDoQuartoOcupado() {
-        LocalDate dia = DIA;
-
-        Reserva reserva = hotel.criarReserva(402, "Fabiano", dia, dia.plusDays(2));
-        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
-
+    void mapaMostraReservaChegaDaProximaReservaFutura() {
+        // A reserva semeada ocupa o 402 de hoje+3 a hoje+5.
         var mapa = hotel.mapaQuartos();
         var q402 = mapa.stream().filter(m -> (int) m.get("numero") == 402).findFirst().orElseThrow();
         var q403 = mapa.stream().filter(m -> (int) m.get("numero") == 403).findFirst().orElseThrow();
-        assertEquals(true, q402.get("ocupado"));
-        assertEquals("Quarto ocupado no momento", q402.get("avisoOcupado"));
-        assertEquals(false, q403.get("ocupado"));
-        assertEquals("", q403.get("avisoOcupado"));
+        assertEquals("2026-11-15", q402.get("reservaChega"));
+        assertEquals("", q403.get("reservaChega"));
+    }
+
+    @Test
+    void removerConsumo_baixaQuantidadeESomeALinha() {
+        LocalDate dia = DIA;
+        Reserva reserva = hotel.criarReserva(404, "Fabiano", dia, dia.plusDays(1));
+        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
+        hotel.pedirNoQuarto(reserva.getId(), "Água — frigobar", 2);
+
+        Reserva aposPedido = reservas.findById(reserva.getId()).orElseThrow();
+        assertEquals(1, aposPedido.getConsumos().size());
+        assertEquals(2, aposPedido.getConsumos().get(0).getQuantidade());
+
+        hotel.removerConsumo(reserva.getId(), "Água — frigobar");
+        Reserva aposUm = reservas.findById(reserva.getId()).orElseThrow();
+        assertEquals(1, aposUm.getConsumos().size());
+        assertEquals(1, aposUm.getConsumos().get(0).getQuantidade());
+
+        hotel.removerConsumo(reserva.getId(), "Água — frigobar");
+        Reserva aposDois = reservas.findById(reserva.getId()).orElseThrow();
+        assertTrue(aposDois.getConsumos().isEmpty(), "linha zerada deve sumir do extrato");
+        assertEquals(0, aposDois.totalConsumos().intValue());
+    }
+
+    @Test
+    void removerConsumo_semPagamento_bloqueia() {
+        Reserva reserva = hotel.criarReserva(404, "Fabiano", DIA, DIA.plusDays(1));
+        assertThrows(IllegalStateException.class,
+                () -> hotel.removerConsumo(reserva.getId(), "Água — frigobar"));
+    }
+
+    @Test
+    void removerConsumo_itemInexistente_erro() {
+        Reserva reserva = hotel.criarReserva(404, "Fabiano", DIA, DIA.plusDays(1));
+        hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
+        assertThrows(IllegalArgumentException.class,
+                () -> hotel.removerConsumo(reserva.getId(), "Suco — frigobar"));
+    }
+
+    @Test
+    void listarUsuarios_trazEquipeComTipoECargo() {
+        var usuarios = hotel.listarUsuarios();
+        assertTrue(usuarios.size() >= 32, "deveria listar ao menos as 32 contas da equipe");
+        var gerente = usuarios.stream()
+                .filter(u -> "gerente.geral@imperialpalace.com".equals(u.get("usuario")))
+                .findFirst().orElseThrow();
+        assertEquals("Gerente Geral", gerente.get("cargo"));
+        assertEquals("Equipe", gerente.get("tipo"));
+        assertTrue(usuarios.stream().anyMatch(u -> "Hóspede".equals(u.get("tipo")) || "Equipe".equals(u.get("tipo"))));
     }
 }

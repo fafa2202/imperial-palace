@@ -137,12 +137,16 @@ export function BookingModal({
                   <small>{q.tipo}</small>
                   <small>{q.vista}</small>
                   <small>{BRL(q.diaria)}/noite</small>
-                  <small>{q.ocupado ? t(lang, 'quartoOcupado') : t(lang, 'livre')}</small>
+                  {q.ocupado
+                    ? <small>{t(lang, 'quartoOcupado')}</small>
+                    : q.reservaChega
+                      ? <small>{t(lang, 'reservaChega')} {q.reservaChega.split('-').slice(1).reverse().join('/')}</small>
+                      : <small>{t(lang, 'livre')}</small>}
                 </button>
                 {q.ocupado ? (
                   <div className="aviso-ocupado">
-                    <span className="sino-ico">🔔</span> {t(lang, 'quartoOcupado')}
-                    {q.ocupadoAte ? ` · ${t(lang, 'ocupadoAte')} ${q.ocupadoAte}` : ''}
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
+                    {t(lang, 'quartoOcupado')}
                   </div>
                 ) : null}
               </div>
@@ -309,7 +313,7 @@ function PagamentoModal({
           {t(lang, 'resumo')}
         </button>
         <button className={`pag-tab${aba === 'cartao' ? ' ativo' : ''}`} onClick={() => setAba('cartao')}>
-          💳 {t(lang, 'cartao')}
+          {t(lang, 'cartao')}
         </button>
         <button className={`pag-tab${aba === 'pix' ? ' ativo' : ''}`} onClick={() => setAba('pix')}>
           ◆ PIX

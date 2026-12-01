@@ -267,7 +267,7 @@ curl -s -X POST localhost:8080/api/reservas -H 'Content-Type: application/json' 
 ./mvnw test
 ```
 
-**46 testes, todos passando**, cobrindo as regras dos quadros: conflito
+**50 testes, todos passando**, cobrindo as regras dos quadros: conflito
 402 → 405 (na reserva e ao ficar mais dias), expiração da trava de 15
 min, expiração do PIX de 30 min, cartão recusado bloqueando check-in e
 chave, chave só após check-in online e às 11h, CPF válido/inválido,
@@ -304,10 +304,11 @@ src/main/java/com/imperialpalace/
 src/main/resources/
   application.properties           # H2 em arquivo ./data/imperial-palace
   static/                          # frontend React compilado (gerado por npm run build)
-src/test/java/...                   # 46 testes das regras
+src/test/java/...                   # 50 testes das regras
 frontend/                          # React + Vite + TypeScript (o site)
   src/App.tsx, api.ts, i18n.ts (PT/EN/ES/FR/DE), Auth.tsx, Booking.tsx,
-      Stay.tsx, Admin.tsx, components.tsx, data.ts, styles.css
+      Stay.tsx, Admin.tsx, Assistant.tsx, Tour360.tsx, components.tsx,
+      data.ts, styles.css, main.tsx
 ```
 
 Para mexer no frontend: edite em `frontend/src/`, rode `npm run build`
