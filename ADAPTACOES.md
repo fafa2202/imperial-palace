@@ -190,7 +190,50 @@ original ("Imperial Palace — I⌄") — o truncamento é o do original,
 não um defeito. O balão da assistente ("Posso ajudar?") aparece no
 canto inferior direito do hero, como no original.
 
-## 7. Como rodar
+## 7. Contraste e legibilidade (dez/2026)
+
+Fabiano mandou um print em que as linhas do cartão do quarto —
+"Diária × 2 noites R$ 1.560,00" e "Taxa de serviço (10%) R$ 156,00" —
+apareciam em azul bem claro, quase invisível sobre o cartão branco,
+e disse que muita letra no site não dava para enxergar. Auditoria
+de contraste em todo o frontend (só cores — nenhum texto, valor,
+ordem ou layout mudou):
+
+- **`--muted` #687b89 → #54687a** (contraste sobre branco: 4,39 → 5,77).
+  Corrige de uma vez todos os textos secundários que usam essa
+  variável (33 ocorrências): subtítulos de seção, descrições dos
+  quartos, rótulos dos campos de data, legendas do mapa, preços
+  antigos, notas de rodapé dos cartões, textos do painel admin e
+  do modal de login.
+- **`--gold2` #c98a2b → #9c6a12** (contraste sobre branco: 2,94 → 4,68).
+  Corrige os textos dourados pequenos: datas das notificações,
+  "Voltar ao site" no admin, títulos das sugestões da assistente e
+  botões de ação do chat.
+- **`.totais` do cartão do quarto:** as linhas "Diária × 2 noites"
+  e "Taxa de serviço (10%)" agora têm a cor fixada explicitamente
+  em `--ink` (#1f2f3c, contraste 13,72 sobre branco) — são as
+  linhas exatas do print do Fabiano.
+- **Kicker do hero:** era azul-marinho (`var(--navy)`) sobre o vídeo
+  — ilegível nos quadros escuros do pôr do sol. Passou para dourado
+  claro #ffd9a0 com sombra (contraste 11,06 sobre azul-marinho).
+  Desvio deliberado do original literal (que tem o kicker
+  azul-marinho): legibilidade vem primeiro; a versão no Muse já
+  usa o mesmo dourado.
+- **Selo "Aguardando":** texto branco sobre dourado #e9a13b
+  (contraste 2,18) → texto escuro #241a05 (7,86).
+- **Trust bar:** subtítulos com peso 300 → 400 (além do `--muted`
+  mais escuro).
+- **Selo "OCUPADO":** #5b6b78 → #45525d (5,50 → 8,02).
+- **Painel admin:** "OCUPAÇÃO AGORA" — textos brancos com
+  opacidade .65/.75 → .80/.85.
+- **Topo:** subtítulo "HOTELS & RESORTS" e o cargo no chip do
+  usuário, de .72/.75 → .85 de opacidade do branco.
+
+Verificado com o projeto rodando e prints do cartão do quarto
+(desktop e celular), hero, mapa, planos, rodapé, modal de login e
+painel admin — todas as linhas legíveis.
+
+## 8. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`
