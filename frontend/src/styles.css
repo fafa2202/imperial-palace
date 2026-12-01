@@ -1,18 +1,23 @@
-/* ---------- fontes auto-hospedadas (iguais às do ao vivo: Playfair Display + Poppins) ---------- */
-@font-face{font-family:'Playfair Display';font-style:normal;font-weight:500 700;font-display:swap;src:url('/fonts/playfair-500-700.woff2') format('woff2')}
-@font-face{font-family:'Playfair Display';font-style:italic;font-weight:500 600;font-display:swap;src:url('/fonts/playfair-italic-500-600.woff2') format('woff2')}
-@font-face{font-family:'Poppins';font-style:normal;font-weight:300;font-display:swap;src:url('/fonts/poppins-300.woff2') format('woff2')}
-@font-face{font-family:'Poppins';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/poppins-400.woff2') format('woff2')}
-@font-face{font-family:'Poppins';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/poppins-500.woff2') format('woff2')}
-@font-face{font-family:'Poppins';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/poppins-600.woff2') format('woff2')}
 /* ---------- números: fonte simples do sistema, fácil de ler ---------- */
 /* Mesma família, mas só para dígitos e pontuação numérica (0-9 , . % × − + / – — ²):
    o navegador usa a fonte do sistema nesses caracteres e mantém Playfair/Poppins
-   nas letras. Declaradas DEPOIS das faces acima para vencerem no empate. */
-@font-face{font-family:'Poppins';font-style:normal;font-weight:100 900;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
-@font-face{font-family:'Playfair Display';font-style:normal;font-weight:100 900;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
-@font-face{font-family:'Playfair Display';font-style:italic;font-weight:100 900;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
+   nas letras. As faces originais abaixo EXCLUEM esses caracteres no unicode-range,
+   então só estas faces os cobrem. Pesos iguais aos das faces originais. */
+@font-face{font-family:'Poppins';font-style:normal;font-weight:300;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:400;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:500;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:600;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
+@font-face{font-family:'Playfair Display';font-style:normal;font-weight:500 700;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
+@font-face{font-family:'Playfair Display';font-style:italic;font-weight:500 600;font-display:swap;src:local('Segoe UI'),local('Roboto'),local('Helvetica Neue'),local('Arial'),local('Liberation Sans'),local('DejaVu Sans');unicode-range:U+0030-0039,U+002C,U+002E,U+0025,U+00D7,U+2212,U+002B,U+002F,U+2013,U+2014,U+00B2}
 .num{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-variant-numeric:tabular-nums}
+
+/* ---------- fontes auto-hospedadas (iguais às do ao vivo: Playfair Display + Poppins) ---------- */
+@font-face{font-family:'Playfair Display';font-style:normal;font-weight:500 700;font-display:swap;src:url('/fonts/playfair-500-700.woff2') format('woff2');unicode-range:U+0000-0024,U+0026-002A,U+002D,U+003A-00B1,U+00B3-00D6,U+00D8-2012,U+2015-2211,U+2213-10FFFF}
+@font-face{font-family:'Playfair Display';font-style:italic;font-weight:500 600;font-display:swap;src:url('/fonts/playfair-italic-500-600.woff2') format('woff2');unicode-range:U+0000-0024,U+0026-002A,U+002D,U+003A-00B1,U+00B3-00D6,U+00D8-2012,U+2015-2211,U+2213-10FFFF}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:300;font-display:swap;src:url('/fonts/poppins-300.woff2') format('woff2');unicode-range:U+0000-0024,U+0026-002A,U+002D,U+003A-00B1,U+00B3-00D6,U+00D8-2012,U+2015-2211,U+2213-10FFFF}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/poppins-400.woff2') format('woff2');unicode-range:U+0000-0024,U+0026-002A,U+002D,U+003A-00B1,U+00B3-00D6,U+00D8-2012,U+2015-2211,U+2213-10FFFF}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/poppins-500.woff2') format('woff2');unicode-range:U+0000-0024,U+0026-002A,U+002D,U+003A-00B1,U+00B3-00D6,U+00D8-2012,U+2015-2211,U+2213-10FFFF}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/poppins-600.woff2') format('woff2');unicode-range:U+0000-0024,U+0026-002A,U+002D,U+003A-00B1,U+00B3-00D6,U+00D8-2012,U+2015-2211,U+2213-10FFFF}
 :root{
   --navy:#0c2a3f; --navy2:#071e2e; --navy3:#0a2233; --deep:#0a2438;
   --gold:#e9a13b; --gold2:#9c6a12; --gold-soft:#fdf3df;

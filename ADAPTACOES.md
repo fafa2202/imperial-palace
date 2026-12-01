@@ -243,12 +243,21 @@ que de para ter um simplicidade em visualizar".
   simples do sistema do aparelho — `system-ui, -apple-system,
   "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` — sem
   baixar nenhum arquivo novo de fonte.
-- **Como foi feito (só CSS):** três regras `@font-face` com a mesma
-  família (`Poppins` e `Playfair Display`, normal e itálico) mas com
+- **Como foi feito (só CSS, sem mexer em nenhum componente):**
+  regras `@font-face` com a mesma família (`Poppins` nos pesos
+  300/400/500/600 e `Playfair Display` normal 500–700 e itálico
+  500–600, os mesmos pesos das faces originais) mas com
   `unicode-range` só para dígitos e pontuação numérica
-  (`0-9 , . % × − + / – — ²`). O navegador usa a fonte do sistema
-  nesses caracteres e mantém Playfair nos títulos e Poppins no texto.
-  Declaradas depois das faces originais para vencerem no empate.
+  (`0-9 , . % × − + / – — ²`), com `src: local(...)` da pilha do
+  sistema. E as faces originais (woff2) ganharam `unicode-range`
+  EXCLUINDO esses caracteres — então, para um dígito, só as faces
+  do sistema cobrem o caractere e o navegador as usa; as letras
+  continuam em Playfair/Poppins. (Detalhe técnico: só o
+  `unicode-range` não bastou — na primeira tentativa o navegador
+  seguiu usando o woff2 para os dígitos; foi preciso excluir os
+  dígitos das faces originais. Confirmado por medição no navegador:
+  a largura de "0123456789" em Poppins passou de 118,86 — igual à
+  do woff2 puro — para 111,23, igual à da fonte do sistema.)
   Além disso, `body` ganhou `font-variant-numeric: tabular-nums`
   (dígitos alinhados em colunas de preços) e existe a classe
   utilitária `.num` com a mesma pilha.
