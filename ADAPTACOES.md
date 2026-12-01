@@ -163,9 +163,16 @@ cartão branco do mapa, acima da grade.
 
 **Mapa — cartão de detalhe.** Check-in e check-out eram texto
 ("Check-in: 03/12 · Check-out: 05/12"); no ao vivo são dois campos
-de data (03/12/2026 e 05/12/2026) com ícone de calendário. A caixa
-de conflito só aparece quando as datas escolhidas se sobrepõem de
-fato a uma reserva — com o seed novo, 03/12–05/12 não conflita.
+de data (03/12/2026 e 05/12/2026) com ícone de calendário. O total
+dizia "Total geral"; no ao vivo é "Total da estadia" (nova chave
+`totalEstadiaMapa` — o "Total geral" continua no resumo do pagamento).
+A linha da diária dizia "Diária × 2 noite(s)"; no ao vivo é "Diária
+× 2 noites" (plural tratado por idioma). A caixa de conflito só
+aparece quando as datas escolhidas se sobrepõem de fato a uma
+reserva — com o seed novo, 03/12–05/12 não conflita. O cartão do
+quarto selecionado pulsava (opacidade 50% no meio do ciclo) e podia
+parecer cinza num print; no ao vivo ele é azul-marinho sólido —
+a pulsação foi removida.
 
 **Header.** O sino vinha antes do seletor de idioma; no ao vivo a
 ordem é: "PT ⌄", sino com selo vermelho 4, "Entrar", "Reservar →".

@@ -488,7 +488,7 @@ export default function App() {
                     <div className="totais">
                       <div><span>{t(lang, 'diariaX').replace('{n}', String(noites)).replace('(s)', noites === 1 ? '' : 's')}</span><b>{BRL(totalDiarias)}</b></div>
                       <div><span>{t(lang, 'taxaServico')} (10%)</span><b>{BRL(taxa)}</b></div>
-                      <div className="total"><span>{t(lang, 'totalGeral')}</span><b>{BRL(total)}</b></div>
+                      <div className="total"><span>{t(lang, 'totalEstadiaMapa')}</span><b>{BRL(total)}</b></div>
                     </div>
                     <div className="linha">
                       <button className="btn btn-outline" onClick={() => setTour({ numero: detalhe.numero, tipo: detalhe.tipo })}>{t(lang, 'ver360')}</button>
