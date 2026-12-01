@@ -38,9 +38,9 @@ export function AdminPanel({
   const [carregando, setCarregando] = useState(true);
   const [busca, setBusca] = useState('');
   const [naoLidas, setNaoLidas] = useState(0);
-  const [chegadas, setChegadas] = useState<Movimento[]>([]);
-  const [saidas, setSaidas] = useState<Movimento[]>([]);
   const [reservasLista, setReservasLista] = useState<PainelEquipeLinha[]>([]);
+  const [quartos, setQuartos] = useState<Quarto[]>([]);
+  const [filtroPizza, setFiltroPizza] = useState<'todas' | 'atual' | 'anterior'>('todas');
   const lideranca = !!sessao.ehLideranca;
 
   useEffect(() => {
@@ -54,9 +54,8 @@ export function AdminPanel({
       setCarregando(false);
     });
     getNotificacoes().then((n) => setNaoLidas(n.naoLidas)).catch(() => undefined);
-    chegadasHoje().then(setChegadas).catch(() => undefined);
-    saidasHoje().then(setSaidas).catch(() => undefined);
     painelEquipe('recepcao').then((p) => setReservasLista(p.reservas)).catch(() => undefined);
+    listarQuartos().then(setQuartos).catch(() => undefined);
   }, [lideranca]);
 
   // Busca do topo: salta para a aba certa conforme a palavra.
@@ -88,31 +87,75 @@ export function AdminPanel({
       ];
 
   const indicadores = (doc?.indicadores ?? {}) as Record<string, string>;
-  const tarefas = (doc?.tarefas ?? painel?.tarefas ?? []) as { titulo: string; detalhe: string; status: string }[];
   const alertasDoc = (doc?.alertas ?? []) as string[];
   const equipeDoc = (doc?.equipe ?? []) as { nome: string; cargo: string; status: string }[];
-  const financeiroMensal = (doc?.financeiroMensal ?? []) as { mes: string; receita: number; lucro: number }[];
-  const receita = Number(doc?.receita ?? 326400);
-  const despesas = Number(doc?.despesas ?? 238100);
-  const lucro = Number(doc?.lucro ?? receita - despesas);
+  const financeiroMensal = ((doc?.financeiroMensal ?? painel?.financeiroMensal ?? []) as { mes: string; receita: number; lucro: number }[]);
+  const receita = Number(doc?.receita ?? painel?.receita ?? 326400);
+  const despesas = Number(doc?.despesas ?? painel?.despesas ?? 238100);
+  const lucro = Number(doc?.lucro ?? painel?.lucro ?? receita - despesas);
 
-  // Subtítulos dos cartões de indicadores (textos que já existem no painel).
-  const subIndicador: Record<string, string> = {
-    'Ocupação': 'Ocupação-alvo 80%',
-    'Diária média': 'Por noite',
-    'RevPAR': 'Por quarto disponível',
-    'Funcionários': '32 cargos · 8 setores',
-    'Lucro': 'Receita − despesas',
-  };
   const ocupacaoTxt =
     indicadores['Ocupação'] ??
     ((painel?.indicadores as Record<string, string> | undefined)?.['Ocupação'] ?? '80%');
   const ocupacaoPct = Math.min(100, Math.max(0, parseInt(String(ocupacaoTxt).replace(/\D/g, ''), 10) || 80));
   const indicadoresPainel = (painel?.indicadores ?? {}) as Record<string, string>;
 
-  // Contagens reais do dia (para os cartões de Reservas e Check-ins).
-  const checkinsFeitos = chegadas.filter((c) => c.checkinFeito).length;
-  const movimentoHoje = chegadas.length + saidas.length;
+  // ---- Relatório de Vendas (visão geral): tudo calculado dos dados reais ----
+  // Variação mês a mês (último mês do financeiroMensal vs o anterior).
+  const ultMes = financeiroMensal[financeiroMensal.length - 1];
+  const penultMes = financeiroMensal[financeiroMensal.length - 2];
+  const variacao = (atual: number, anterior: number) => (anterior > 0 ? ((atual - anterior) / anterior) * 100 : 0);
+  const variacaoReceita = ultMes && penultMes ? variacao(ultMes.receita, penultMes.receita) : 0;
+  const variacaoLucro = ultMes && penultMes ? variacao(ultMes.lucro, penultMes.lucro) : 0;
+  // Ocupação vs a meta de 80% (o selo mostra o desvio da meta).
+  const variacaoOcupacao = ((ocupacaoPct - 80) / 80) * 100;
+
+  // Reservas ativas (a cancelada não é venda) e os dois meses com check-in.
+  const reservasAtivas = reservasLista.filter((r) => r.status !== 'CANCELADA');
+  const mesesCheckin = [...new Set(reservasAtivas.map((r) => r.checkin.slice(0, 7)))].sort();
+  const ultimoMesCheckin = mesesCheckin[mesesCheckin.length - 1];
+  const penultimoMesCheckin = mesesCheckin[mesesCheckin.length - 2];
+  const reservasUltimoMes = ultimoMesCheckin ? reservasAtivas.filter((r) => r.checkin.startsWith(ultimoMesCheckin)).length : 0;
+  const reservasPenultimoMes = penultimoMesCheckin ? reservasAtivas.filter((r) => r.checkin.startsWith(penultimoMesCheckin)).length : 0;
+  const variacaoReservas = variacao(reservasUltimoMes, reservasPenultimoMes);
+
+  // Vendas por tipo de quarto (valor total da reserva: diárias + taxa + consumos).
+  const tipoDoQuarto = new Map(quartos.map((q) => [q.numero, q.tipo]));
+  const mesFiltroPizza = filtroPizza === 'atual' ? ultimoMesCheckin : filtroPizza === 'anterior' ? penultimoMesCheckin : undefined;
+  const reservasPizza = filtroPizza === 'todas' || !mesFiltroPizza
+    ? reservasAtivas
+    : reservasAtivas.filter((r) => r.checkin.startsWith(mesFiltroPizza));
+  const vendasPorTipo = new Map<string, number>();
+  reservasPizza.forEach((r) => {
+    const tipo = tipoDoQuarto.get(r.quarto) ?? 'Quarto';
+    vendasPorTipo.set(tipo, (vendasPorTipo.get(tipo) ?? 0) + (r.total ?? 0));
+  });
+  const totalPizza = [...vendasPorTipo.values()].reduce((a, b) => a + b, 0);
+  const fatiasPizza = [...vendasPorTipo.entries()]
+    .map(([tipo, valor]) => ({ tipo, valor, parte: totalPizza > 0 ? (valor / totalPizza) * 100 : 0, cor: COR_TIPO_QUARTO[tipo] ?? '#8fceaa' }))
+    .sort((a, b) => b.valor - a.valor);
+  let anguloPizza = -Math.PI / 2;
+  const fatiasComCaminho = fatiasPizza.map((f) => {
+    const a0 = anguloPizza;
+    const a1 = anguloPizza + (f.parte / 100) * Math.PI * 2;
+    anguloPizza = a1;
+    return { ...f, d: f.parte >= 99.9 ? '' : fatiaPizza(110, 110, 104, a0, a1) };
+  });
+
+  // Crescimento de hóspedes: reservas por tipo de quarto (os 4 tipos do hotel).
+  const reservasPorTipo = new Map<string, number>();
+  reservasAtivas.forEach((r) => {
+    const tipo = tipoDoQuarto.get(r.quarto) ?? 'Quarto';
+    reservasPorTipo.set(tipo, (reservasPorTipo.get(tipo) ?? 0) + 1);
+  });
+  const crescimento = TIPOS_QUARTO.map((tipo) => {
+    const n = reservasPorTipo.get(tipo) ?? 0;
+    return { tipo, n, parte: reservasAtivas.length > 0 ? (n / reservasAtivas.length) * 100 : 0, cor: COR_TIPO_QUARTO[tipo] ?? '#8fceaa' };
+  });
+  const bolhas = crescimento.filter((c) => c.parte > 0).sort((a, b) => b.parte - a.parte);
+
+  // Data de hoje no formato da referência ("terça-feira, 1 de dezembro de 2026").
+  const dataHoje = new Date().toLocaleDateString(LOCALE_POR_LANG[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   // Salva a Receita editada no cartão (mesmo padrão da aba Financeiro).
   const salvarReceita = (valorBruto: string) => {
@@ -140,6 +183,15 @@ export function AdminPanel({
     salvarDoc({ ...doc, indicadores: { ...indicadores, [chave]: valor } });
   };
 
+  // Botão de uma aba do menu lateral (seções MENU / FINANCIAL / TOOLS).
+  const botaoAba = (a: { id: AbaAdmin; label: string }) => (
+    <button key={a.id} className={aba === a.id ? 'ativo' : ''} onClick={() => setAba(a.id)}>
+      <IconeAdmin id={a.id} />
+      <span className="dz-menu-label">{a.label}</span>
+      {a.id === 'alertas' && naoLidas > 0 && <span className="dash-badge">{naoLidas}</span>}
+    </button>
+  );
+
   return (
     <div className="admin">
       <aside className="admin-menu">
@@ -147,19 +199,20 @@ export function AdminPanel({
           ✦ IMPERIAL <span>PALACE</span>
         </a>
         <p className="admin-secao">Menu</p>
-        {abas.map((a) => (
-          <button key={a.id} className={aba === a.id ? 'ativo' : ''} onClick={() => setAba(a.id)}>
-            <IconeAdmin id={a.id} />
-            <span className="dz-menu-label">{a.label}</span>
-            {a.id === 'alertas' && naoLidas > 0 && <span className="dash-badge">{naoLidas}</span>}
-          </button>
-        ))}
-        <p className="admin-secao">Geral</p>
+        {abas.filter((a) => a.id === 'visao' || a.id === 'reservas' || a.id === 'alertas' || a.id === 'equipe').map(botaoAba)}
+        {lideranca && (
+          <>
+            <p className="admin-secao">Financial</p>
+            {abas.filter((a) => a.id === 'financeiro' || a.id === 'relatorios').map(botaoAba)}
+          </>
+        )}
+        <p className="admin-secao">Tools</p>
         <button className="voltar" onClick={onVoltar}>
           <IconeAdmin id="voltar" />
           {t(lang, 'voltarSite')}
         </button>
         <div className="admin-ocupacao">
+          <span className="admin-ocupacao-logo" aria-hidden="true">✦</span>
           <small>Ocupação agora</small>
           <b>{ocupacaoPct}%</b>
           <span>Diária média {indicadores['Diária média'] ?? indicadoresPainel['Diária média'] ?? 'R$ 500'}</span>
@@ -173,7 +226,7 @@ export function AdminPanel({
             <input
               value={busca}
               onChange={(e) => buscarAdmin(e.target.value)}
-              placeholder="Buscar hóspedes, quartos, equipe, tarefas, alertas…"
+              placeholder="Buscar hóspedes, quartos, equipe, alertas…"
               aria-label="Buscar no painel"
             />
             <span className="cmd-chip">⌘F</span>
@@ -193,8 +246,8 @@ export function AdminPanel({
         </div>
         <div className="admin-cabecalho">
           <div>
-            <h2>{aba === 'visao' ? String(painel?.titulo ?? t(lang, 'visaoGeral')) : abas.find((a) => a.id === aba)?.label}</h2>
-            {aba === 'visao' && painel?.subtitulo ? <p className="muted">{String(painel.subtitulo)}</p> : null}
+            <h2>{aba === 'visao' ? 'Relatório de Vendas' : abas.find((a) => a.id === aba)?.label}</h2>
+            {aba === 'visao' && <p className="muted">{dataHoje}</p>}
           </div>
           {aba === 'visao' && (
             <div className="admin-acoes">
@@ -213,27 +266,16 @@ export function AdminPanel({
         {erro && <p className="msg erro">{erro}</p>}
 
         {aba === 'visao' && (
-          <div>
-            <div className="dz-kpis">
-              {lideranca ? (
-                <>
-                  <div className="dz-kpi cheio">
-                    <span className="dz-seta" aria-hidden="true">↗</span>
-                    <small>Ocupação</small>
+          <div className="sr-visao">
+            <div className="sr-linha">
+              <div className="sr-kpis">
+                <div className="sr-kpi cheio">
+                  <span className="sr-icone"><IconeSr id="receita" /></span>
+                  <span className={classeVariacao(variacaoReceita)}>{fmtVariacao(variacaoReceita)}</span>
+                  <small>Receita total</small>
+                  {lideranca ? (
                     <input
-                      className="dz-valor-input"
-                      value={indicadores['Ocupação'] ?? ''}
-                      onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, Ocupação: e.target.value } })}
-                      onBlur={(e) => setIndicador('Ocupação', e.target.value)}
-                      aria-label="Ocupação"
-                    />
-                    <span className="dz-sub">Ocupação-alvo 80%</span>
-                  </div>
-                  <div className="dz-kpi">
-                    <span className="dz-seta" aria-hidden="true">↗</span>
-                    <small>Receita</small>
-                    <input
-                      className="dz-valor-input"
+                      className="sr-valor-input"
                       value={BRL(receita)}
                       onChange={(e) => {
                         const raw = e.target.value.replace(/[^\d,]/g, '');
@@ -242,160 +284,158 @@ export function AdminPanel({
                         if (!Number.isNaN(n)) setDoc({ ...doc, receita: Math.round(n * 100) / 100 });
                       }}
                       onBlur={(e) => salvarReceita(e.target.value)}
-                      aria-label="Receita"
+                      aria-label="Receita total"
                     />
-                    <span className="dz-sub">Receita do mês</span>
-                  </div>
-                  <div className="dz-kpi">
-                    <span className="dz-seta" aria-hidden="true">↗</span>
-                    <small>Reservas</small>
-                    <b className="dz-valor">{movimentoHoje}</b>
-                    <span className="dz-sub">Chegadas e saídas de hoje</span>
-                  </div>
-                  <div className="dz-kpi">
-                    <span className="dz-seta" aria-hidden="true">↗</span>
-                    <small>Check-ins</small>
-                    <b className="dz-valor">{checkinsFeitos}</b>
-                    <span className="dz-sub">de {chegadas.length} chegadas hoje</span>
-                  </div>
-                </>
-              ) : (
-                Object.entries(indicadoresPainel).slice(0, 4).map(([k, v], i) => (
-                  <div className={`dz-kpi${i === 0 ? ' cheio' : ''}`} key={k}>
-                    <span className="dz-seta" aria-hidden="true">↗</span>
-                    <small>{k}</small>
-                    <b className="dz-valor">{v}</b>
-                    <span className="dz-sub">{subIndicador[k] ?? ''}</span>
-                  </div>
-                ))
-              )}
-            </div>
-            <div className="dz-fileira">
-              {financeiroMensal.length > 0 && (
-                <div className="dz-card">
-                  <h3>Receita e lucro por mês</h3>
-                  <div className="dz-barras">
-                    {financeiroMensal.map((f) => {
-                      const max = Math.max(...financeiroMensal.map((x) => x.receita));
-                      const margem = f.receita > 0 ? Math.round((f.lucro / f.receita) * 100) : 0;
-                      const ehMax = f.receita === max;
-                      return (
-                        <div className="dz-col" key={f.mes}>
-                          {ehMax && <span className="dz-tag">{margem}% de lucro</span>}
-                          <span className="dz-valor-mes">{BRL(f.receita)}</span>
-                          <div className="dz-par">
-                            <div className="dz-barra rec" style={{ height: `${Math.max(8, (f.receita / max) * 110)}px` }} />
-                            <div className="dz-barra luc" style={{ height: `${Math.max(6, (f.lucro / max) * 110)}px` }} />
-                          </div>
-                          <small>{f.mes.split('/')[0]}</small>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <p className="dz-legenda">
-                    <span><i style={{ background: 'var(--dz-green)' }} /> Receita</span>{' · '}
-                    <span><i style={{ background: 'var(--dz-green-lt)' }} /> Lucro</span>
-                  </p>
+                  ) : (
+                    <b className="sr-valor">{BRL(receita)}</b>
+                  )}
+                  <span className="sr-nota">Receita vs mês anterior</span>
                 </div>
-              )}
-              <div className="dz-card">
-                <h3>Lembretes</h3>
-                {chegadas.length > 0 ? (
+                <div className="sr-kpi">
+                  <span className="sr-icone"><IconeSr id="lucro" /></span>
+                  <span className={classeVariacao(variacaoLucro)}>{fmtVariacao(variacaoLucro)}</span>
+                  <small>Lucro</small>
+                  <b className="sr-valor">{BRL(lucro)}</b>
+                  <span className="sr-nota">Lucro vs mês anterior</span>
+                </div>
+                <div className="sr-kpi">
+                  <span className="sr-icone"><IconeSr id="ocupacao" /></span>
+                  <span className={classeVariacao(variacaoOcupacao)}>{fmtVariacao(variacaoOcupacao)}</span>
+                  <small>Ocupação</small>
+                  {lideranca ? (
+                    <input
+                      className="sr-valor-input"
+                      value={indicadores['Ocupação'] ?? ''}
+                      onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, Ocupação: e.target.value } })}
+                      onBlur={(e) => setIndicador('Ocupação', e.target.value)}
+                      aria-label="Ocupação"
+                    />
+                  ) : (
+                    <b className="sr-valor">{ocupacaoTxt}</b>
+                  )}
+                  <span className="sr-nota">Ocupação-alvo 80%</span>
+                </div>
+                <div className="sr-kpi">
+                  <span className="sr-icone"><IconeSr id="reservas" /></span>
+                  <span className={classeVariacao(variacaoReservas)}>{fmtVariacao(variacaoReservas)}</span>
+                  <small>Reservas ativas</small>
+                  <b className="sr-valor">{reservasAtivas.length}</b>
+                  <span className="sr-nota">Check-ins em {nomeMesCurto(ultimoMesCheckin)}{penultimoMesCheckin ? ` vs ${nomeMesCurto(penultimoMesCheckin)}` : ''}</span>
+                </div>
+              </div>
+              <div className="sr-card sr-pizza">
+                <div className="sr-card-head">
+                  <div>
+                    <h3>Estatística de vendas</h3>
+                    <p className="muted">Vendas por tipo de quarto</p>
+                  </div>
+                  <select
+                    className="sr-select"
+                    value={filtroPizza}
+                    onChange={(e) => setFiltroPizza(e.target.value as 'todas' | 'atual' | 'anterior')}
+                    aria-label="Período das vendas"
+                  >
+                    <option value="todas">Todas as reservas</option>
+                    {ultimoMesCheckin && <option value="atual">Check-in em {nomeMesCurto(ultimoMesCheckin)}</option>}
+                    {penultimoMesCheckin && <option value="anterior">Check-in em {nomeMesCurto(penultimoMesCheckin)}</option>}
+                  </select>
+                </div>
+                {totalPizza > 0 ? (
                   <>
-                    <p className="dz-destaque"><b>{chegadas[0].hospede}</b></p>
-                    <p className="muted">
-                      Quarto {chegadas[0].quarto}
-                      {chegadas[0].horaChegada ? ` · Chegada prevista ${chegadas[0].horaChegada}` : ''}
-                    </p>
-                    <p style={{ marginTop: '.5rem' }}>
-                      {chegadas[0].checkinFeito ? (
-                        <span className="badge pago">Check-in feito</span>
-                      ) : (
-                        <span className="badge aguardando">Check-in pendente</span>
+                    <svg className="sr-pizza-svg" viewBox="0 0 220 220" role="img" aria-label="Vendas por tipo de quarto">
+                      {fatiasComCaminho.map((f) =>
+                        f.d ? (
+                          <path key={f.tipo} d={f.d} fill={f.cor} stroke="#fff" strokeWidth="2" />
+                        ) : (
+                          <circle key={f.tipo} cx="110" cy="110" r="104" fill={f.cor} />
+                        ),
                       )}
+                    </svg>
+                    <div className="sr-legenda-pizza">
+                      {fatiasComCaminho.map((f) => (
+                        <div className="sr-leg-linha" key={f.tipo}>
+                          <span className="sr-leg-dot" style={{ background: f.cor }} />
+                          <span className="sr-leg-nome">{f.tipo}</span>
+                          <b>{BRL(f.valor)}</b>
+                          <span className="sr-badge">{fmtPctInteiro(f.parte)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="muted">Nenhuma venda no período.</p>
+                )}
+              </div>
+            </div>
+            <div className="sr-linha">
+              <div className="sr-card">
+                <div className="sr-card-head">
+                  <div>
+                    <h3>Hábitos dos hóspedes</h3>
+                    <p className="muted">Receita e lucro por mês</p>
+                  </div>
+                  <span className="sr-chip">2026</span>
+                </div>
+                {financeiroMensal.length > 0 && (
+                  <>
+                    <p className="sr-legenda-barras">
+                      <span><i style={{ background: '#22c55e' }} /> Receita</span>
+                      <span><i style={{ background: '#0b3d2e' }} /> Lucro</span>
                     </p>
-                  </>
-                ) : (
-                  <p className="muted" style={{ marginTop: '.5rem' }}>Nenhuma chegada hoje.</p>
-                )}
-                <button className="dz-btn-verde dz-bloco" style={{ marginTop: '1rem' }} onClick={() => setAba('reservas')}>
-                  ▶ Ver chegadas
-                </button>
-                {tarefas.length > 0 && (
-                  <>
-                    <div className="dz-divisor" />
-                    <p className="dz-subtitulo">Suas tarefas</p>
-                    {tarefas.slice(0, 2).map((tf, i) => (
-                      <div className="dz-linha" key={i}>
-                        <span className="dz-ponto" aria-hidden="true" />
-                        <span className="dz-txt">
-                          <b>{tf.titulo}</b>
-                          <small>{tf.detalhe}</small>
-                        </span>
-                        <span className={`dz-pill ${pillStatus(tf.status)}`}>{tf.status}</span>
+                    <div className="sr-grafico">
+                      <div className="sr-eixo-y" aria-hidden="true">
+                        <span>R$ 400 mil</span>
+                        <span>R$ 300 mil</span>
+                        <span>R$ 200 mil</span>
+                        <span>R$ 100 mil</span>
+                        <span>R$ 0</span>
                       </div>
-                    ))}
+                      <div className="sr-barras">
+                        {financeiroMensal.map((f) => (
+                          <div className="sr-grupo" key={f.mes}>
+                            <div className="sr-par-barras">
+                              <div className="sr-barra rec" style={{ height: `${Math.max(6, (f.receita / 400000) * 160)}px` }} />
+                              <div className="sr-barra luc" style={{ height: `${Math.max(6, (f.lucro / 400000) * 160)}px` }} />
+                            </div>
+                            <small>{f.mes.split('/')[0]}</small>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   </>
                 )}
               </div>
-              <div className="dz-card">
-                <div className="dz-card-head">
-                  <h3>{t(lang, 'reservas')}</h3>
-                  <button className="dz-mini" onClick={() => setAba('reservas')}>Ver todas</button>
+              <div className="sr-card">
+                <div className="sr-card-head">
+                  <div>
+                    <h3>Crescimento de hóspedes</h3>
+                    <p className="muted">Reservas por tipo de quarto</p>
+                  </div>
+                  <span className="sr-chip">Hoje</span>
                 </div>
-                {reservasLista.length === 0 && <p className="muted">Nenhuma reserva.</p>}
-                {reservasLista.slice(0, 5).map((r) => (
-                  <div className="dz-linha" key={r.reservaId}>
+                <div className="sr-bolhas" aria-hidden="true">
+                  {bolhas.map((b, i) => (
                     <span
-                      className={`dz-icone ${r.pago ? 'pago' : r.status === 'AGUARDANDO_PIX' || r.status === 'TRAVADA' ? 'aguardando' : 'devendo'}`}
-                      aria-hidden="true"
+                      key={b.tipo}
+                      className="sr-bolha"
+                      style={{ width: `${[82, 68, 52][i] ?? 52}px`, height: `${[82, 68, 52][i] ?? 52}px`, background: b.cor, left: `${[4, 68, 44][i] ?? 44}px`, top: `${[26, 40, 0][i] ?? 0}px` }}
                     >
-                      {iniciais(r.hospede)}
+                      {fmtPctInteiro(b.parte)}
                     </span>
-                    <span className="dz-txt">
-                      <b>{r.hospede}</b>
-                      <small>Quarto {r.quarto} · {dataCurta(r.checkin)} → {dataCurta(r.checkout)}</small>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="dz-fileira">
-              <div className="dz-card">
-                <div className="dz-card-head">
-                  <h3>{t(lang, 'equipe')}</h3>
-                  {lideranca && <button className="dz-mini" onClick={() => setAba('equipe')}>Ver equipe</button>}
+                  ))}
                 </div>
-                {lideranca ? (
-                  <>
-                    {equipeDoc.slice(0, 4).map((e, i) => (
-                      <div className="dz-linha" key={i}>
-                        <span className={`dz-avatar tom-${i % 4}`} aria-hidden="true">{iniciaisEquipe(e.nome, e.cargo)}</span>
-                        <span className="dz-txt">
-                          <b>{e.nome}</b>
-                          <small>{e.cargo}</small>
-                        </span>
-                        <span className={`dz-pill ${pillStatus(e.status)}`}>{e.status}</span>
-                      </div>
-                    ))}
-                  </>
-                ) : (
-                  <div className="dz-linha">
-                    <span className="dz-avatar tom-0" aria-hidden="true">{iniciais(sessao.nome)}</span>
-                    <span className="dz-txt">
-                      <b>{sessao.nome}</b>
-                      <small>{sessao.cargo}{sessao.setor ? ` · ${sessao.setor}` : ''}</small>
-                    </span>
-                  </div>
-                )}
-                <p className="muted" style={{ marginTop: '.7rem' }}>
-                  32 cargos · 8 setores · cada pessoa vê só o seu painel e responde a um chefe só.
-                </p>
+                <div className="sr-origens">
+                  {crescimento.map((c) => (
+                    <div className="sr-origem" key={c.tipo}>
+                      <span className="sr-leg-dot" style={{ background: c.cor }} />
+                      <span className="sr-origem-nome">{c.tipo}</span>
+                      <span className="sr-origem-barra"><i style={{ width: `${c.parte}%`, background: c.cor }} /></span>
+                      <b>{fmtPctInteiro(c.parte)}</b>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <DonutOcupacao valor={ocupacaoPct} />
-              <ContagemCheckin aoIr={() => setAba('reservas')} />
             </div>
-            {painel?.mensagem ? <p style={{ marginTop: '1rem' }}>{String(painel.mensagem)}</p> : null}
           </div>
         )}
 
@@ -534,6 +574,96 @@ export function AdminPanel({
   );
 }
 
+// ---- Relatório de Vendas: constantes e helpers (só a visão geral usa) ----
+
+// Cor fixa por tipo de quarto — a mesma na pizza, nas bolhas e nas barras.
+const COR_TIPO_QUARTO: Record<string, string> = {
+  'Suíte Vista Piscina': '#0b3d2e',
+  'Quarto Deluxe': '#22c55e',
+  'Suíte Imperial': '#2f9e5f',
+  'Suíte Família': '#8fceaa',
+};
+const TIPOS_QUARTO = ['Suíte Vista Piscina', 'Quarto Deluxe', 'Suíte Imperial', 'Suíte Família'];
+
+const LOCALE_POR_LANG: Record<Lang, string> = { pt: 'pt-BR', en: 'en-US', es: 'es-ES', fr: 'fr-FR', de: 'de-DE' };
+
+const MESES_CURTO = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function nomeMesCurto(isoMes: string | undefined) {
+  if (!isoMes) return '';
+  const m = Number(isoMes.slice(5, 7));
+  return MESES_CURTO[m - 1] ?? '';
+}
+
+// "+3,4%" / "-2,8%" / "0,0%".
+function fmtVariacao(v: number) {
+  const s = v.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return v > 0 ? `+${s}%` : `${s}%`;
+}
+function classeVariacao(v: number) {
+  return v > 0.05 ? 'sr-badge alta' : v < -0.05 ? 'sr-badge queda' : 'sr-badge neutro';
+}
+function fmtPctInteiro(v: number) {
+  return `${Math.round(v).toLocaleString('pt-BR')}%`;
+}
+
+// Caminho SVG de uma fatia da pizza (centro cx,cy, raio r, ângulos em radianos).
+function fatiaPizza(cx: number, cy: number, r: number, a0: number, a1: number) {
+  const ponto = (a: number): [number, number] => [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  const [x0, y0] = ponto(a0);
+  const [x1, y1] = ponto(a1);
+  const grande = a1 - a0 > Math.PI ? 1 : 0;
+  return `M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${grande} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
+}
+
+// Ícones dos 4 cartões de números (círculo cinza/branco, como na referência).
+function IconeSr({ id }: { id: string }) {
+  const p = {
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+  };
+  const svg = (children: React.ReactNode) => (
+    <svg width="20" height="20" viewBox="0 0 24 24" {...p} aria-hidden="true">
+      {children}
+    </svg>
+  );
+  switch (id) {
+    case 'receita':
+      return svg(
+        <>
+          <rect x="6" y="3" width="12" height="18" rx="2" />
+          <path d="M9.5 8h5M9.5 12h5M9.5 16h3" />
+        </>,
+      );
+    case 'lucro':
+      return svg(
+        <>
+          <path d="M4 20V11M10 20V5M16 20v-6" />
+          <path d="M2.5 20h19" />
+        </>,
+      );
+    case 'ocupacao':
+      return svg(
+        <>
+          <circle cx="10" cy="8" r="3.4" />
+          <path d="M3.5 20c.8-3.2 3.3-5 6.5-5s5.7 1.8 6.5 5" />
+          <path d="M18.5 8v5M16 10.5h5" />
+        </>,
+      );
+    case 'reservas':
+      return svg(
+        <>
+          <rect x="3" y="4" width="18" height="17" rx="2" />
+          <path d="M16 2v4M8 2v4M3 9.5h18" />
+        </>,
+      );
+    default:
+      return null;
+  }
+}
+
 function iniciais(nome: string) {
   return nome
     .split(' ')
@@ -542,30 +672,6 @@ function iniciais(nome: string) {
     .slice(0, 2)
     .join('')
     .toUpperCase();
-}
-
-// Iniciais da equipe: "Equipe de recepção" vira "RE" (e não "ED" duas vezes).
-function iniciaisEquipe(nome: string, cargo: string) {
-  const resto = nome.replace(/^equipe de /i, '').trim();
-  if (resto && resto.toLowerCase() !== nome.toLowerCase()) return iniciais(resto);
-  return iniciais(cargo || nome);
-}
-
-// Classe do selo de status (texto real, só a cor muda): verde = ativo/concluído,
-// amarelo = em andamento, vermelho = pendente.
-function pillStatus(status: string) {
-  const s = status.toLowerCase();
-  if (/pendente/.test(s)) return 'vermelho';
-  if (/andamento|serviço|servico|trabalhando/.test(s)) return 'amarelo';
-  return 'verde';
-}
-
-// "2026-11-30" -> "30/11"; "15/11/2026" -> "15/11".
-function dataCurta(data: string) {
-  const iso = data.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[3]}/${iso[2]}`;
-  const partes = data.split('/');
-  return partes.length >= 2 ? `${partes[0]}/${partes[1]}` : data;
 }
 
 function IconeAdmin({ id }: { id: string }) {
@@ -633,88 +739,6 @@ function IconeAdmin({ id }: { id: string }) {
     default:
       return null;
   }
-}
-
-function DonutOcupacao({ valor }: { valor: number }) {
-  const r = 54;
-  const c = 2 * Math.PI * r;
-  const livre = 100 - valor;
-  return (
-    <div className="dz-card">
-      <h3>Ocupação agora</h3>
-      <div className="dz-donut">
-        <svg width="150" height="150" viewBox="0 0 150 150" role="img" aria-label={`Ocupação ${valor}%`}>
-          <defs>
-            <pattern id="dz-hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
-              <line x1="0" y1="0" x2="0" y2="7" stroke="#c9d4c9" strokeWidth="2.5" />
-            </pattern>
-          </defs>
-          <circle cx="75" cy="75" r={r} fill="none" stroke="url(#dz-hatch)" strokeWidth="20" />
-          <circle
-            cx="75"
-            cy="75"
-            r={r}
-            fill="none"
-            stroke="var(--dz-green)"
-            strokeWidth="20"
-            strokeLinecap="round"
-            strokeDasharray={`${(valor / 100) * c} ${c}`}
-            transform="rotate(-90 75 75)"
-          />
-        </svg>
-        <span className="dz-donut-centro">
-          <b>{valor}%</b>
-          <small>Ocupação</small>
-        </span>
-      </div>
-      <p className="dz-legenda">
-        <span>
-          <i style={{ background: 'var(--dz-green)' }} />
-          Ocupados {valor}%
-        </span>
-        <span>
-          <i className="risca" />
-          Livres {livre}%
-        </span>
-      </p>
-    </div>
-  );
-}
-
-function ContagemCheckin({ aoIr }: { aoIr: () => void }) {
-  const [agora, setAgora] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setAgora(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  const alvo = new Date(agora);
-  alvo.setHours(11, 0, 0, 0);
-  let hoje = true;
-  if (alvo.getTime() <= agora) {
-    alvo.setDate(alvo.getDate() + 1);
-    hoje = false;
-  }
-  const diff = Math.max(0, alvo.getTime() - agora);
-  const hh = String(Math.floor(diff / 3600000)).padStart(2, '0');
-  const mm = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
-  const ss = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
-  return (
-    <div className="dz-card dz-tracker">
-      <h3>Próximo check-in digital</h3>
-      <p className="dz-tracker-tempo">
-        {hh}:{mm}:{ss}
-      </p>
-      <p>Chave digital liberada às 11h · {hoje ? 'hoje' : 'amanhã'}</p>
-      <div className="linha">
-        <button className="btn btn-branco btn-sm" onClick={aoIr}>
-          Chegadas hoje
-        </button>
-        <button className="btn btn-branco btn-sm" onClick={aoIr}>
-          Saídas hoje
-        </button>
-      </div>
-    </div>
-  );
 }
 
 function ListaUsuarios({ lang }: { lang: Lang }) {

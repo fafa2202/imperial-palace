@@ -568,7 +568,101 @@ desktop e celular sem estouro. As reservas de teste foram canceladas.
   `src/main/java/com/imperialpalace/service/HotelService.java`
   (`disponibilidade()`, `anexarDocumento()`).
 
-## 17. Como rodar
+## 18. Polimento geral + hero centralizado + área administrativa "Relatório de Vendas" + correção do indicador de lucro (01/12/2026)
+
+**Hero centralizado.** O bloco do hero (kicker, título, texto e barra de
+reserva) estava muito embaixo, quase no rodapé. Agora `.hero` usa
+`align-items:center` (antes `flex-end`) e `.hero-conteudo` tem
+`max-width:1240px` e `padding:7rem 15px 5rem` — o conteúdo fica no meio
+vertical da seção, com espaço equilibrado em cima e embaixo. No celular
+(≤860px) continua alinhado no topo (`flex-start`). O campo Destino mostra
+"Imperial Palace — Beira-mar" por completo no computador (a largura maior
+resolveu o corte) e a barra empilha os campos no celular.
+
+**Setinha de rolagem removida.** O círculo branco com ↓ sobre o hero foi
+removido de `App.tsx` e as duas regras `.scroll-cue` foram apagadas de
+`styles.css`. Nenhuma referência restante.
+
+**Balão "Posso ajudar?" colado na personagem.** `.ia-balao` saiu de
+`right:136px;bottom:50px` para `right:74px;bottom:82px` (celular) e de
+`right:164px;bottom:66px` para `right:92px;bottom:106px` (computador
+≥861px) — fica logo à esquerda da foto dela, perto da cabeça, sem o vão.
+
+**Rodapé: logos no lugar dos nomes.** Os links escritos "Instagram
+Facebook X YouTube" viraram 4 ícones SVG no mesmo lugar, mesmo tamanho e
+mesmos links: Instagram (traço estilo Feather), Facebook ("f" preenchido),
+X (logo oficial) e YouTube (traço com play). CSS novo:
+`footer.social a svg{width:18px;height:18px;display:block}`; os botões
+circulares de 38px voltaram a valer.
+
+**Topo: botões menores e mais simples.** O cartão do usuário e o botão
+"Área administrativa" estavam grandes, com o nome em duas linhas. Agora
+`.user-chip` tem menos preenchimento, `.who` é uma linha só (nome +
+cargo lado a lado, em baseline) e o cargo some quando é igual ao nome;
+`.topo-acoes.btn-ghost.btn-sm` tem `white-space:nowrap` e menos altura —
+vale para "Área administrativa", "Sair" e "Entrar", mas não para o botão
+dourado "Reservar".
+
+**Área administrativa refeita como "Relatório de Vendas" (imagem de
+referência Sales Report / PinenMFB).** Substitui a cópia do Donezo (§14):
+fundo cinza claro `#e9e9e9`, barra lateral branca arredondada (260px) com
+logo "✦ IMPERIAL PALACE", seções MENU (Visão geral, Reservas & movimento,
+Alertas automáticos com selo 4, Equipe), FINANCIAL só para liderança
+(Financeiro, Relatórios) e TOOLS (Voltar ao site), aba ativa verde escura
+preenchida, e cartão verde escuro de ocupação embaixo (80%, diária média
+R$ 500, RevPAR R$ 400). Título "Relatório de Vendas" com a data de hoje
+no idioma atual. 4 cartões de números em grade 2×2 com dados reais:
+Receita total R$ 326.400,00 (verde escuro, editável, selo +3,4%),
+Lucro R$ 88.300,00 (selo +4,5%), Ocupação 80% (editável, selo 0,0%
+neutro), Reservas ativas 6 (selo 0,0% neutro). "Estatística de vendas":
+pizza por tipo de quarto (Vista Piscina R$ 6.006,00 — 52%, Deluxe
+R$ 2.750,00 — 24%, Imperial R$ 2.750,00 — 24%) com filtro funcional por
+período. "Hábitos dos hóspedes": barras de receita × lucro por mês
+(Jun/Jul/Ago 2026). "Crescimento de hóspedes": bolhas 50% / 33% / 17% e
+lista por tipo de quarto. As outras 5 abas não mudaram de função
+(indicadores editáveis salvos no banco, financeiro, gestão de quartos,
+acesso por cargo).
+
+**Correção do contraste da aba ativa.** `.admin .tab.ativo` tinha texto
+escuro sobre verde escuro ("Recepção" ilegível na aba Reservas) — agora
+`color:#fff` (branco sobre verde escuro, medido no navegador).
+
+**Correção do indicador "lucro" colidindo com "R$ 88.300,00".** No print
+do Fabiano o rótulo "lucro" aparecia por cima do valor. A causa
+encontrada no código: o gráfico "Receita e lucro por mês" do Financeiro
+tinha altura fixa de 190px (`.barra-grafico`), mas a coluna mais alta
+mede 192px — o conteúdo transbordava por cima do contêiner e os rótulos
+de valor ficavam a só 14px do título, colidindo em aparelhos com fonte
+maior. Correção: `.barra-grafico` agora usa `min-height:190px` (cresce
+conforme o conteúdo, sem transbordo — medido: contêiner 200px, coluna
+máxima 192px, folga de 24px até o título). Além disso, `.indicador`
+virou coluna flex com `gap:.3rem` e o rótulo ganhou `line-height:1.2`,
+para rótulo e valor nunca se sobreporem. Os números não mudaram.
+
+**Verificação.** 50/50 testes do backend passando; frontend compila
+(`tsc + vite`, 54 módulos). Capturas conferidas em 1440px e 390px: hero
+centralizado, setinha fora, balão colado na personagem, logos no rodapé,
+botões do topo menores, admin Sales Report sem corte e sem rolagem
+lateral, gráfico sem transbordo, indicadores com 5px entre rótulo e
+valor. O aviso "Quarto ocupado no momento" abaixo do 401 quebra em 3
+linhas no celular por ser estreito, mas o texto está completo — é o
+comportamento desenhado, não um corte.
+
+**Desvios honestos (mesmos da §14, mantidos).** O gráfico só tem os 3
+meses de dados (Jun/Jul/Ago 2026). O crescimento usa tipos de quarto
+como divisão porque o banco não tem origem dos hóspedes (nenhum campo de
+cidade/país; todos os hóspedes de demonstração são "Hóspede
+demonstração"). Os selos de % da pizza são participação no total. Os
+selos de ocupação e reservas são 0,0% porque a ocupação está na meta e as
+reservas estão estáveis mês a mês. Os widgets antigos da visão geral
+(donut, contagem 11h, Lembretes, lista de Reservas e de Equipe) saíram
+da visão geral — os dados continuam nas abas próprias. Os selos "Hoje"
+e "2026" são rótulos fixos, não menus.
+
+Arquivos: `frontend/src/App.tsx`, `frontend/src/Admin.tsx`,
+`frontend/src/styles.css`.
+
+## 19. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`
