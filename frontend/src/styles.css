@@ -346,6 +346,10 @@ footer a{color:#cfe0d8;text-decoration:none}
 .ia-acao{margin-top:.5rem;display:flex;flex-wrap:wrap;gap:.4rem}
 .ia-acao button{background:#fff;border:1.5px solid var(--gold);color:var(--gold2);border-radius:999px;padding:.35rem .8rem;font-weight:700;font-size:.82rem;cursor:pointer}
 .ia-acao button:hover{background:var(--gold-soft)}
+/* Respostas rápidas da reserva por conversa (Sim / Cartão / PIX…). */
+.ia-opcoes{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
+.ia-opcoes button{background:var(--navy);border:none;color:#fff;border-radius:999px;padding:.45rem .9rem;font-weight:700;font-size:.85rem;cursor:pointer;font-family:inherit;box-shadow:0 4px 12px rgba(12,42,63,.25)}
+.ia-opcoes button:hover{background:var(--navy3)}
 .ia-digitando{display:inline-flex;gap:4px;align-items:center}
 .ia-digitando i{width:7px;height:7px;border-radius:50%;background:var(--gold2);animation:ia-ponto 1s infinite}
 .ia-digitando i:nth-child(2){animation-delay:.15s}

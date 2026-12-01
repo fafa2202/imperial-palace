@@ -11,7 +11,7 @@ import { t } from './i18n';
 
 // ============================ RESERVA + PAGAMENTO ============================
 export function BookingModal({
-  lang, sessao, mapa, quartoInicial, checkin, checkout, onFechar, onAbrirMapa, notify, onReservaPaga,
+  lang, sessao, mapa, quartoInicial, checkin, checkout, nomeInicial, reservaPronta, abaPagamentoInicial, onFechar, onAbrirMapa, notify, onReservaPaga,
 }: {
   lang: Lang;
   sessao: Sessao | null;
@@ -19,6 +19,11 @@ export function BookingModal({
   quartoInicial: number;
   checkin: string;
   checkout: string;
+  /** Nome já informado (ex.: na conversa com a assistente). */
+  nomeInicial?: string;
+  /** Reserva já travada (ex.: pela assistente): abre direto no pagamento. */
+  reservaPronta?: Reserva | null;
+  abaPagamentoInicial?: 'resumo' | 'cartao' | 'pix';
   onFechar: () => void;
   /** Fecha o modal e volta ao mapa para escolher/trocar o quarto. */
   onAbrirMapa?: () => void;
@@ -28,13 +33,13 @@ export function BookingModal({
   const [quartoSel, setQuartoSel] = useState(quartoInicial);
   const [ci, setCi] = useState(checkin);
   const [co, setCo] = useState(checkout);
-  const [nome, setNome] = useState(sessao?.nome ?? '');
+  const [nome, setNome] = useState(nomeInicial ?? sessao?.nome ?? '');
   const [pontosUsar, setPontosUsar] = useState(0);
   const [pontosDisp, setPontosDisp] = useState(0);
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
-  const [reserva, setReserva] = useState<Reserva | null>(null);
-  const [etapa, setEtapa] = useState<'mapa' | 'pagamento' | 'sucesso'>('mapa');
+  const [reserva, setReserva] = useState<Reserva | null>(reservaPronta ?? null);
+  const [etapa, setEtapa] = useState<'mapa' | 'pagamento' | 'sucesso'>(reservaPronta ? 'pagamento' : 'mapa');
 
   useEffect(() => {
     if (sessao) getClube().then((c) => setPontosDisp(c.pontos)).catch(() => undefined);
@@ -82,6 +87,7 @@ export function BookingModal({
     return (
       <PagamentoModal
         lang={lang} sessao={sessao} reserva={reserva}
+        abaInicial={abaPagamentoInicial}
         onFechar={onFechar} notify={notify}
         onPago={(r) => { setReserva(r); setEtapa('sucesso'); onReservaPaga(r); }}
         onCancelar={async () => {
@@ -182,17 +188,18 @@ export function BookingModal({
 
 // ============================ PAGAMENTO (3 abas) ============================
 function PagamentoModal({
-  lang, sessao, reserva, onFechar, notify, onPago, onCancelar,
+  lang, sessao, reserva, abaInicial, onFechar, notify, onPago, onCancelar,
 }: {
   lang: Lang;
   sessao: Sessao | null;
   reserva: Reserva;
+  abaInicial?: 'resumo' | 'cartao' | 'pix';
   onFechar: () => void;
   notify: (m: string) => void;
   onPago: (r: Reserva) => void;
   onCancelar: () => void;
 }) {
-  const [aba, setAba] = useState<'resumo' | 'cartao' | 'pix'>('resumo');
+  const [aba, setAba] = useState<'resumo' | 'cartao' | 'pix'>(abaInicial ?? 'resumo');
   const [num, setNum] = useState('');
   const [titular, setTitular] = useState(sessao?.nome ?? '');
   const [validade, setValidade] = useState('');
@@ -448,8 +455,10 @@ export function CheckinModal({
   onFeito: (r: Reserva) => void;
 }) {
   const [nome, setNome] = useState(reserva.hospedeNome);
-  const [tipoDoc, setTipoDoc] = useState('CPF');
-  const [doc, setDoc] = useState('');
+  // Documento informado na reserva (ex.: na conversa com a assistente)
+  // já vem preenchido no check-in.
+  const [tipoDoc, setTipoDoc] = useState(reserva.documentoTipo === 'PASSAPORTE' ? 'PASSAPORTE' : 'CPF');
+  const [doc, setDoc] = useState(reserva.documento ?? '');
   const [nasc, setNasc] = useState('');
   const [tel, setTel] = useState('');
   const [endereco, setEndereco] = useState('');

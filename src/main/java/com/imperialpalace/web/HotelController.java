@@ -11,6 +11,7 @@ import com.imperialpalace.model.Plano;
 import com.imperialpalace.model.Quarto;
 import com.imperialpalace.model.Reserva;
 import com.imperialpalace.payment.PaymentProvider;
+import com.imperialpalace.service.CpfValidator;
 import com.imperialpalace.service.HotelService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -313,7 +314,21 @@ public class HotelController {
     // ---- reservas ----
     public record CriarReservaReq(int quartoNumero, String hospedeNome,
                                   LocalDate checkin, LocalDate checkout,
-                                  String plano, Long pontosUsados) {}
+                                  String plano, Long pontosUsados,
+                                  String documento, String documentoTipo) {}
+
+    /** Disponibilidade de verdade para um período (a assistente usa para
+     *  conferir antes de pedir o resto; a criação da reserva confirma). */
+    @GetMapping("/reservas/disponibilidade")
+    public ResponseEntity<?> disponibilidade(
+            @RequestParam int quarto,
+            @RequestParam LocalDate checkin,
+            @RequestParam LocalDate checkout) {
+        HotelService.Disponibilidade d = hotel.disponibilidade(quarto, checkin, checkout);
+        return ResponseEntity.ok(Map.of(
+                "quarto", d.quarto(), "disponivel", d.disponivel(),
+                "quartoSugerido", d.quartoSugerido()));
+    }
 
     @PostMapping("/reservas")
     public ResponseEntity<?> criarReserva(
@@ -325,6 +340,16 @@ public class HotelController {
                     req.checkin(), req.checkout(), contaEmail,
                     req.plano(),
                     req.pontosUsados() == null ? 0 : req.pontosUsados());
+            // Documento informado na conversa com a assistente (ou em outro
+            // canal): fica guardado na reserva para o check-in online já
+            // vir preenchido. Validado como no check-in.
+            if (req.documento() != null && !req.documento().isBlank()) {
+                String tipo = "PASSAPORTE".equalsIgnoreCase(req.documentoTipo()) ? "PASSAPORTE" : "CPF";
+                if (!CpfValidator.documentoValido(req.documento(), tipo)) {
+                    throw new IllegalArgumentException("Documento inválido — confira o CPF ou o passaporte.");
+                }
+                reserva = hotel.anexarDocumento(reserva, req.documento(), tipo);
+            }
             Map<String, Object> view = reservaView(reserva);
             view.put("previaPontos", hotel.previaPontos(reserva));
             return ResponseEntity.status(HttpStatus.CREATED).body(view);

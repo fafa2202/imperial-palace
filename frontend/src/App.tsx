@@ -97,7 +97,18 @@ export default function App() {
   const [authAberto, setAuthAberto] = useState(false);
   const [stayAberto, setStayAberto] = useState(false);
   const [adminAberto, setAdminAberto] = useState(false);
-  const [booking, setBooking] = useState<{ quarto: number } | null>(null);
+  const [booking, setBooking] = useState<{
+    quarto: number;
+    checkin?: string;
+    checkout?: string;
+    nome?: string;
+    reservaPronta?: Reserva | null;
+    abaPagamento?: 'resumo' | 'cartao' | 'pix';
+    viaAssistente?: boolean;
+  } | null>(null);
+  /** Reserva paga no modal quando a reserva veio da conversa com a
+   *  assistente — a assistente confirma no chat (código, chave, pontos). */
+  const [reservaPagaAssistente, setReservaPagaAssistente] = useState<Reserva | null>(null);
   const [checkinReserva, setCheckinReserva] = useState<Reserva | null>(null);
   const [checkoutReserva, setCheckoutReserva] = useState<Reserva | null>(null);
   const [tour, setTour] = useState<{ numero: number; tipo: string } | null>(null);
@@ -865,12 +876,15 @@ export default function App() {
           sessao={sessao}
           mapa={mapa}
           quartoInicial={booking.quarto}
-          checkin={checkin}
-          checkout={checkout}
+          checkin={booking.checkin ?? checkin}
+          checkout={booking.checkout ?? checkout}
+          nomeInicial={booking.nome}
+          reservaPronta={booking.reservaPronta}
+          abaPagamentoInicial={booking.abaPagamento}
           onFechar={() => { setBooking(null); recarregarMapa(); }}
           onAbrirMapa={() => { setBooking(null); recarregarMapa(); document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' }); }}
           notify={notify}
-          onReservaPaga={() => recarregarMapa()}
+          onReservaPaga={(r) => { recarregarMapa(); if (booking.viaAssistente) setReservaPagaAssistente(r); }}
         />
       )}
 
@@ -925,6 +939,12 @@ export default function App() {
           onAbrirAdmin={() => setAdminAberto(true)}
           onAbrirGaleria={() => setGaleriaAberta(true)}
           onAbrirPlanos={() => setPlanosAberto(true)}
+          onAbrirPagamento={(r, aba) => setBooking({
+            quarto: r.quartoNumero, checkin: r.checkin, checkout: r.checkout,
+            nome: r.hospedeNome, reservaPronta: r, abaPagamento: aba, viaAssistente: true,
+          })}
+          reservaPaga={reservaPagaAssistente}
+          onReservaPagaLida={() => setReservaPagaAssistente(null)}
         />
       )}
 

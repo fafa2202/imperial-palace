@@ -435,6 +435,36 @@ public class HotelService {
         return reservasRepo.save(reserva);
     }
 
+    /**
+     * Guarda o documento informado na conversa com a assistente na reserva,
+     * para o check-in online já vir preenchido. O documento já vem validado
+     * (CpfValidator) por quem chamou.
+     */
+    public Reserva anexarDocumento(Reserva reserva, String documento, String documentoTipo) {
+        reserva.setDocumento(documento.trim());
+        reserva.setDocumentoTipo("PASSAPORTE".equalsIgnoreCase(documentoTipo) ? "PASSAPORTE" : "CPF");
+        return reservasRepo.save(reserva);
+    }
+
+    /** Disponibilidade de verdade para um período: usa a mesma regra da
+     *  criação de reserva (todas as reservas ativas, não só a janela que o
+     *  mapa expõe), e devolve o alternativo (mesmo padrão e vista primeiro).
+     *  Usado pela assistente para conferir antes de pedir o resto. */
+    public record Disponibilidade(int quarto, boolean disponivel, int quartoSugerido) {}
+
+    public Disponibilidade disponibilidade(int quartoNumero, LocalDate checkin, LocalDate checkout) {
+        Quarto quarto = quarto(quartoNumero)
+                .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoNumero + " não existe."));
+        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
+            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
+        }
+        verificarExpiracoes();
+        if (!quartoOcupado(quartoNumero, checkin, checkout, null)) {
+            return new Disponibilidade(quartoNumero, true, -1);
+        }
+        return new Disponibilidade(quartoNumero, false, sugerirAlternativo(quarto, checkin, checkout));
+    }
+
     /** Prévia de pontos: quantos pontos esta estadia vai dar no check-in. */
     public long previaPontos(Reserva reserva) {
         if (reserva.getContaEmail() == null) return 0;

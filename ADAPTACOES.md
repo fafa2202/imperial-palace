@@ -516,7 +516,59 @@ continua funcionando e troca o quarto exibido. Verificação canônica:
 - **Arquivos:** `frontend/src/Booking.tsx`, `frontend/src/App.tsx`
   (nova prop `onAbrirMapa`), `frontend/src/styles.css` (`.reserva-quarto`).
 
-## 16. Como rodar
+## 16. Reserva pela conversa com a assistente (01/12/2026)
+
+A pedido do Fabiano ("quando eu pedir algo pra ia tipo: quero que voce
+faça a hospedagem do quarto X pra mim, ela vai fazer e vai me pedindo as
+informaçoes"), a assistente do canto inferior direito agora faz a reserva
+conversando, sem jogar o hóspede para outro lugar: pede as datas, a
+quantidade de pessoas, o nome e o CPF ou passaporte (validado: CPF com
+dígitos verificadores, passaporte com 6 a 20 letras e números), mostra o
+resumo para confirmar (quarto, datas, noites, diária, taxa de 10%, total
+e os pontos do Clube Imperial) e pergunta como pagar (cartão ou PIX) —
+aí trava o quarto por 15 minutos e abre o pagamento (abas Resumo, Cartão,
+PIX) daquele quarto. Depois do pagamento, ela confirma no chat o código
+da reserva, a chave digital às 11h e os pontos. Ela lembra o que o
+hóspede já disse (não pergunta o quarto nem as datas de novo), aceita
+datas em vários formatos (03/12, 03.12., 3 de dezembro, December 3,
+hoje/amanhã e equivalentes em EN/ES/FR/DE) e funciona nas 5 línguas do
+site, com botões de resposta rápida (Sim / Não / Cartão / PIX / o quarto
+sugerido).
+
+Disponibilidade conferida de verdade: novo endpoint
+`GET /api/reservas/disponibilidade?quarto=&checkin=&checkout=` usa a
+mesma regra da criação de reserva (todas as reservas ativas) e devolve
+o alternativo (mesmo padrão e vista primeiro, ex.: 402 ocupado sugere o
+405). Antes, a conferência usava só a janela do mapa (`reservaChega`/
+`reservaAte`, que expõe só a reserva de menor check-in do quarto), então
+um quarto ocupado por uma reserva posterior passava como livre e o
+conflito só aparecia na hora de travar — agora a sugestão do 405 já vem
+logo depois das datas. Se o servidor ainda recusar na trava (409), a
+assistente oferece o quarto sugerido na hora, do mesmo jeito. O documento
+informado no chat fica guardado na reserva (`POST /api/reservas` aceita
+`documento`/`documentoTipo`, validados com o mesmo `CpfValidator` do
+check-in) e o check-in online já abre com ele preenchido. A criação da
+reserva, a trava de 15 minutos, o pagamento e os pontos são os mesmos da
+reserva pelo mapa — nada foi reinventado. As 6 sugestões e as demais
+respostas da assistente continuam iguais. Verificação: conversa completa
+ao vivo (402, 2 noites × R$ 780,00 + 10% = R$ 1.716,00, CPF válido,
+pagamento com o cartão de teste e confirmação no chat com código, chave
+às 11h e pontos) e conflito (402 ocupado em 10/12–12/12 sugere o 405),
+desktop e celular sem estouro. As reservas de teste foram canceladas.
+- **Arquivos:** `frontend/src/Assistant.tsx` (fluxo da conversa,
+  leitura de datas/quarto/pessoas/documento em 5 idiomas, respostas
+  rápidas), `frontend/src/i18n.ts` (34 chaves `iaRes*` × 5 idiomas),
+  `frontend/src/Booking.tsx` (modal abre direto no pagamento com
+  `reservaPronta`/`abaPagamentoInicial`; check-in pré-preenche o
+  documento), `frontend/src/App.tsx` (liga pagamento ↔ chat),
+  `frontend/src/api.ts` (`consultarDisponibilidade`, `criarReserva`
+  com documento), `frontend/src/styles.css` (`.ia-opcoes`),
+  `src/main/java/com/imperialpalace/web/HotelController.java`
+  (endpoint de disponibilidade + documento na criação),
+  `src/main/java/com/imperialpalace/service/HotelService.java`
+  (`disponibilidade()`, `anexarDocumento()`).
+
+## 17. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

@@ -248,10 +248,15 @@ export const getInfo = () =>
   );
 
 // ---- reservas ----
-export const criarReserva = (quartoNumero: number, hospedeNome: string, checkin: string, checkout: string, plano?: string | null, pontosUsados?: number) =>
+/** Disponibilidade de verdade para um período (mesma regra da criação). */
+export const consultarDisponibilidade = (quartoNumero: number, checkin: string, checkout: string) =>
+  api<{ quarto: number; disponivel: boolean; quartoSugerido: number }>(
+    `/api/reservas/disponibilidade?quarto=${quartoNumero}&checkin=${checkin}&checkout=${checkout}`,
+  );
+export const criarReserva = (quartoNumero: number, hospedeNome: string, checkin: string, checkout: string, plano?: string | null, pontosUsados?: number, documento?: string | null, documentoTipo?: string | null) =>
   api<Reserva>('/api/reservas', {
     method: 'POST',
-    body: JSON.stringify({ quartoNumero, hospedeNome, checkin, checkout, plano: plano || null, pontosUsados: pontosUsados || 0 }),
+    body: JSON.stringify({ quartoNumero, hospedeNome, checkin, checkout, plano: plano || null, pontosUsados: pontosUsados || 0, documento: documento || null, documentoTipo: documentoTipo || null }),
   });
 export const buscarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}`);
 export const cancelarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}/cancelar`, { method: 'POST', body: '{}' });
