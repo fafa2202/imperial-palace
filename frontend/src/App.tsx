@@ -519,27 +519,26 @@ export default function App() {
         </div>
       </section>
 
-      {/* RESORT — DESTINO EM DESTAQUE (seção própria, como no ao vivo) */}
-      <section className="resort" id="resort">
-        <video className="resort-video" src={VIDEO.resort} poster={IMG.img5} autoPlay muted loop playsInline aria-label="Vídeo aéreo do resort à beira-mar, com o mar turquesa em movimento contínuo" />
-        <div className="resort-shade" />
-        <div className="resort-conteudo">
-          <p className="kicker" style={{ color: '#ffd9a0' }}>{t(lang, 'expKicker')}</p>
-          <h2>{t(lang, 'expTitulo')}</h2>
-          <p>{t(lang, 'expTexto')}</p>
-          <p className="resort-local">{t(lang, 'expLocal')}</p>
-          <a className="btn btn-branco" href="#mapa">{t(lang, 'expBotao')}</a>
-        </div>
-      </section>
-
-      {/* EXPERIÊNCIAS */}
+      {/* EXPERIÊNCIAS — resort à esquerda + 4 cartões em 2×2 (imagem 2 do Fabiano) */}
       <section className="secao faixa exp-bg" id="experiencias">
         <div className="interno">
-          <div className="exp-head">
-            <h2>{t(lang, 'expTitulo2')}</h2>
-            <p className="muted">{t(lang, 'expSub')}</p>
-          </div>
-          <div className="exp-cards">
+          <div className="exp-grid">
+            <div className="exp-photo">
+              <video src={VIDEO.resort} poster={IMG.img5} autoPlay muted loop playsInline aria-label="Vídeo aéreo do resort à beira-mar, com o mar turquesa em movimento contínuo" />
+              <div className="exp-overlay">
+                <p className="kicker" style={{ color: '#ffd9a0' }}>{t(lang, 'expKicker')}</p>
+                <h2>{t(lang, 'expTitulo')}</h2>
+                <p>{t(lang, 'expTexto')}</p>
+                <p className="exp-local">{t(lang, 'expLocal')}</p>
+                <a className="btn btn-branco" href="#mapa">{t(lang, 'expBotao')}</a>
+              </div>
+            </div>
+            <div>
+              <div className="exp-head">
+                <h2>{t(lang, 'expTitulo2')}</h2>
+                <p className="muted">{t(lang, 'expSub')}</p>
+              </div>
+              <div className="exp-cards">
                 {EXPERIENCIAS.map((e) => (
                   <article className="exp-card" key={e.tituloKey}>
                     <img src={e.foto} alt={t(lang, e.tituloKey)} loading="lazy" />
@@ -550,6 +549,8 @@ export default function App() {
                   </article>
                 ))}
               </div>
+            </div>
+          </div>
           <div className="dinestrip" id="gastronomia">
             {[
               { t: 'gas1T', s: 'gas1S' },
@@ -867,6 +868,7 @@ export default function App() {
           checkin={checkin}
           checkout={checkout}
           onFechar={() => { setBooking(null); recarregarMapa(); }}
+          onAbrirMapa={() => { setBooking(null); recarregarMapa(); document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' }); }}
           notify={notify}
           onReservaPaga={() => recarregarMapa()}
         />

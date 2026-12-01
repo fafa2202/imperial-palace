@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   BRL, buscarReserva, cancelarReserva, checkinOnline, checkoutDigital, cpfValido, criarReserva,
@@ -11,7 +11,7 @@ import { t } from './i18n';
 
 // ============================ RESERVA + PAGAMENTO ============================
 export function BookingModal({
-  lang, sessao, mapa, quartoInicial, checkin, checkout, onFechar, notify, onReservaPaga,
+  lang, sessao, mapa, quartoInicial, checkin, checkout, onFechar, onAbrirMapa, notify, onReservaPaga,
 }: {
   lang: Lang;
   sessao: Sessao | null;
@@ -20,6 +20,8 @@ export function BookingModal({
   checkin: string;
   checkout: string;
   onFechar: () => void;
+  /** Fecha o modal e volta ao mapa para escolher/trocar o quarto. */
+  onAbrirMapa?: () => void;
   notify: (m: string) => void;
   onReservaPaga: (r: Reserva) => void;
 }) {
@@ -38,17 +40,20 @@ export function BookingModal({
     if (sessao) getClube().then((c) => setPontosDisp(c.pontos)).catch(() => undefined);
   }, [sessao]);
 
-  const andares = useMemo(() => {
-    const g = new Map<number, QuartoMapa[]>();
-    for (const q of mapa) {
-      const a = Math.floor(q.numero / 100);
-      if (!g.has(a)) g.set(a, []);
-      g.get(a)!.push(q);
-    }
-    return [...g.entries()].sort((a, b) => a[0] - b[0]);
-  }, [mapa]);
-
   const quarto = mapa.find((q) => q.numero === quartoSel);
+
+  // Totais da estadia (mesma conta do cartão de detalhe do mapa: diárias
+  // + 10% de taxa de serviço; desconto de plano/pontos é aplicado pelo
+  // servidor ao travar e aparece no pagamento).
+  const noites = Math.max(1, Math.round((new Date(co).getTime() - new Date(ci).getTime()) / 86400000));
+  const totalDiarias = quarto ? quarto.diaria * noites : 0;
+  const taxa = totalDiarias * 0.1;
+  const total = totalDiarias + taxa;
+
+  function irParaMapa() {
+    if (onAbrirMapa) onAbrirMapa();
+    else onFechar();
+  }
 
   async function travar() {
     setErro('');
@@ -112,48 +117,32 @@ export function BookingModal({
     );
   }
 
+  // Sem quarto escolhido não há lista: volta ao mapa para escolher.
+  if (!quarto) {
+    return (
+      <Modal onFechar={onFechar} titulo={t(lang, 'mapa')}>
+        <p className="muted">Escolha um quarto no mapa para continuar a reserva.</p>
+        <button className="btn btn-gold btn-block" onClick={irParaMapa} style={{ marginTop: '.8rem' }}>
+          Escolher um quarto no mapa →
+        </button>
+      </Modal>
+    );
+  }
+
   return (
-    <Modal onFechar={onFechar} titulo={t(lang, 'mapaTitulo')} grande>
-      {quarto ? (
-        <p className="muted">
-          {quarto.nome} · {quarto.descricao} · Diária {BRL(quarto.diaria)}
-        </p>
-      ) : null}
-      {andares.map(([andar, qs]) => (
-        <div className="mapa-andar" key={andar}>
-          <h4>
-            {andar}º {t(lang, 'andar')}
-          </h4>
-          <div className="mapa-grade">
-            {qs.map((q) => (
-              <div key={q.numero}>
-                <button
-                  type="button"
-                  className={`mapa-quarto${q.numero === quartoSel ? ' selecionado' : ''}${q.ocupado ? ' ocupado' : ''}`}
-                  disabled={q.ocupado}
-                  onClick={() => setQuartoSel(q.numero)}
-                >
-                  <strong>Quarto {q.numero}</strong>
-                  <small>{q.tipo}</small>
-                  <small>{q.vista}</small>
-                  <small>{BRL(q.diaria)}/noite</small>
-                  {q.ocupado
-                    ? <small><span className="pill-ocupado">{t(lang, 'legendaOcupado')}</span></small>
-                    : q.reservaChega
-                      ? <small><span className="pill-chega">{t(lang, 'reservaChega')} {q.reservaChega.split('-').slice(1).reverse().join('/')}</span></small>
-                      : <small>{t(lang, 'livre')}</small>}
-                </button>
-                {q.ocupado ? (
-                  <div className="aviso-ocupado">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
-                    {t(lang, 'quartoOcupado')}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
+    <Modal onFechar={onFechar} titulo={`Quarto ${quarto.numero} — ${quarto.nome}`} grande>
+      <div className="reserva-quarto">
+        <img src={quarto.foto} alt={quarto.nome} />
+        <div>
+          <h3>Quarto {quarto.numero} — {quarto.nome}</h3>
+          <p className="muted">{quarto.tipo} · {quarto.capacidade} hóspedes · {quarto.metragemM2} m² · {quarto.vista}</p>
+          <p className="muted">{quarto.descricao}</p>
+          <p className="diaria">Diária <b>{BRL(quarto.diaria)}</b></p>
+          <button className="btn btn-outline btn-sm" onClick={irParaMapa} style={{ marginTop: '.4rem' }}>
+            Trocar de quarto no mapa
+          </button>
         </div>
-      ))}
+      </div>
       <Campo label="Seu nome">
         <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Fabiano" />
       </Campo>
@@ -174,6 +163,11 @@ export function BookingModal({
           />
         </Campo>
       ) : null}
+      <div className="totais">
+        <div><span>{t(lang, 'diariaX').replace('{n}', String(noites)).replace('(s)', noites === 1 ? '' : 's')}</span><b>{BRL(totalDiarias)}</b></div>
+        <div><span>{t(lang, 'taxaServico')} (10%)</span><b>{BRL(taxa)}</b></div>
+        <div className="total"><span>{t(lang, 'totalEstadiaMapa')}</span><b>{BRL(total)}</b></div>
+      </div>
       <p className="muted">
         Ao reservar, o quarto fica travado por <strong>15 minutos</strong> para você pagar —
         ninguém mais consegue reservá-lo nesse tempo.

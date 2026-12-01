@@ -482,7 +482,41 @@ referência, célula por célula — só o conteúdo é do hotel; o layout
   (assistente some com o painel aberto), `frontend/src/styles.css`
   (bloco `.dz-*` novo substitui o bloco `.dash-*` antigo).
 
-## 15. Como rodar
+## 15. Experiências fundidas com o resort + reserva de um só quarto (01/12/2026)
+
+Duas correções a pedido do Fabiano, com as imagens de referência que ele
+mandou.
+
+**Experiências igual à imagem 2.** O bloco do resort ("Destino em
+destaque", vídeo `resort-loop.mp4` em loop) deixou de ser uma seção
+própria e foi fundido dentro de `#experiencias`, como coluna esquerda
+(`.exp-photo` com o vídeo + overlay com kicker, título, texto, local e
+botão "Explorar o resort →"); à direita ficam o título "Experiências do
+hotel", o subtítulo e os 4 cartões em grade 2×2. A faixa dos 4 horários
+continua embaixo. A foto do card "Spa & Bem-estar" é a da academia
+(`gym.jpg`), como na imagem 2. Desvio documentado: na spec (§9) o resort
+é uma seção própria, separada de Experiências (§10) — a fusão foi feita
+porque o Fabiano pediu a seção exatamente como na imagem 2.
+- **Arquivos:** `frontend/src/App.tsx`, `frontend/src/data.ts`
+  (foto do card 1), `frontend/src/styles.css` (some o override de 4
+  colunas e o bloco `.resort`; `.exp-grid` passa a esticar a coluna
+  do vídeo até a altura dos cartões).
+
+**Reserva mostra só o quarto escolhido.** O modal de reserva listava
+todos os quartos por andar mesmo com um quarto já selecionado no mapa.
+Agora ele mostra SÓ o quarto escolhido no mapa: foto, nome, diária,
+datas e o total (diárias + 10% de taxa, mesma conta do cartão de
+detalhe do mapa), e depois o pagamento com as abas Resumo, Cartão e
+PIX — sem lista de quartos. Sem quarto selecionado, o modal não lista
+nada: mostra um botão "Escolher um quarto no mapa". Há um botão
+"Trocar de quarto no mapa" ao lado do quarto escolhido. Preços, regras
+e datas não mudaram; a sugestão de troca em caso de conflito (402→405)
+continua funcionando e troca o quarto exibido. Verificação canônica:
+402, 2 noites × R$ 780,00 + 10% = R$ 1.716,00.
+- **Arquivos:** `frontend/src/Booking.tsx`, `frontend/src/App.tsx`
+  (nova prop `onAbrirMapa`), `frontend/src/styles.css` (`.reserva-quarto`).
+
+## 16. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

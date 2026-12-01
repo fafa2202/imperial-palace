@@ -424,12 +424,13 @@ footer a{color:#cfe0d8;text-decoration:none}
 .mapstrip p{color:var(--muted);font-size:.9rem;margin-top:.3rem}
 
 /* experiências */
-.exp-grid{display:grid;grid-template-columns:1.1fr 1fr;gap:1.6rem;align-items:start}
+.exp-grid{display:grid;grid-template-columns:1.1fr 1fr;gap:1.6rem;align-items:stretch}
 .exp-photo{position:relative;min-height:380px;border-radius:16px;overflow:hidden}
 .exp-photo video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .exp-overlay{position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,30,46,.15),rgba(7,30,46,.72));color:#fff;display:flex;flex-direction:column;justify-content:flex-end;gap:.6rem;padding:1.6rem}
 .exp-overlay h2{color:#fff}
 .exp-overlay p{color:#e6efe9}
+.exp-overlay .btn{align-self:flex-start}
 .exp-local{font-weight:600;color:#ffd9a0}
 .exp-cards{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-top:1.2rem}
 .exp-card{background:#fff;border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
@@ -441,16 +442,13 @@ footer a{color:#cfe0d8;text-decoration:none}
 .dinestrip b{display:block;color:var(--navy);font-size:.95rem}
 .dinestrip p{color:var(--muted);font-size:.88rem;margin-top:.2rem}
 
-/* resort — seção própria "Destino em destaque" (como no ao vivo) */
-.resort{position:relative;min-height:72vh;display:flex;align-items:flex-end;overflow:hidden;background:var(--navy2)}
-.resort-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.resort-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,30,46,.18),rgba(7,30,46,.62))}
-.resort-conteudo{position:relative;z-index:2;max-width:1240px;width:100%;margin:0 auto;padding:4rem 22px;color:#fff}
-.resort-conteudo h2{color:#fff}
-.resort-conteudo p{color:#e6efe9;max-width:560px;margin:.6rem 0}
-.resort-local{font-weight:600;color:#ffd9a0}
-.resort-conteudo .btn{margin-top:.6rem}
-#experiencias .exp-cards{grid-template-columns:repeat(4,1fr)}
+/* reserva — um só quarto (o escolhido no mapa) */
+.reserva-quarto{display:grid;grid-template-columns:220px 1fr;gap:1rem;align-items:start;margin-bottom:1rem}
+.reserva-quarto img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:12px}
+.reserva-quarto h3{font-size:1.2rem}
+.reserva-quarto p{margin:.25rem 0}
+.reserva-quarto .diaria{font-size:1.05rem}
+@media (max-width:640px){.reserva-quarto{grid-template-columns:1fr}}
 .exp-head{margin-bottom:1.2rem}
 .exp-head h2{margin-bottom:.3rem}
 

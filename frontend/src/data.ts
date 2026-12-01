@@ -164,8 +164,9 @@ export const GALERIA_VIDEOS: GaleriaVideo[] = [
   { video: VIDEO.restaurante, poster: IMG.posterRestaurante, titulo: 'Tour pelo restaurante', duracao: '0:10' },
 ];
 
-// Experiências (SISTEMA-SPEC.md §10): as fotos seguem o alt do Sistema —
-// spa.jpg na massagem do spa e pool.jpg na piscina ao entardecer.
+// Experiências (SISTEMA-SPEC.md §10). A foto do card 1 é a da academia
+// (gym.jpg), como na imagem 2 que o Fabiano mandou em 01/12/2026 — o
+// original emparelha a foto da academia com o texto "Spa & Bem-estar".
 export interface Experiencia {
   foto: string;
   tituloKey: string;
@@ -173,7 +174,7 @@ export interface Experiencia {
 }
 
 export const EXPERIENCIAS: Experiencia[] = [
-  { foto: IMG.img12, tituloKey: 'expCard1T', textoKey: 'expCard1S' },
+  { foto: IMG.img6, tituloKey: 'expCard1T', textoKey: 'expCard1S' },
   { foto: IMG.img7, tituloKey: 'expCard2T', textoKey: 'expCard2S' },
   { foto: IMG.img13, tituloKey: 'expCard3T', textoKey: 'expCard3S' },
   { foto: IMG.img4, tituloKey: 'expCard4T', textoKey: 'expCard4S' },
