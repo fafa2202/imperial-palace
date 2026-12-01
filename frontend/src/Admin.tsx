@@ -39,6 +39,8 @@ export function AdminPanel({
   const [busca, setBusca] = useState('');
   const [naoLidas, setNaoLidas] = useState(0);
   const [chegadas, setChegadas] = useState<Movimento[]>([]);
+  const [saidas, setSaidas] = useState<Movimento[]>([]);
+  const [reservasLista, setReservasLista] = useState<PainelEquipeLinha[]>([]);
   const lideranca = !!sessao.ehLideranca;
 
   useEffect(() => {
@@ -53,6 +55,8 @@ export function AdminPanel({
     });
     getNotificacoes().then((n) => setNaoLidas(n.naoLidas)).catch(() => undefined);
     chegadasHoje().then(setChegadas).catch(() => undefined);
+    saidasHoje().then(setSaidas).catch(() => undefined);
+    painelEquipe('recepcao').then((p) => setReservasLista(p.reservas)).catch(() => undefined);
   }, [lideranca]);
 
   // Busca do topo: salta para a aba certa conforme a palavra.
@@ -104,6 +108,22 @@ export function AdminPanel({
     indicadores['Ocupação'] ??
     ((painel?.indicadores as Record<string, string> | undefined)?.['Ocupação'] ?? '80%');
   const ocupacaoPct = Math.min(100, Math.max(0, parseInt(String(ocupacaoTxt).replace(/\D/g, ''), 10) || 80));
+  const indicadoresPainel = (painel?.indicadores ?? {}) as Record<string, string>;
+
+  // Contagens reais do dia (para os cartões de Reservas e Check-ins).
+  const checkinsFeitos = chegadas.filter((c) => c.checkinFeito).length;
+  const movimentoHoje = chegadas.length + saidas.length;
+
+  // Salva a Receita editada no cartão (mesmo padrão da aba Financeiro).
+  const salvarReceita = (valorBruto: string) => {
+    if (!doc) return;
+    const raw = valorBruto.replace(/[^\d,]/g, '');
+    if (!raw) return;
+    const n = Number(raw.replace(',', '.'));
+    if (Number.isNaN(n)) return;
+    const receitaNum = Math.round(n * 100) / 100;
+    salvarDoc({ ...doc, receita: receitaNum, lucro: receitaNum - (doc.despesas as number) });
+  };
 
   async function salvarDoc(novo: Record<string, unknown>) {
     setDoc(novo);
@@ -126,18 +146,11 @@ export function AdminPanel({
         <a className="logo" href="#" onClick={(e) => e.preventDefault()}>
           ✦ IMPERIAL <span>PALACE</span>
         </a>
-        <div className="admin-usuario">
-          <span className="admin-avatar" aria-hidden="true">{iniciais(sessao.nome)}</span>
-          <span className="admin-usuario-txt">
-            <b>{sessao.nome}</b>
-            <small>{sessao.cargo}{sessao.setor ? ` · ${sessao.setor}` : ''}</small>
-          </span>
-        </div>
         <p className="admin-secao">Menu</p>
         {abas.map((a) => (
           <button key={a.id} className={aba === a.id ? 'ativo' : ''} onClick={() => setAba(a.id)}>
             <IconeAdmin id={a.id} />
-            <span className="dash-menu-label">{a.label}</span>
+            <span className="dz-menu-label">{a.label}</span>
             {a.id === 'alertas' && naoLidas > 0 && <span className="dash-badge">{naoLidas}</span>}
           </button>
         ))}
@@ -148,13 +161,15 @@ export function AdminPanel({
         </button>
         <div className="admin-ocupacao">
           <small>Ocupação agora</small>
-          <b>80%</b>
-          <span>Diária média R$ 500 · RevPAR R$ 400</span>
+          <b>{ocupacaoPct}%</b>
+          <span>Diária média {indicadores['Diária média'] ?? indicadoresPainel['Diária média'] ?? 'R$ 500'}</span>
+          <span>RevPAR {indicadores['RevPAR'] ?? indicadoresPainel['RevPAR'] ?? 'R$ 400'}</span>
         </div>
       </aside>
       <main className="admin-conteudo">
         <div className="admin-topo">
           <div className="admin-busca">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
             <input
               value={busca}
               onChange={(e) => buscarAdmin(e.target.value)}
@@ -181,10 +196,17 @@ export function AdminPanel({
             <h2>{aba === 'visao' ? String(painel?.titulo ?? t(lang, 'visaoGeral')) : abas.find((a) => a.id === aba)?.label}</h2>
             {aba === 'visao' && painel?.subtitulo ? <p className="muted">{String(painel.subtitulo)}</p> : null}
           </div>
-          {aba === 'visao' && lideranca && (
-            <button className="btn btn-gold" onClick={() => doc && salvarDoc(doc)}>
-              {t(lang, 'salvarPainel')}
-            </button>
+          {aba === 'visao' && (
+            <div className="admin-acoes">
+              {lideranca && (
+                <button className="dz-btn-verde" onClick={() => doc && salvarDoc(doc)}>
+                  + {t(lang, 'salvarPainel')}
+                </button>
+              )}
+              <button className="dz-btn-outline" onClick={() => setAba('reservas')}>
+                {t(lang, 'reservas')}
+              </button>
+            </div>
           )}
         </div>
         {carregando && <p className="muted">{t(lang, 'carregando')}</p>}
@@ -192,74 +214,95 @@ export function AdminPanel({
 
         {aba === 'visao' && (
           <div>
-            <div className="dash-kpis">
-              {lideranca
-                ? ([
-                    ['Ocupação', 'Ocupação'],
-                    ['Diária média', 'Diária média'],
-                    ['RevPAR', 'RevPAR'],
-                    ['Funcionários', 'Funcionários'],
-                    ['Lucro e resultado', 'Lucro'],
-                  ] as const).map(([rotulo, chave], i) => (
-                    <div className={`dash-kpi${i === 0 ? ' cheio' : ''}`} key={chave}>
-                      <span className="dash-seta" aria-hidden="true">↗</span>
-                      <small>{rotulo}</small>
-                      <input
-                        className="dash-valor-input"
-                        value={indicadores[chave] ?? ''}
-                        onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, [chave]: e.target.value } })}
-                        onBlur={(e) => setIndicador(chave, e.target.value)}
-                        aria-label={rotulo}
-                      />
-                      <span className="dash-sub">{subIndicador[chave] ?? ''}</span>
-                    </div>
-                  ))
-                : Object.entries((painel?.indicadores ?? {}) as Record<string, string>).map(([k, v], i) => (
-                    <div className={`dash-kpi${i === 0 ? ' cheio' : ''}`} key={k}>
-                      <span className="dash-seta" aria-hidden="true">↗</span>
-                      <small>{k}</small>
-                      <b className="dash-valor">{v}</b>
-                      <span className="dash-sub">{subIndicador[k] ?? ''}</span>
-                    </div>
-                  ))}
+            <div className="dz-kpis">
+              {lideranca ? (
+                <>
+                  <div className="dz-kpi cheio">
+                    <span className="dz-seta" aria-hidden="true">↗</span>
+                    <small>Ocupação</small>
+                    <input
+                      className="dz-valor-input"
+                      value={indicadores['Ocupação'] ?? ''}
+                      onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, Ocupação: e.target.value } })}
+                      onBlur={(e) => setIndicador('Ocupação', e.target.value)}
+                      aria-label="Ocupação"
+                    />
+                    <span className="dz-sub">Ocupação-alvo 80%</span>
+                  </div>
+                  <div className="dz-kpi">
+                    <span className="dz-seta" aria-hidden="true">↗</span>
+                    <small>Receita</small>
+                    <input
+                      className="dz-valor-input"
+                      value={BRL(receita)}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^\d,]/g, '');
+                        if (!raw) return;
+                        const n = Number(raw.replace(',', '.'));
+                        if (!Number.isNaN(n)) setDoc({ ...doc, receita: Math.round(n * 100) / 100 });
+                      }}
+                      onBlur={(e) => salvarReceita(e.target.value)}
+                      aria-label="Receita"
+                    />
+                    <span className="dz-sub">Receita do mês</span>
+                  </div>
+                  <div className="dz-kpi">
+                    <span className="dz-seta" aria-hidden="true">↗</span>
+                    <small>Reservas</small>
+                    <b className="dz-valor">{movimentoHoje}</b>
+                    <span className="dz-sub">Chegadas e saídas de hoje</span>
+                  </div>
+                  <div className="dz-kpi">
+                    <span className="dz-seta" aria-hidden="true">↗</span>
+                    <small>Check-ins</small>
+                    <b className="dz-valor">{checkinsFeitos}</b>
+                    <span className="dz-sub">de {chegadas.length} chegadas hoje</span>
+                  </div>
+                </>
+              ) : (
+                Object.entries(indicadoresPainel).slice(0, 4).map(([k, v], i) => (
+                  <div className={`dz-kpi${i === 0 ? ' cheio' : ''}`} key={k}>
+                    <span className="dz-seta" aria-hidden="true">↗</span>
+                    <small>{k}</small>
+                    <b className="dz-valor">{v}</b>
+                    <span className="dz-sub">{subIndicador[k] ?? ''}</span>
+                  </div>
+                ))
+              )}
             </div>
-            {lideranca && (
-              <p className="muted" style={{ marginBottom: '1rem' }}>
-                Os indicadores são editáveis e ficam salvos no banco.
-              </p>
-            )}
-            <div className="dash-grade">
+            <div className="dz-fileira">
               {financeiroMensal.length > 0 && (
-                <div className="dash-card">
+                <div className="dz-card">
                   <h3>Receita e lucro por mês</h3>
-                  <div className="dash-barras">
+                  <div className="dz-barras">
                     {financeiroMensal.map((f) => {
                       const max = Math.max(...financeiroMensal.map((x) => x.receita));
+                      const margem = f.receita > 0 ? Math.round((f.lucro / f.receita) * 100) : 0;
+                      const ehMax = f.receita === max;
                       return (
-                        <div className="dash-col" key={f.mes}>
-                          <span className="dash-valor-mes">{BRL(f.receita)}</span>
-                          <div className="dash-par">
-                            <div className="dash-barra rec" style={{ height: `${Math.max(8, (f.receita / max) * 110)}px` }} />
-                            <div className="dash-barra luc" style={{ height: `${Math.max(6, (f.lucro / max) * 110)}px` }} />
+                        <div className="dz-col" key={f.mes}>
+                          {ehMax && <span className="dz-tag">{margem}% de lucro</span>}
+                          <span className="dz-valor-mes">{BRL(f.receita)}</span>
+                          <div className="dz-par">
+                            <div className="dz-barra rec" style={{ height: `${Math.max(8, (f.receita / max) * 110)}px` }} />
+                            <div className="dz-barra luc" style={{ height: `${Math.max(6, (f.lucro / max) * 110)}px` }} />
                           </div>
-                          <small>{f.mes}</small>
+                          <small>{f.mes.split('/')[0]}</small>
                         </div>
                       );
                     })}
                   </div>
-                  <p className="muted" style={{ marginTop: '.6rem' }}>
-                    <span style={{ color: '#e9a13b' }}>■</span> Receita ·{' '}
-                    <span style={{ color: '#0c2a3f' }}>■</span> Lucro
+                  <p className="dz-legenda">
+                    <span><i style={{ background: 'var(--dz-green)' }} /> Receita</span>{' · '}
+                    <span><i style={{ background: 'var(--dz-green-lt)' }} /> Lucro</span>
                   </p>
                 </div>
               )}
-              <div className="dash-card">
-                <h3>{t(lang, 'chegadasHoje')}</h3>
+              <div className="dz-card">
+                <h3>Lembretes</h3>
                 {chegadas.length > 0 ? (
                   <>
-                    <p style={{ fontSize: '1.05rem', margin: '.5rem 0 .2rem' }}>
-                      <b>{chegadas[0].hospede}</b>
-                    </p>
+                    <p className="dz-destaque"><b>{chegadas[0].hospede}</b></p>
                     <p className="muted">
                       Quarto {chegadas[0].quarto}
                       {chegadas[0].horaChegada ? ` · Chegada prevista ${chegadas[0].horaChegada}` : ''}
@@ -275,43 +318,71 @@ export function AdminPanel({
                 ) : (
                   <p className="muted" style={{ marginTop: '.5rem' }}>Nenhuma chegada hoje.</p>
                 )}
-                <button className="btn btn-gold btn-sm" style={{ marginTop: '1rem' }} onClick={() => setAba('reservas')}>
-                  Ver chegadas
+                <button className="dz-btn-verde dz-bloco" style={{ marginTop: '1rem' }} onClick={() => setAba('reservas')}>
+                  ▶ Ver chegadas
                 </button>
+                {tarefas.length > 0 && (
+                  <>
+                    <div className="dz-divisor" />
+                    <p className="dz-subtitulo">Suas tarefas</p>
+                    {tarefas.slice(0, 2).map((tf, i) => (
+                      <div className="dz-linha" key={i}>
+                        <span className="dz-ponto" aria-hidden="true" />
+                        <span className="dz-txt">
+                          <b>{tf.titulo}</b>
+                          <small>{tf.detalhe}</small>
+                        </span>
+                        <span className={`dz-pill ${pillStatus(tf.status)}`}>{tf.status}</span>
+                      </div>
+                    ))}
+                  </>
+                )}
               </div>
-              <div className="dash-card">
-                <h3>Suas tarefas</h3>
-                {tarefas.length === 0 && <p className="muted" style={{ marginTop: '.4rem' }}>Nenhuma tarefa.</p>}
-                {tarefas.slice(0, 5).map((tf, i) => (
-                  <div className="dash-linha" key={i}>
-                    <span className="dash-ponto" aria-hidden="true" />
-                    <span className="dash-txt">
-                      <b>{tf.titulo}</b>
-                      <small>{tf.detalhe}</small>
+              <div className="dz-card">
+                <div className="dz-card-head">
+                  <h3>{t(lang, 'reservas')}</h3>
+                  <button className="dz-mini" onClick={() => setAba('reservas')}>Ver todas</button>
+                </div>
+                {reservasLista.length === 0 && <p className="muted">Nenhuma reserva.</p>}
+                {reservasLista.slice(0, 5).map((r) => (
+                  <div className="dz-linha" key={r.reservaId}>
+                    <span
+                      className={`dz-icone ${r.pago ? 'pago' : r.status === 'AGUARDANDO_PIX' || r.status === 'TRAVADA' ? 'aguardando' : 'devendo'}`}
+                      aria-hidden="true"
+                    >
+                      {iniciais(r.hospede)}
                     </span>
-                    <span className={`dash-pill${/pendente/i.test(tf.status) ? ' pendente' : ''}`}>{tf.status}</span>
+                    <span className="dz-txt">
+                      <b>{r.hospede}</b>
+                      <small>Quarto {r.quarto} · {dataCurta(r.checkin)} → {dataCurta(r.checkout)}</small>
+                    </span>
                   </div>
                 ))}
               </div>
-              <div className="dash-card">
-                <h3>{t(lang, 'equipe')}</h3>
+            </div>
+            <div className="dz-fileira">
+              <div className="dz-card">
+                <div className="dz-card-head">
+                  <h3>{t(lang, 'equipe')}</h3>
+                  {lideranca && <button className="dz-mini" onClick={() => setAba('equipe')}>Ver equipe</button>}
+                </div>
                 {lideranca ? (
                   <>
                     {equipeDoc.slice(0, 4).map((e, i) => (
-                      <div className="dash-linha" key={i}>
-                        <span className="dash-avatar" aria-hidden="true">{iniciais(e.nome)}</span>
-                        <span className="dash-txt">
+                      <div className="dz-linha" key={i}>
+                        <span className={`dz-avatar tom-${i % 4}`} aria-hidden="true">{iniciaisEquipe(e.nome, e.cargo)}</span>
+                        <span className="dz-txt">
                           <b>{e.nome}</b>
                           <small>{e.cargo}</small>
                         </span>
-                        <span className="dash-pill">{e.status}</span>
+                        <span className={`dz-pill ${pillStatus(e.status)}`}>{e.status}</span>
                       </div>
                     ))}
                   </>
                 ) : (
-                  <div className="dash-linha">
-                    <span className="dash-avatar" aria-hidden="true">{iniciais(sessao.nome)}</span>
-                    <span className="dash-txt">
+                  <div className="dz-linha">
+                    <span className="dz-avatar tom-0" aria-hidden="true">{iniciais(sessao.nome)}</span>
+                    <span className="dz-txt">
                       <b>{sessao.nome}</b>
                       <small>{sessao.cargo}{sessao.setor ? ` · ${sessao.setor}` : ''}</small>
                     </span>
@@ -401,6 +472,22 @@ export function AdminPanel({
             <p className="muted">
               {BRL(receita)} − {BRL(despesas)} = <strong>{BRL(lucro)}</strong>
             </p>
+            <p className="muted" style={{ marginTop: '.9rem' }}>
+              Os indicadores são editáveis e ficam salvos no banco.
+            </p>
+            <div className="indicadores" style={{ marginTop: '.6rem' }}>
+              {(['Diária média', 'RevPAR', 'Funcionários', 'Lucro'] as const).map((chave) => (
+                <div className="indicador" key={chave}>
+                  <small>{chave}</small>
+                  <input
+                    value={indicadores[chave] ?? ''}
+                    onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, [chave]: e.target.value } })}
+                    onBlur={(e) => setIndicador(chave, e.target.value)}
+                    aria-label={chave}
+                  />
+                </div>
+              ))}
+            </div>
             {financeiroMensal.length > 0 && (
               <div className="card" style={{ marginTop: '1rem' }}>
                 <h3>Receita e lucro por mês</h3>
@@ -418,8 +505,8 @@ export function AdminPanel({
                   })}
                 </div>
                 <p className="muted" style={{ marginTop: '.5rem' }}>
-                  <span style={{ color: '#e9a13b' }}>■</span> Receita ·{' '}
-                  <span style={{ color: '#0c2a3f' }}>■</span> Lucro
+                  <span style={{ color: 'var(--dz-green)' }}>■</span> Receita ·{' '}
+                  <span style={{ color: 'var(--dz-green-lt)' }}>■</span> Lucro
                 </p>
               </div>
             )}
@@ -455,6 +542,30 @@ function iniciais(nome: string) {
     .slice(0, 2)
     .join('')
     .toUpperCase();
+}
+
+// Iniciais da equipe: "Equipe de recepção" vira "RE" (e não "ED" duas vezes).
+function iniciaisEquipe(nome: string, cargo: string) {
+  const resto = nome.replace(/^equipe de /i, '').trim();
+  if (resto && resto.toLowerCase() !== nome.toLowerCase()) return iniciais(resto);
+  return iniciais(cargo || nome);
+}
+
+// Classe do selo de status (texto real, só a cor muda): verde = ativo/concluído,
+// amarelo = em andamento, vermelho = pendente.
+function pillStatus(status: string) {
+  const s = status.toLowerCase();
+  if (/pendente/.test(s)) return 'vermelho';
+  if (/andamento|serviço|servico|trabalhando/.test(s)) return 'amarelo';
+  return 'verde';
+}
+
+// "2026-11-30" -> "30/11"; "15/11/2026" -> "15/11".
+function dataCurta(data: string) {
+  const iso = data.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[3]}/${iso[2]}`;
+  const partes = data.split('/');
+  return partes.length >= 2 ? `${partes[0]}/${partes[1]}` : data;
 }
 
 function IconeAdmin({ id }: { id: string }) {
@@ -529,40 +640,40 @@ function DonutOcupacao({ valor }: { valor: number }) {
   const c = 2 * Math.PI * r;
   const livre = 100 - valor;
   return (
-    <div className="dash-card">
+    <div className="dz-card">
       <h3>Ocupação agora</h3>
-      <div className="dash-donut">
+      <div className="dz-donut">
         <svg width="150" height="150" viewBox="0 0 150 150" role="img" aria-label={`Ocupação ${valor}%`}>
           <defs>
-            <pattern id="dash-hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
-              <line x1="0" y1="0" x2="0" y2="7" stroke="#c9d4dc" strokeWidth="2.5" />
+            <pattern id="dz-hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+              <line x1="0" y1="0" x2="0" y2="7" stroke="#c9d4c9" strokeWidth="2.5" />
             </pattern>
           </defs>
-          <circle cx="75" cy="75" r={r} fill="none" stroke="url(#dash-hatch)" strokeWidth="20" />
+          <circle cx="75" cy="75" r={r} fill="none" stroke="url(#dz-hatch)" strokeWidth="20" />
           <circle
             cx="75"
             cy="75"
             r={r}
             fill="none"
-            stroke="var(--navy)"
+            stroke="var(--dz-green)"
             strokeWidth="20"
             strokeLinecap="round"
             strokeDasharray={`${(valor / 100) * c} ${c}`}
             transform="rotate(-90 75 75)"
           />
         </svg>
-        <span className="dash-donut-centro">
+        <span className="dz-donut-centro">
           <b>{valor}%</b>
           <small>Ocupação</small>
         </span>
       </div>
-      <p className="dash-legenda">
+      <p className="dz-legenda">
         <span>
-          <i style={{ background: 'var(--navy)' }} />
+          <i style={{ background: 'var(--dz-green)' }} />
           Ocupados {valor}%
         </span>
         <span>
-          <i style={{ background: '#c9d4dc' }} />
+          <i className="risca" />
           Livres {livre}%
         </span>
       </p>
@@ -588,9 +699,9 @@ function ContagemCheckin({ aoIr }: { aoIr: () => void }) {
   const mm = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
   const ss = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
   return (
-    <div className="dash-card dash-tracker">
+    <div className="dz-card dz-tracker">
       <h3>Próximo check-in digital</h3>
-      <p className="dash-tracker-tempo">
+      <p className="dz-tracker-tempo">
         {hh}:{mm}:{ss}
       </p>
       <p>Chave digital liberada às 11h · {hoje ? 'hoje' : 'amanhã'}</p>

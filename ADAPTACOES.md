@@ -400,7 +400,89 @@ de citação + "Reserva protegida" à direita — e as 4 regras embaixo.
   repositório sem o ZIP de mídia vê o vídeo sem pôster (o vídeo toca
   normalmente) e, sem os vídeos, o card de texto antigo.
 
-## 14. Como rodar
+## 14. Área administrativa — cópia literal do painel Donezo (01/12/2026)
+
+A versão anterior (seção 12, commit `ba8cb46`) foi rejeitada pelo
+Fabiano: "completamente errada", "tudo torto". A Visão geral foi
+refeita como cópia literal do painel "Donezo" da imagem de
+referência, célula por célula — só o conteúdo é do hotel; o layout
+é o da imagem.
+
+- **Moldura:** container branco arredondado sobre fundo cinza claro;
+  barra lateral branca de 260 px (logo, MENU com as 6 abas, selo de
+  alertas, GERAL com "Voltar ao site") e cartão verde-escuro de
+  ocupação no rodapé (ocupação real, Diária média e RevPAR); painel
+  cinza-claro com raio de 20 px e 8 rem de respiro embaixo, para a
+  fileira de baixo rolar livre do botão flutuante da assistente.
+- **Topo:** busca com lupa e ⌘F, correio, sino com selo, avatar +
+  nome + e-mail completo (antes o e-mail era cortado).
+- **Título:** "Painel da Direção" em negrito sem serifa + subtítulo;
+  botão verde preenchido "+ Salvar painel" e botão de contorno
+  "Reservas".
+- **4 cartões de números:** mesma altura e tops alinhados (medido:
+  122 px cada, tops iguais), o primeiro verde preenchido com texto
+  branco (Ocupação, editável), os outros brancos (Receita editável,
+  Reservas = chegadas+saídas de hoje, Check-ins feitos de N chegadas),
+  cada um com seta ↗ no canto superior direito.
+- **Fileira do meio (3 cartões, mesma altura):** gráfico de receita
+  e lucro por mês (barras verdes + verde-claras, selo "% de lucro"
+  sobre o maior mês, legenda), Lembretes (próximo check-in real +
+  botão verde "Ver chegadas" + tarefas com selo de status) e
+  Reservas (5 reservas reais, data curta "30/11 → 02/12", ícone de
+  iniciais colorido por status).
+- **Fileira de baixo (3 cartões, mesma altura):** Equipe (equipes
+  reais com iniciais certas — antes as duas mostravam "ED" — e selo
+  de status), rosca de ocupação real (arco verde + trecho hachurado
+  para livres, legenda) e contagem regressiva ao vivo para o check-in
+  digital das 11h em cartão verde-escuro com redemoinho.
+- **Cores:** verde do Donezo como acento principal + verde-escuro
+  do site nos cartões escuros; dourado só no logo ("PALACE") e no
+  selo âmbar "Check-in pendente"; **nada de azul-marinho** no painel
+  (botões, abas, tabelas e gráfico passaram a verde/verde-escuro).
+- **Títulos sem serifa** no painel (Poppins negrito); números
+  continuam na fonte simples do sistema (seção 8).
+- **O que estava torto e como foi corrigido:** a versão anterior
+  tinha 5 cartões de indicadores (o primeiro azul-marinho) e uma
+  grade única com `align-items:start` — alturas desiguais e bases
+  desalinhadas; os rótulos do menu e os nomes de hóspede/tarefa eram
+  cortados; os dois avatares da equipe eram "ED" iguais; os cartões
+  escuros eram azul-marinho; o botão flutuante da assistente cobria
+  os botões do cartão escuro. Agora cada fileira é um grid próprio
+  com `align-items:stretch` (alturas iguais por fileira, verificado
+  por medição: KPIs 122 px, fileira do meio 440 px, fileira de baixo
+  254 px, tops iguais em cada fileira), a lateral foi alargada para
+  260 px (rótulos inteiros: "Reservas & movimento", "Alertas
+  automáticos"), títulos e subtítulos das linhas quebram em até 2
+  linhas em vez de cortar, as iniciais da equipe vêm do nome real
+  ("Equipe de recepção" → "R"), e **a assistente some enquanto o
+  painel está aberto** (o botão flutuante dela cobria o cartão
+  escuro; ela continua em todo o resto do site).
+- **Indicadores editáveis (todos os 5):** Ocupação e Receita na
+  Visão geral; Diária média, RevPAR, Funcionários e Lucro na aba
+  Financeiro (antes só os 3 primeiros eram editáveis e a nota tinha
+  sumido da Visão geral; a nota "Os indicadores são editáveis e
+  ficam salvos no banco." agora está no Financeiro). Edição
+  verificada ao vivo: Ocupação 80% → 81% salvou (toast "Painel
+  salvo no banco.", API confirmou "81%") e foi revertida para 80%.
+- **Desvios conscientes da imagem:** o gráfico tem 3 meses
+  (Jun/Jul/Ago 2026, os únicos meses nos dados) e não 7 barras de
+  dias da semana; a equipe tem 2 linhas (as 2 equipes reais) e não
+  4; os botões do cartão escuro são "Chegadas hoje"/"Saídas hoje"
+  (contagem regressiva, não cronômetro de turno — pausar/parar não
+  faz sentido); o cartão de reservas mostra 1 movimento hoje (valor
+  real: 1 chegada, 0 saídas).
+- **Verificação:** 50 testes do backend passam; frontend compila
+  limpo; desktop 1440 px lado a lado com a referência (lateral,
+  topo, título, 4 cartões, 3+3 cartões, alinhamento, sem
+  sobreposição e sem corte) e celular 390 px sem estouro horizontal
+  (docW = winW = 390; menu vira faixa horizontal, cartões
+  empilham 2 a 2 e depois 1 a 1). Abas Reservas e Financeiro
+  conferidas intactas.
+- **Arquivos:** `frontend/src/Admin.tsx`, `frontend/src/App.tsx`
+  (assistente some com o painel aberto), `frontend/src/styles.css`
+  (bloco `.dz-*` novo substitui o bloco `.dash-*` antigo).
+
+## 15. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

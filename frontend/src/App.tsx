@@ -912,15 +912,19 @@ export default function App() {
         />
       )}
 
-      <Assistente
-        lang={lang}
-        sessao={sessao}
-        onAbrirEstadia={() => setStayAberto(true)}
-        onAbrirMapa={() => document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' })}
-        onAbrirAdmin={() => setAdminAberto(true)}
-        onAbrirGaleria={() => setGaleriaAberta(true)}
-        onAbrirPlanos={() => setPlanosAberto(true)}
-      />
+      {/* A assistente some enquanto o painel administrativo está aberto: o botão
+          flutuante dela cobria os botões do cartão escuro no canto inferior direito. */}
+      {!adminAberto && (
+        <Assistente
+          lang={lang}
+          sessao={sessao}
+          onAbrirEstadia={() => setStayAberto(true)}
+          onAbrirMapa={() => document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' })}
+          onAbrirAdmin={() => setAdminAberto(true)}
+          onAbrirGaleria={() => setGaleriaAberta(true)}
+          onAbrirPlanos={() => setPlanosAberto(true)}
+        />
+      )}
 
       <div className={`toast${toast ? ' mostrar' : ''}`}>{toast}</div>
     </>
