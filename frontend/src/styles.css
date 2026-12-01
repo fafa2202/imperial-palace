@@ -469,6 +469,16 @@ footer a{color:#cfe0d8;text-decoration:none}
 .depo-aspas{font-family:'Playfair Display',serif;font-size:3rem;line-height:1;color:var(--navy);display:block}
 .depo-estrelas{color:var(--amber);letter-spacing:.15em;margin-bottom:.6rem}
 .depo-avatar{width:56px;height:56px;border-radius:50%;background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:center;font-family:'Playfair Display',serif;font-size:1.4rem;margin:0 auto .8rem}
+.depo-video-card{background:#fff;border-radius:20px;box-shadow:var(--shadow);padding:1.2rem 1.2rem 1.6rem}
+.depo-video-frame{position:relative;width:min(280px,78%);margin:0 auto 1rem;border-radius:16px;overflow:hidden;background:#0c1a26}
+.depo-video{display:block;width:100%;aspect-ratio:9/16;object-fit:cover;cursor:pointer}
+.depo-play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(12,26,38,.25);border:0;color:#fff;font-size:3rem;cursor:pointer;text-shadow:0 2px 12px rgba(0,0,0,.5)}
+.depo-video-card blockquote{font-family:'Playfair Display',serif;font-size:1.25rem;font-style:italic;color:var(--navy);line-height:1.5}
+.depo-video-card .quem{margin-top:.9rem;font-weight:600}
+.depo-video-card .onde{color:var(--muted);font-size:.88rem}
+.depo-dots{display:flex;align-items:center;gap:.45rem}
+.depo-dots button{width:9px;height:9px;border-radius:50%;border:0;background:#c9d4dc;cursor:pointer;padding:0}
+.depo-dots button.ativo{background:var(--navy)}
 .revfill{background:#fff;border-radius:14px;padding:1rem 1.1rem;margin-top:1rem;box-shadow:var(--shadow)}
 .revfill b{color:var(--navy)}
 .revfill p{color:var(--muted);font-size:.9rem;margin-top:.3rem}

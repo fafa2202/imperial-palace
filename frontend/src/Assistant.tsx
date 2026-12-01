@@ -64,6 +64,7 @@ function detectarIntencao(texto: string): string {
   const n = ` ${norm(texto).replace(/[^a-z0-9 ]/g, ' ')} `;
   const tem = (...ps: string[]) => ps.some((p) => n.includes(p));
   if (tem('cancelar', 'cancel', 'annuler', 'stornieren')) return 'cancelar';
+  if (tem('preco', 'diaria', 'price', 'rates', 'rate', 'daily', 'precio', 'prix', 'preis', 'nacht', 'nuit')) return 'precos';
   if (tem('plano', 'plan', 'forfait', 'tarif', 'tarife')) return 'planos';
   if (tem('ponto', 'clube', 'club', 'fidelidade', 'punkte')) return 'clube';
   if (tem('check in', 'checkin', 'chave', 'key', 'schlussel', 'llave', 'cle')) return 'checkin';
@@ -109,6 +110,19 @@ async function construirResposta(
           texto: t(lang, 'iaRespPagamento')
             .replace('{trava}', String(info.travaMinutos))
             .replace('{pix}', String(info.pixMinutos)),
+        };
+      }
+      case 'precos': {
+        const mapa = await mapaQuartos();
+        const vistos = new Map<string, number>();
+        for (const q of mapa) if (!vistos.has(q.tipo)) vistos.set(q.tipo, q.diaria);
+        const lista = [...vistos.entries()]
+          .sort((a, b) => a[1] - b[1])
+          .map(([tipo, diaria]) => `${tipo} — ${BRL(diaria)}${t(lang, 'porNoite')}`)
+          .join(' · ');
+        return {
+          texto: t(lang, 'iaRespPrecos').replace('{lista}', lista),
+          acao: 'mapa',
         };
       }
       case 'clube': {

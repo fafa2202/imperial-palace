@@ -300,7 +300,37 @@ Pedido do Fabiano (prints): o chat da assistente igual à 2ª imagem.
   usar a `assistente.png` de cintura para cima. O botão flutuante no
   canto da tela continua usando a `assistente.png` original.
 
-## 10. Como rodar
+## 10. Depoimentos em vídeo + 2ª sugestão da assistente (01/12/2026)
+
+- **Depoimentos em vídeo:** a seção "A vantagem Imperial Palace"
+  voltou a ter vídeos: o card de texto (aspas, estrelas, avatar com a
+  inicial e contador "2 / 3") foi substituído por um carrossel de
+  vídeo — o vídeo do hóspede toca sozinho, sem som e em loop; um
+  toque pausa e outro retoma (ícone ▶ aparece pausado); abaixo do
+  vídeo ficam o texto do depoimento, o nome e a cidade/quarto; setas
+  ← → e bolinhas trocam entre os 3 hóspedes (Mariana Costa,
+  Ricardo Almeida, Juliana Ferreira). A coluna da esquerda (título,
+  texto e os 3 itens numerados) e o card "Reserva protegida, do
+  início ao fim" não mudaram.
+- **Os vídeos são gravações novas** (10 s, verticais 9:16, sem som),
+  criadas em 2026-12-01 a pedido do Fabiano: os hóspedes se gravando
+  e mostrando o hotel. NÃO são os vídeos originais do site ao vivo —
+  aqueles só existem dentro do artefato ao vivo e não podem ser
+  extraídos. Os textos, nomes, cidades e quartos são os mesmos do
+  carrossel anterior (o de Ricardo Almeida é verbatim do original).
+- **Arquivos binários — não vão no push:** `frontend/public/media/depoimento-mariana.mp4`,
+  `depoimento-ricardo.mp4` e `depoimento-juliana.mp4`. Quem clonar o
+  repo precisa copiá-los para `frontend/public/media/` (estão no ZIP
+  de mídia); sem eles, o carrossel mostra o card de texto antigo
+  (avatar com a inicial) em vez do vídeo.
+- **2ª sugestão da assistente:** trocada de "Como funciona o
+  pagamento?" para "Quais são os preços das diárias?" (PT, e
+  traduzida nos outros 4 idiomas). A pergunta agora tem resposta
+  própria: a assistente lista as diárias reais por tipo de quarto
+  (dados da API), com ação para abrir o mapa. As outras 5 perguntas
+  não mudaram.
+
+## 11. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

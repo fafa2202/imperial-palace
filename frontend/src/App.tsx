@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BRL, ehHospede, getNotificacoes, guardarSessao, hojeMais, lerSessao, listarQuartos,
   logout, mapaQuartos, marcarNotificacoesLidas, trocarPlano,
@@ -113,6 +113,15 @@ export default function App() {
   }, []);
 
   const [depoIdx, setDepoIdx] = useState(1); // snapshot da auditoria: carrossel em 2/3 (Ricardo Almeida)
+  const [depoTocando, setDepoTocando] = useState(true);
+  const [depoSemVideo, setDepoSemVideo] = useState(false); // clone sem o ZIP de mídia: volta ao card de texto
+  const depoVideoRef = useRef<HTMLVideoElement | null>(null);
+  const alternarDepo = () => {
+    const v = depoVideoRef.current;
+    if (!v) return;
+    if (v.paused) v.play().catch(() => undefined);
+    else v.pause();
+  };
   const [galeriaFiltro, setGaleriaFiltro] = useState<GaleriaCat>('todos');
   const [galeriaAberta, setGaleriaAberta] = useState(false);
   const [planosAberto, setPlanosAberto] = useState(false);
@@ -573,17 +582,41 @@ export default function App() {
             </div>
             <div id="avaliacoes">
               <div className="depo-wrap">
-                <div className="depo-card">
-                  <span className="depo-aspas">“</span>
-                  <div className="depo-estrelas" aria-label="5 de 5 estrelas">★★★★★</div>
-                  <span className="depo-avatar" aria-hidden="true">{depo.inicial}</span>
+                <div className="depo-video-card">
+                  {depoSemVideo ? (
+                    <span className="depo-avatar" aria-hidden="true">{depo.inicial}</span>
+                  ) : (
+                    <div className="depo-video-frame">
+                      <video
+                        key={depo.video}
+                        ref={depoVideoRef}
+                        className="depo-video"
+                        src={depo.video}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        onClick={alternarDepo}
+                        onPlay={() => setDepoTocando(true)}
+                        onPause={() => setDepoTocando(false)}
+                        onError={() => setDepoSemVideo(true)}
+                      />
+                      {!depoTocando && (
+                        <button type="button" className="depo-play" aria-label="Reproduzir vídeo" onClick={alternarDepo}>▶</button>
+                      )}
+                    </div>
+                  )}
                   <blockquote>&ldquo;{depo.texto}&rdquo;</blockquote>
                   <p className="quem">{depo.nome}</p>
                   <p className="onde">{depo.local}</p>
                 </div>
                 <div className="depo-nav">
                   <button aria-label={t(lang, 'avalAnterior')} onClick={() => setDepoIdx((depoIdx + DEPOIMENTOS.length - 1) % DEPOIMENTOS.length)}>←</button>
-                  <span>{depoIdx + 1} / {DEPOIMENTOS.length}</span>
+                  <span className="depo-dots">
+                    {DEPOIMENTOS.map((d, i) => (
+                      <button key={d.nome} type="button" aria-label={`Ver depoimento de ${d.nome}`} className={i === depoIdx ? 'ativo' : ''} onClick={() => setDepoIdx(i)} />
+                    ))}
+                  </span>
                   <button aria-label={t(lang, 'avalProxima')} onClick={() => setDepoIdx((depoIdx + 1) % DEPOIMENTOS.length)}>→</button>
                 </div>
               </div>

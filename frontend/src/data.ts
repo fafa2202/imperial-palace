@@ -41,6 +41,15 @@ export const VIDEO = {
   spa: M('galeria-spa.mp4'), // galeria — Tour pelo spa
   suite: M('galeria-quarto.mp4'), // galeria — Tour pela Suíte Imperial
   restaurante: M('galeria-restaurante.mp4'), // galeria — Tour pelo restaurante
+  // Depoimentos em vídeo (criados 2026-12-01 a pedido do Fabiano: hóspedes
+  // se gravando e mostrando o hotel). NÃO são os vídeos originais do
+  // Sistema (que só existem dentro do artefato ao vivo e não podem ser
+  // extraídos) — são gravações novas, com os mesmos 3 hóspedes, cidades,
+  // quartos e textos do carrossel. Arquivos binários: NÃO entram no push;
+  // vão no ZIP de mídia (frontend/public/media/).
+  depMariana: M('depoimento-mariana.mp4'), // Mariana Costa — 10 s, 9:16
+  depRicardo: M('depoimento-ricardo.mp4'), // Ricardo Almeida — 10 s, 9:16
+  depJuliana: M('depoimento-juliana.mp4'), // Juliana Ferreira — 10 s, 9:16
 };
 
 export const HERO_FOTO = IMG.img1;
@@ -66,6 +75,7 @@ export interface Testimonial {
   local: string;
   inicial: string;
   texto: string;
+  video: string;
 }
 
 // Depoimentos — o texto 2/3 (Ricardo Almeida) é VERBATIM do snapshot aria
@@ -73,13 +83,15 @@ export interface Testimonial {
 // (Juliana Ferreira) NÃO constam do snapshot (ambiguidade §34.1); foram
 // extraídos do bundle do ZIP recente (old-static) como aproximação — nomes,
 // cidades e quartos conferem com o Sistema, mas a redação não é verificada
-// contra o Sistema. Os vídeos verticais 9:16 NÃO existem no workspace
-// (GAP do MEDIA-MAP): o carrossel é só texto, com avatar de inicial.
+// contra o Sistema. Os vídeos verticais 9:16 são gravações novas (2026-12-01),
+// criadas a pedido do Fabiano porque os vídeos originais do Sistema não
+// podem ser extraídos do artefato ao vivo.
 export const DEPOIMENTOS: Testimonial[] = [
   {
     nome: 'Mariana Costa',
     local: 'Fortaleza · Suíte Vista Piscina',
     inicial: 'M',
+    video: VIDEO.depMariana,
     texto:
       'Escolhi o quarto 402 pelo mapa, de frente para a piscina, e foi exatamente ele que me esperava. A chave no celular às 11h mudou o jogo — nem passei na recepção.',
   },
@@ -87,6 +99,7 @@ export const DEPOIMENTOS: Testimonial[] = [
     nome: 'Ricardo Almeida',
     local: 'São Paulo · Quarto Deluxe',
     inicial: 'R',
+    video: VIDEO.depRicardo,
     texto:
       'O quarto é um capítulo à parte: cama enorme e macia, silêncio total pra dormir e uma vista linda logo ao acordar. Conforto de verdade, daqueles que a gente sente no primeiro minuto.',
   },
@@ -94,6 +107,7 @@ export const DEPOIMENTOS: Testimonial[] = [
     nome: 'Juliana Ferreira',
     local: 'Belo Horizonte · Suíte Imperial',
     inicial: 'J',
+    video: VIDEO.depJuliana,
     texto:
       'Precisei ficar mais dois dias a trabalho e resolvi tudo no app em um minuto. Equipe atenciosa, jantar memorável e a piscina ao pôr do sol é um espetáculo.',
   },
