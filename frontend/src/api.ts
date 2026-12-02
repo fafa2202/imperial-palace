@@ -355,9 +355,15 @@ export const BRL = (v: number | string | null | undefined) =>
   Number(v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 export function hojeMais(dias: number): string {
+  // Data LOCAL (não UTC): toISOString() devolvia a data de UTC, então à noite
+  // no Brasil (quando UTC já virou o dia) o padrão pulava um dia (04/12 em
+  // vez de 03/12). Monta a string com os campos locais.
   const d = new Date();
   d.setDate(d.getDate() + dias);
-  return d.toISOString().slice(0, 10);
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
 }
 
 export function luhnValido(n: string): boolean {

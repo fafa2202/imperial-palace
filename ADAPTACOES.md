@@ -662,7 +662,30 @@ e "2026" são rótulos fixos, não menus.
 Arquivos: `frontend/src/App.tsx`, `frontend/src/Admin.tsx`,
 `frontend/src/styles.css`.
 
-## 19. Como rodar
+## 19. Datas padrão em horário local — correção do `hojeMais` (01/12/2026)
+
+**Causa.** A função `hojeMais(dias)` em `frontend/src/api.ts` montava a
+data padrão com `new Date().toISOString()`, que devolve a data em UTC. No
+Brasil (UTC−3), à noite — quando UTC já virou o dia — a data padrão pulava
+um dia.
+
+**Sintoma.** À noite, o mapa abria com 04/12 → 06/12 em vez de
+03/12 → 05/12, e o painel administrativo mostrava "2 de dezembro" em vez
+de "1º de dezembro".
+
+**Correção.** A string da data agora é montada com os campos locais
+(`getFullYear()`, `getMonth() + 1`, `getDate()`), sem passar por UTC. Só a
+montagem da data mudou; nenhuma regra de reserva, trava ou preço foi
+tocada.
+
+**Verificação.** O vídeo de apresentação v3, gravado à noite com a
+correção, já mostra as datas certas: 03/12/2026 → 05/12/2026 na barra de
+reserva e no mapa. 50/50 testes do backend passando; frontend compila
+(`tsc + vite`).
+
+Arquivos: `frontend/src/api.ts`.
+
+## 20. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`
