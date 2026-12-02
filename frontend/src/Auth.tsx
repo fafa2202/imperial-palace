@@ -6,20 +6,25 @@ import { t } from './i18n';
 
 export function AuthModal({
   lang,
+  emailInicial,
+  modoInicial,
   onFechar,
   onLogin,
   notify,
 }: {
   lang: Lang;
+  /** E-mail já preenchido (a assistente abre o login com ele) e modo inicial. */
+  emailInicial?: string;
+  modoInicial?: 'login' | 'cadastro';
   onFechar: () => void;
   onLogin: (s: Sessao) => void;
   notify: (m: string) => void;
 }) {
-  const [modo, setModo] = useState<'login' | 'cadastro'>('login');
-  const [usuario, setUsuario] = useState('');
+  const [modo, setModo] = useState<'login' | 'cadastro'>(modoInicial ?? 'login');
+  const [usuario, setUsuario] = useState(emailInicial ?? '');
   const [senha, setSenha] = useState('');
   const [nome, setNome] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(emailInicial ?? '');
   const [cadSenha, setCadSenha] = useState('');
   const [nascimento, setNascimento] = useState('');
   const [erro, setErro] = useState('');

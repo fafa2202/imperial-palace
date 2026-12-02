@@ -465,6 +465,109 @@ public class HotelService {
         return new Disponibilidade(quartoNumero, false, sugerirAlternativo(quarto, checkin, checkout));
     }
 
+    // ---- assistente: ocupação, próxima data livre, papéis da equipe ------
+
+    /**
+     * Ocupação de agora, só com contagens (sem nomes de hóspedes): quantos
+     * quartos estão ocupados, taxa, chegadas e saídas de hoje e reservas
+     * pagas ativas. A assistente usa para responder "quantos hóspedes tem
+     * no hotel" — o sistema não guarda o nº de hóspedes por reserva, só os
+     * quartos ocupados (a resposta diz isso com honestidade).
+     */
+    public Map<String, Object> ocupacao() {
+        verificarExpiracoes();
+        List<Map<String, Object>> mapa = mapaQuartos();
+        long ocupados = mapa.stream().filter(m -> Boolean.TRUE.equals(m.get("ocupado"))).count();
+        int total = mapa.size();
+        int taxa = total == 0 ? 0 : (int) Math.round(ocupados * 100.0 / total);
+        long ativas = reservasRepo.findAll().stream()
+                .filter(r -> r.getStatus() == Reserva.Status.PAGA).count();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("totalQuartos", total);
+        out.put("ocupados", (int) ocupados);
+        out.put("livres", total - (int) ocupados);
+        out.put("taxaOcupacao", taxa);
+        out.put("chegadasHoje", chegadasHoje().size());
+        out.put("saidasHoje", saidasHoje().size());
+        out.put("reservasAtivas", (int) ativas);
+        return out;
+    }
+
+    public record ProximaLivre(int quarto, boolean livreAgora, LocalDate proximaLivre,
+                               BigDecimal diaria, LocalDate ocupadoAte) {}
+
+    /**
+     * Quando o quarto fica livre: anda pela cadeia de reservas ativas a
+     * partir de hoje (ou da data pedida). O quarto fica livre no dia do
+     * check-out da última reserva da cadeia — nesse dia já dá para entrar.
+     */
+    public ProximaLivre proximaLivre(int numero, LocalDate aPartirDe) {
+        Quarto quarto = quarto(numero)
+                .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
+        LocalDate dia = aPartirDe == null ? hoje() : aPartirDe;
+        verificarExpiracoes();
+        List<Reserva> ativas = reservasRepo.findAll().stream()
+                .filter(r -> r.getQuartoNumero() == numero)
+                .filter(r -> r.getStatus() == Reserva.Status.TRAVADA
+                        || r.getStatus() == Reserva.Status.AGUARDANDO_PIX
+                        || r.getStatus() == Reserva.Status.PAGA)
+                .filter(r -> r.getCheckout().isAfter(dia))
+                .sorted(Comparator.comparing(Reserva::getCheckin))
+                .toList();
+        LocalDate cursor = dia;
+        LocalDate ocupadoAte = null;
+        for (Reserva r : ativas) {
+            if (!r.getCheckin().isAfter(cursor) && cursor.isBefore(r.getCheckout())) {
+                cursor = r.getCheckout();
+                ocupadoAte = r.getCheckout();
+            }
+        }
+        boolean livreAgora = cursor.equals(dia);
+        return new ProximaLivre(numero, livreAgora, livreAgora ? null : cursor,
+                quarto.getDiaria(), ocupadoAte);
+    }
+
+    /**
+     * Quartos livres num período, com preço — a assistente usa para
+     * "quartos livres para 03/12 a 05/12" (mesma regra da criação).
+     */
+    public List<Map<String, Object>> quartosLivres(LocalDate checkin, LocalDate checkout) {
+        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
+            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
+        }
+        verificarExpiracoes();
+        return listarQuartos().stream()
+                .filter(q -> !quartoOcupado(q.getNumero(), checkin, checkout, null))
+                .map(q -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("numero", q.getNumero());
+                    m.put("tipo", q.getTipo());
+                    m.put("nome", q.getNome());
+                    m.put("vista", q.getVista());
+                    m.put("capacidade", q.getCapacidade());
+                    m.put("diaria", q.getDiaria());
+                    return m;
+                }).toList();
+    }
+
+    /**
+     * Papéis da equipe (32 cargos): login, cargo e setor. A assistente usa
+     * para responder "quantos funcionários" e para entrar como um cargo
+     * (login de demonstração). Os logins são os mesmos de docs/ACESSOS.md.
+     */
+    public List<Map<String, Object>> papeisEquipe() {
+        return contasRepo.findAll().stream()
+                .filter(Conta::isEquipe)
+                .sorted(Comparator.comparing(Conta::getSetor).thenComparing(Conta::getCargo))
+                .map(c -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("usuario", c.getEmail());
+                    m.put("cargo", c.getCargo());
+                    m.put("setor", c.getSetor());
+                    return m;
+                }).toList();
+    }
+
     /** Prévia de pontos: quantos pontos esta estadia vai dar no check-in. */
     public long previaPontos(Reserva reserva) {
         if (reserva.getContaEmail() == null) return 0;

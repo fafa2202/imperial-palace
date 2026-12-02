@@ -97,6 +97,9 @@ export default function App() {
   const [authAberto, setAuthAberto] = useState(false);
   const [stayAberto, setStayAberto] = useState(false);
   const [adminAberto, setAdminAberto] = useState(false);
+  /** Aba inicial de Minha estadia e dados iniciais do login, quando abertos pela assistente. */
+  const [stayAba, setStayAba] = useState<'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano'>('reservas');
+  const [authInicial, setAuthInicial] = useState<{ email?: string; modo?: 'login' | 'cadastro' } | null>(null);
   const [booking, setBooking] = useState<{
     quarto: number;
     checkin?: string;
@@ -896,7 +899,9 @@ export default function App() {
       {authAberto && (
         <AuthModal
           lang={lang}
-          onFechar={() => setAuthAberto(false)}
+          emailInicial={authInicial?.email}
+          modoInicial={authInicial?.modo}
+          onFechar={() => { setAuthAberto(false); setAuthInicial(null); }}
           onLogin={(s) => { setSessao(s); carregarNotifs(); }}
           notify={notify}
         />
@@ -924,6 +929,7 @@ export default function App() {
         <StayModal
           lang={lang}
           sessao={sessao}
+          abaInicial={stayAba}
           onFechar={() => setStayAberto(false)}
           notify={notify}
           onCheckin={(r) => { setStayAberto(false); setCheckinReserva(r); }}
@@ -966,11 +972,14 @@ export default function App() {
         <Assistente
           lang={lang}
           sessao={sessao}
-          onAbrirEstadia={() => setStayAberto(true)}
+          onAbrirEstadia={(aba) => { setStayAba(aba ?? 'reservas'); setStayAberto(true); }}
           onAbrirMapa={() => document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' })}
           onAbrirAdmin={() => setAdminAberto(true)}
           onAbrirGaleria={() => setGaleriaAberta(true)}
           onAbrirPlanos={() => setPlanosAberto(true)}
+          onLogin={(s) => { guardarSessao(s); setSessao(s); carregarNotifs(); }}
+          onAbrirLogin={(email, modo) => { setAuthInicial({ email, modo }); setAuthAberto(true); }}
+          onTrocarIdioma={(l) => setLang(l)}
           onAbrirPagamento={(r, aba) => setBooking({
             quarto: r.quartoNumero, checkin: r.checkin, checkout: r.checkout,
             nome: r.hospedeNome, reservaPronta: r, abaPagamento: aba, viaAssistente: true,

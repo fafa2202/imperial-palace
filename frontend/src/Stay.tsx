@@ -20,16 +20,18 @@ const NIVEIS = [
 ];
 
 export function StayModal({
-  lang, sessao, onFechar, notify, onCheckin, onCheckout,
+  lang, sessao, abaInicial, onFechar, notify, onCheckin, onCheckout,
 }: {
   lang: Lang;
   sessao: Sessao;
+  /** Aba aberta quando a assistente abre Minha estadia (ex.: extrato, pedir). */
+  abaInicial?: Aba;
   onFechar: () => void;
   notify: (m: string) => void;
   onCheckin: (r: Reserva) => void;
   onCheckout: (r: Reserva) => void;
 }) {
-  const [aba, setAba] = useState<Aba>('reservas');
+  const [aba, setAba] = useState<Aba>(abaInicial ?? 'reservas');
   const [reservas, setReservas] = useState<Reserva[]>([]);
   const [reservaSel, setReservaSel] = useState<string>('');
   const [carregando, setCarregando] = useState(true);

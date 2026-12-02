@@ -330,6 +330,42 @@ public class HotelController {
                 "quartoSugerido", d.quartoSugerido()));
     }
 
+    // ---- assistente: ocupação, próxima data livre, papéis da equipe --------
+
+    /** Ocupação de agora, só contagens (a assistente usa para "quantos hóspedes tem no hotel"). */
+    @GetMapping("/ocupacao")
+    public Map<String, Object> ocupacao() {
+        return hotel.ocupacao();
+    }
+
+    /** Quando o quarto fica livre (ou "livre agora"), com a diária. */
+    @GetMapping("/quartos/{numero}/proxima-livre")
+    public ResponseEntity<?> proximaLivre(@PathVariable int numero,
+                                          @RequestParam(required = false) LocalDate aPartirDe) {
+        HotelService.ProximaLivre p = hotel.proximaLivre(numero, aPartirDe);
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("quarto", p.quarto());
+        resp.put("livreAgora", p.livreAgora());
+        resp.put("proximaLivre", p.proximaLivre() == null ? "" : p.proximaLivre().toString());
+        resp.put("diaria", p.diaria());
+        resp.put("ocupadoAte", p.ocupadoAte() == null ? "" : p.ocupadoAte().toString());
+        return ResponseEntity.ok(resp);
+    }
+
+    /** Quartos livres num período, com preço (a assistente usa para "quartos livres para 03/12 a 05/12"). */
+    @GetMapping("/quartos/livres")
+    public ResponseEntity<?> quartosLivres(@RequestParam LocalDate checkin,
+                                           @RequestParam LocalDate checkout) {
+        return ResponseEntity.ok(hotel.quartosLivres(checkin, checkout));
+    }
+
+    /** Papéis da equipe (32 cargos, com login e setor). */
+    @GetMapping("/equipe/papeis")
+    public Map<String, Object> papeisEquipe() {
+        List<Map<String, Object>> papeis = hotel.papeisEquipe();
+        return Map.of("total", papeis.size(), "papeis", papeis);
+    }
+
     @PostMapping("/reservas")
     public ResponseEntity<?> criarReserva(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,

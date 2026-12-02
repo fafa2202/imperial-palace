@@ -25,6 +25,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -277,6 +278,51 @@ class HotelServiceTest {
         hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
         assertThrows(IllegalArgumentException.class,
                 () -> hotel.removerConsumo(reserva.getId(), "Suco — frigobar"));
+    }
+
+    @Test
+    void ocupacaoContaQuartosChegadasESaidasDeHoje() {
+        // Relógio fixo em 12/11/2026: ocupados 301, 401 e 407; chega o 407; nenhuma saída.
+        var o = hotel.ocupacao();
+        assertEquals(24, o.get("totalQuartos"));
+        assertEquals(3, o.get("ocupados"));
+        assertEquals(21, o.get("livres"));
+        assertEquals(13, o.get("taxaOcupacao")); // 3/24 = 12,5% -> 13%
+        assertEquals(1, o.get("chegadasHoje"));
+        assertEquals(0, o.get("saidasHoje"));
+        assertEquals(6, o.get("reservasAtivas")); // 6 reservas pagas semeadas
+    }
+
+    @Test
+    void proximaLivre402_livreHojeEEm18DeNovembro() {
+        var hoje = hotel.proximaLivre(402, DIA);
+        assertTrue(hoje.livreAgora());
+        assertNull(hoje.proximaLivre());
+        // Dentro da reserva fixa de 15/11 a 18/11: fica livre no dia do check-out.
+        var dentro = hotel.proximaLivre(402, LocalDate.of(2026, 11, 16));
+        assertFalse(dentro.livreAgora());
+        assertEquals(LocalDate.of(2026, 11, 18), dentro.proximaLivre());
+        // Quarto sem reserva nenhuma: livre.
+        assertTrue(hotel.proximaLivre(404, DIA).livreAgora());
+    }
+
+    @Test
+    void quartosLivresPara15a18Exclui402EInclui405() {
+        var livres = hotel.quartosLivres(LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18));
+        assertFalse(livres.stream().anyMatch(q -> (int) q.get("numero") == 402));
+        assertTrue(livres.stream().anyMatch(q -> (int) q.get("numero") == 405));
+        assertTrue(livres.stream().anyMatch(q -> (int) q.get("numero") == 404));
+    }
+
+    @Test
+    void papeisEquipeTem32CargosComLoginESetor() {
+        var papeis = hotel.papeisEquipe();
+        assertEquals(32, papeis.size());
+        var proprietario = papeis.stream()
+                .filter(p -> "Proprietário".equals(p.get("cargo"))).findFirst().orElseThrow();
+        assertEquals("proprietario@imperialpalace.com", proprietario.get("usuario"));
+        assertEquals("Direção", proprietario.get("setor"));
+        assertTrue(papeis.stream().anyMatch(p -> "Camareira".equals(p.get("cargo"))));
     }
 
     @Test

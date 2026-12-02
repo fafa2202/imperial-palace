@@ -200,6 +200,12 @@ export async function api<T>(path: string, opts: RequestInit = {}, token?: strin
 }
 
 // ---- auth ----
+// Senha pública de demonstração (mostrada na própria tela de login e em
+// docs/ACESSOS.md): a assistente usa para entrar direto como um cargo da
+// equipe, sem nunca mostrar a senha nas mensagens do chat.
+export const SENHA_DEMO = 'imperial123';
+export const loginDemo = (usuario: string) => login(usuario, SENHA_DEMO);
+
 export const login = (usuario: string, senha: string) =>
   api<Sessao>('/api/auth/login', { method: 'POST', body: JSON.stringify({ usuario, senha }) });
 
@@ -237,6 +243,47 @@ export const listarCartoes = () => api<CartaoSalvo[]>('/api/cartoes');
 export const salvarCartao = (numeroCartao: string, nomeTitular: string, validade: string) =>
   api<CartaoSalvo>('/api/cartoes', { method: 'POST', body: JSON.stringify({ numeroCartao, nomeTitular, validade }) });
 export const removerCartao = (id: number) => api(`/api/cartoes/${id}`, { method: 'DELETE' });
+
+// ---- assistente: ocupação, próxima data livre, papéis da equipe ----
+export interface Ocupacao {
+  totalQuartos: number;
+  ocupados: number;
+  livres: number;
+  taxaOcupacao: number;
+  chegadasHoje: number;
+  saidasHoje: number;
+  reservasAtivas: number;
+}
+export const getOcupacao = () => api<Ocupacao>('/api/ocupacao');
+
+export interface ProximaLivre {
+  quarto: number;
+  livreAgora: boolean;
+  proximaLivre: string;
+  diaria: number;
+  ocupadoAte: string;
+}
+export const proximaLivre = (quartoNumero: number) =>
+  api<ProximaLivre>(`/api/quartos/${quartoNumero}/proxima-livre`);
+
+export interface QuartoLivre {
+  numero: number;
+  tipo: string;
+  nome: string;
+  vista: string;
+  capacidade: number;
+  diaria: number;
+}
+export const quartosLivres = (checkin: string, checkout: string) =>
+  api<QuartoLivre[]>(`/api/quartos/livres?checkin=${checkin}&checkout=${checkout}`);
+
+export interface PapelEquipe {
+  usuario: string;
+  cargo: string;
+  setor: string;
+}
+export const papeisEquipe = () =>
+  api<{ total: number; papeis: PapelEquipe[] }>('/api/equipe/papeis');
 
 // ---- quartos / mapa / frigobar / info ----
 export const listarQuartos = () => api<Quarto[]>('/api/quartos');

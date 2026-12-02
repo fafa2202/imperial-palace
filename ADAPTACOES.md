@@ -726,7 +726,91 @@ novo usa os vídeos antigos e pesados (o site funciona, mas trava).
 Arquivos: `frontend/src/App.tsx` (+ vídeos re-codificados em
 `frontend/public/media/`, fora do push).
 
-## 21. Como rodar
+## 21. Assistente com conhecimento geral do site — responde e executa (02/12/2026)
+
+**O que mudou.** A assistente (Muse, a recepcionista) agora responde
+perguntas sobre o site com dados reais do servidor e executa ações por
+quem está conversando — sempre confirmando antes de qualquer ação que
+muda dados, e relatando o resultado depois (código da reserva, pontos,
+plano novo).
+
+**Novas perguntas (dados reais, nunca inventados).** Ocupação agora:
+quartos ocupados/livres, chegadas e saídas de hoje, taxa de ocupação —
+o sistema não registra o número exato de hóspedes por reserva, e ela
+diz isso honestamente. Quando o quarto X fica livre (dia após o fim da
+reserva, ou "está livre agora" + diária). Quartos livres para datas,
+mais barato / mais luxuoso. Minha estadia (logado): reservas, extrato,
+pontos e nível do Clube Imperial, plano, próxima estadia. Planos
+Essencial (grátis, 10% off) / Plus (R$ 49/mês, 20% off) / Premium
+(R$ 99/mês, 30% off) e qual plano o hóspede tem. Clube Imperial:
+pontos, níveis, quanto falta para o próximo nível, 1.000 pontos =
+R$ 50 off. Regras: trava de 15 min, PIX 30 min, chave digital às 11h.
+Financeiro do mês (receita, despesas, lucro) — só para staff de
+liderança logado; sem login ela não revela esses números. Equipe: os
+32 papéis em 8 setores. Serviços: horários reais do site (restaurante
+18h–23h, café da manhã 6h30–11h, bar da piscina 10h–22h, room service
+24h), Experiências, Galeria. Ajuda: como usar mapa, reserva, pagamento
+(Resumo/Cartão/PIX), check-in/out online, chave digital, extrato,
+planos, pedir no quarto, galeria e painel admin — resposta curta +
+botão para abrir a tela certa.
+
+**Novas ações (com confirmação Sim/Não antes).** Login: "entra como
+proprietário" entra direto com a conta demo do papel (a senha demo
+nunca aparece nas mensagens do chat); como hóspede ela nunca pede senha
+no chat — abre a tela de login com o e-mail pré-preenchido ou oferece
+criar conta. Check-in e check-out online pelo chat (usa o documento já
+guardado na reserva quando existe). Cancelar uma reserva (mostra qual).
+Trocar de plano. Pedir no quarto (cardápio do frigobar). Navegação:
+abrir o mapa num quarto, Minha estadia na aba certa, painel admin,
+galeria, trocar o idioma. As sugestões do chat mudaram para mostrar as
+novas capacidades ("Quantos hóspedes tem no hotel?", "Quando o quarto
+402 fica livre?", "Reserva o quarto 402 pra mim"). A reserva
+conversacional anterior continua igual.
+
+**Endpoints novos (backend).** `GET /api/ocupacao` (total, ocupados,
+livres, taxa, chegadas/saídas de hoje, reservas ativas),
+`GET /api/quartos/{numero}/proxima-livre`,
+`GET /api/quartos/livres?checkin=&checkout=` e
+`GET /api/equipe/papeis` (32 cargos com usuário/cargo/setor) — todos
+públicos, só devolvem contagens e dados já públicos. Arquivos:
+`src/main/java/com/imperialpalace/service/HotelService.java`
+(`ocupacao()`, `proximaLivre()`, `quartosLivres()`, `papeisEquipe()`),
+`src/main/java/com/imperialpalace/web/HotelController.java`,
+`frontend/src/Assistant.tsx` (novos intents, máquina de estados
+`FluxoAcao`, `onLogin`/`onAbrirLogin`/`onTrocarIdioma`),
+`frontend/src/api.ts` (`SENHA_DEMO`, `loginDemo`, `getOcupacao`,
+`proximaLivre`, `quartosLivres`, `papeisEquipe`),
+`frontend/src/i18n.ts` (63 chaves novas `iaResp*`/`iaAcao*` nos 5
+idiomas), `frontend/src/App.tsx`, `frontend/src/Auth.tsx`,
+`frontend/src/Stay.tsx`. Testes novos em
+`src/test/java/com/imperialpalace/service/HotelServiceTest.java` (4).
+
+**Verificação (ao vivo, no navegador).** O chat foi testado de verdade
+com o Chrome: visitante perguntou quantos hóspedes tem (resposta com
+1 de 24 quartos ocupados, 4%, 0 chegadas, 2 saídas), quando o 402 fica
+livre ("está livre agora — R$ 780,00"), preços das diárias, quarto mais
+barato (Deluxe R$ 500) e mais luxuoso (Suíte Imperial R$ 1.250),
+quantos funcionários (32 em 8 setores) e pediu ajuda. Como hóspede
+(conta de teste criada na hora): login pelo chat com e-mail
+pré-preenchido, reserva do 404 para 03–05/12 (R$ 2.750,00) paga com
+cartão 4111, check-in online (+2.750 pontos, nível Prata), pedido de
+1x água no quarto (R$ 8,00 no extrato), troca de plano para Plus e
+cancelamento da reserva (pontos estornados). Como Proprietário (login
+pelo chat): lucro do mês R$ 88.300,00 e troca de idioma para inglês.
+Três defeitos achados nesse teste ao vivo e corrigidos: (1) o pedido no
+quarto falhava depois do check-in online de uma estadia futura — o
+fluxo só aceitava estadia atual ou reserva sem check-in; agora aceita
+também estadia paga com check-in já feito; (2) "qual é o quarto mais
+barato" caía na lista genérica de quartos em vez de responder o mais
+barato — a intenção agora cobre "mais barato/luxuoso" nos 5 idiomas;
+(3) "1 quartos ocupados" — a frase de ocupação foi reescrita nos 5
+idiomas ("1 de 24 quartos ocupados"). Depois das correções, o re-teste
+ao vivo confirmou as três, com 0 erros no console. 54/54 testes do
+backend passando; frontend compila (`tsc + vite`). Todas as reservas e
+contas de teste foram apagadas do banco demo (33 contas, 5
+notificações, 0 alertas, 0 consumos — como no seed).
+
+## 22. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`
