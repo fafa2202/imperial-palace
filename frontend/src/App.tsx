@@ -53,7 +53,7 @@ function OfferBand({ lang }: { lang: Lang }) {
   const pad = (n: number) => String(n).padStart(2, '0');
   return (
     <section className="offer" id="oferta">
-      <video className="offer-video" src={VIDEO.oferta} poster={IMG.offerPoster} autoPlay muted loop playsInline aria-label="Vídeo da oferta" />
+      <video className="offer-video" src={VIDEO.oferta} poster={IMG.offerPoster} data-visivel muted loop playsInline preload="metadata" aria-label="Vídeo da oferta" />
       <div className="offer-shade" />
       <div className="offer-conteudo">
         <div>
@@ -130,8 +130,15 @@ export default function App() {
   const alternarDepo = () => {
     const v = depoVideoRef.current;
     if (!v) return;
-    if (v.paused) v.play().catch(() => undefined);
-    else v.pause();
+    if (v.paused) {
+      // Toque para retomar: tira a marca de pausa do usuário.
+      delete v.dataset.pausadoPeloUsuario;
+      v.play().catch(() => undefined);
+    } else {
+      // Toque para pausar: marca para o observador não retomar sozinho.
+      v.dataset.pausadoPeloUsuario = '1';
+      v.pause();
+    }
   };
   const [galeriaFiltro, setGaleriaFiltro] = useState<GaleriaCat>('todos');
   const [galeriaAberta, setGaleriaAberta] = useState(false);
@@ -167,6 +174,31 @@ export default function App() {
     document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
     return () => io.disconnect();
   }, [quartos, mapa]);
+
+  // Vídeos só tocam enquanto estão visíveis na tela. Antes, hero, oferta,
+  // resort e depoimento tocavam todos ao mesmo tempo desde o carregamento
+  // (e mais 4 na galeria), vários a 4–13 Mbps — era isso que travava,
+  // principalmente no celular. O hero continua com autoplay + preload auto
+  // (é o primeiro da página); os outros usam preload="metadata" e só
+  // começam quando entram na tela. O depoimento respeita o toque do
+  // usuário: se ele pausou, o observador não retoma sozinho.
+  useEffect(() => {
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const v = entry.target as HTMLVideoElement;
+          if (entry.isIntersecting) {
+            if (v.dataset.pausadoPeloUsuario !== '1') void v.play().catch(() => undefined);
+          } else {
+            v.pause();
+          }
+        }
+      },
+      { threshold: 0.15 },
+    );
+    document.querySelectorAll('video[data-visivel]').forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [quartos, mapa, depoIdx, galeriaAberta, galeriaFiltro]);
 
   const tipos = useMemo(() => {
     const vistos = new Map<string, Quarto>();
@@ -298,7 +330,7 @@ export default function App() {
 
       {/* HERO */}
       <section className="hero" id="inicio">
-        <video className="hero-video" src={VIDEO.hero} poster={IMG.img1} autoPlay muted loop playsInline preload="auto" aria-label="Vídeo da vila do Imperial Palace com piscina infinita sobre o penhasco, ao pôr do sol sobre o mar, passando sem parar" />
+        <video className="hero-video" src={VIDEO.hero} poster={IMG.img1} data-visivel autoPlay muted loop playsInline preload="auto" aria-label="Vídeo da vila do Imperial Palace com piscina infinita sobre o penhasco, ao pôr do sol sobre o mar, passando sem parar" />
         <div className="hero-shade" />
         <div className="hero-conteudo reveal">
           <p className="kicker">{t(lang, 'heroKicker')}</p>
@@ -534,7 +566,7 @@ export default function App() {
         <div className="interno">
           <div className="exp-grid">
             <div className="exp-photo">
-              <video src={VIDEO.resort} poster={IMG.img5} autoPlay muted loop playsInline aria-label="Vídeo aéreo do resort à beira-mar, com o mar turquesa em movimento contínuo" />
+              <video src={VIDEO.resort} poster={IMG.img5} data-visivel muted loop playsInline preload="metadata" aria-label="Vídeo aéreo do resort à beira-mar, com o mar turquesa em movimento contínuo" />
               <div className="exp-overlay">
                 <p className="kicker" style={{ color: '#ffd9a0' }}>{t(lang, 'expKicker')}</p>
                 <h2>{t(lang, 'expTitulo')}</h2>
@@ -606,7 +638,7 @@ export default function App() {
                     className="depo-video"
                     src={depo.video}
                     poster={depo.poster}
-                    autoPlay
+                    data-visivel
                     muted
                     loop
                     playsInline
@@ -775,7 +807,7 @@ export default function App() {
             <div className="galeria-videos">
               {GALERIA_VIDEOS.map((v) => (
                 <figure key={v.video} className="galeria-video">
-                  <video src={v.video} poster={v.poster} autoPlay muted loop playsInline />
+                  <video src={v.video} poster={v.poster} data-visivel muted loop playsInline preload="metadata" />
                   <span className="duracao">{v.duracao}</span>
                   <figcaption>{v.titulo}</figcaption>
                 </figure>

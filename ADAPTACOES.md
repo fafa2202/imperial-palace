@@ -685,7 +685,48 @@ reserva e no mapa. 50/50 testes do backend passando; frontend compila
 
 Arquivos: `frontend/src/api.ts`.
 
-## 20. Como rodar
+## 20. Vídeos dentro do site não travam mais — re-codificação + play só quando visível (02/12/2026)
+
+**Causa.** Os 10 vídeos do site somavam ~62 MB em H.264 a 4–13 Mbps
+(Juliana com 13,3 Mbps, piscina da galeria com 6,6 Mbps) e 4 deles
+(hero, oferta, resort e depoimento) tocavam ao mesmo tempo desde o
+carregamento da página, mais 4 ao abrir a galeria — 7 a 8 decodificações
+simultâneas. Medido no navegador (celular 390 px): ao abrir a página,
+23 MB de vídeo baixavam nos primeiros 5 s; o vídeo da piscina da
+galeria só entregava 148 dos 240 quadros em 10 s (cerca de 15 fps,
+andando em câmera lenta).
+
+**Correção.** (1) Todos os vídeos foram re-codificados com ffmpeg para
+~1,5 Mbps (hero e resort ~1,2 Mbps), H.264 High, `yuv420p`, AAC 96k e
+`+faststart` (moov no início, começa a tocar sem baixar tudo), mantendo
+os mesmos nomes, pastas, resoluções e durações: nenhum passa de ~3 MB e
+o total caiu de ~62 MB para 19,3 MB. Os originais pesados estão
+guardados fora do projeto. (2) Em `App.tsx`, um IntersectionObserver
+(`data-visivel`) dá play quando o vídeo entra na tela e pausa quando
+sai; fora da tela os vídeos usam `preload="metadata"`. O hero continua
+com autoplay + preload auto (é o primeiro da página). O depoimento
+respeita o toque do usuário: se ele pausou, o observador não retoma
+sozinho. Nenhum texto, cor, layout ou ordem mudou.
+
+**Verificação.** Depois da correção, ao abrir a página só o hero baixa
+(2,9 MB em vez de 23 MB) e só 1 vídeo decodifica; galeria-piscina
+entrega 237–240 quadros em 10 s com 0 descartados (antes: 148 quadros,
+6 descartados); depoimento e hero seguem com 0 descartados. O toque de
+pausa/retomada do depoimento foi testado ao vivo, inclusive rolando a
+página para longe e de volta. 50/50 testes do backend passando;
+frontend compila (`tsc + vite`).
+
+**Nota sobre os vídeos no GitHub.** Os arquivos `.mp4` são binários e
+não podem ser enviados por esta ferramenta (só texto). As versões
+re-codificadas estão no ZIP de mídia (`imperial-palace-media.zip`, nos
+mesmos caminhos `frontend/public/media/...`) — é preciso adicioná-las ao
+repo pelo site do GitHub ou pela própria máquina. Sem elas, um clone
+novo usa os vídeos antigos e pesados (o site funciona, mas trava).
+
+Arquivos: `frontend/src/App.tsx` (+ vídeos re-codificados em
+`frontend/public/media/`, fora do push).
+
+## 21. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`
