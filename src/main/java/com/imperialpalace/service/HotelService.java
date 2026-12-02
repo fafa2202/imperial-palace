@@ -244,8 +244,13 @@ public class HotelService {
         return quartosRepo.findById(numero);
     }
 
-    /** Mapa do andar: cada quarto com se está ocupado hoje e até quando. */
+    /** Mapa do andar: cada quarto com se está ocupado hoje e até quando.
+     *  Expira as travas antes de ler: uma trava de 15 min ou um PIX de
+     *  30 min vencido não pode continuar bloqueando o quarto no mapa
+     *  (as outras leituras — ocupação, próxima-livre, disponibilidade —
+     *  já expiravam; o mapa era o único caminho que não expirava). */
     public List<Map<String, Object>> mapaQuartos() {
+        verificarExpiracoes();
         LocalDate dia = hoje();
         List<Reserva> ativas = reservasRepo.findAll().stream()
                 .filter(r -> r.getStatus() == Reserva.Status.TRAVADA
@@ -287,6 +292,7 @@ public class HotelService {
     }
 
     public boolean quartoOcupadoHoje(int numero) {
+        verificarExpiracoes();
         LocalDate dia = hoje();
         return reservasRepo.findAll().stream()
                 .filter(r -> r.getQuartoNumero() == numero)

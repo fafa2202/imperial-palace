@@ -887,7 +887,22 @@ Arquivos: `src/main/java/com/imperialpalace/service/HotelService.java`
 `frontend/src/Admin.tsx` (ocupação real), `frontend/src/i18n.ts`
 (textos nos 5 idiomas).
 
-## 23. Como rodar
+## 23. Travas expiradas não bloqueiam mais o mapa + fallback da assistente enxerga a estadia atual (02/12/2026)
+
+**O que mudou.** Dois restos da remoção das reservas semeadas (§22):
+1. **Mapa não expirava travas.** `ocupacao()`, `proximaLivre()`, `disponibilidade()` e `quartosLivres()` já chamavam `verificarExpiracoes()` antes de ler, mas `mapaQuartos()` — o caminho que alimenta o mapa, a caixa de conflito e o fallback da assistente — não chamava: uma trava de 15 min ou um PIX de 30 min vencido continuava TRAVADA/AGUARDANDO_PIX no banco e o quarto aparecia ocupado no mapa até outra leitura expirar. Agora `mapaQuartos()` expira antes de ler (e `quartoOcupadoHoje()`, usado na guarda de remoção de quarto, também). O PIX de 30 min cai na mesma correção, porque `verificarExpiracoes()` cancela os dois.
+2. **Fallback da assistente só via a janela futura.** Em `Assistant.tsx`, `verificarDisponibilidade()` cai para o mapa quando `GET /api/reservas/disponibilidade` falha; o conflito só testava `reservaChega/reservaAte` (próxima reserva futura). Desde que o selo "Reserva chega" passou a ser só-futuro (§22), uma estadia atual sobreposta às datas não aparecia nessa janela e o fallback respondia "livre" por engano para um quarto ocupado. Agora o conflito testa também a estadia atual (`ocupado` + `ocupadoAte`: check-in pedido antes do check-out atual e check-out pedido depois de hoje) — para o quarto pedido e para o alternativo sugerido. O caminho principal (endpoint) já estava certo e não mudou.
+3. **Alerta do painel.** Confirmado: não existe mais alerta semeado "Quarto 402: check-out pago". O alerta padrão do painel (`painelPadraoJson`) é o texto genérico "Revisar o movimento de hoje no painel de reservas."; alertas com número de quarto só nascem de check-in/check-out de verdade (ex.: "O quarto X foi pago e está vazio, pode ir limpar!"). No banco limpo, `GET /api/equipe/alertas` volta vazio e a aba "Alertas automáticos" mostra só o texto genérico.
+
+**Testes.** 58/58 passando (eram 56; +2 novos): `mapaExpiraTravaVencida_quartoFicaLivre` (trava vencida no banco + chamada ao mapa → quarto livre e reserva CANCELADA) e `mapaExpiraPixVencido_quartoFicaLivre` (mesmo para o PIX de 30 min). Frontend compila (`tsc + vite`).
+
+**Verificação (ao vivo, 02/12/2026, porta 8081, dados de teste depois cancelados).** Assistente, caminho principal: "quantas pessoas tem no hotel" → "2 de 24 quartos ocupados (8%) e 22 livres, 1 chegada e 0 saídas"; "quando o 404 fica livre" → "livre em 03/12/2026, R$ 1.250,00"; "reserva o 404 de 02/12 a 03/12" → ocupado + sugere o 407. Assistente, fallback (endpoint `/api/reservas/disponibilidade` bloqueado no navegador): o mesmo pedido do 404 ocupado → "já está ocupado nessas datas. O 304 é do mesmo padrão e vista" (antes da correção diria "livre"); o 402 livre em 02–03/12 → segue pedindo "Quantas pessoas vão se hospedar?" (sem regressão). Mapa: com a reserva futura do 402 (10–12/12), ao escolher 10/12–12/12 a caixa de conflito aparece ("O 402 já foi vendido a partir de 10/12 para outro hóspede. O 302, do mesmo padrão, está livre nas suas datas. Mudar para o 302"). Admin (Proprietário): KPI "Ocupação 8%" e "OCUPAÇÃO AGORA 8%" na lateral; aba "Alertas automáticos" só com o texto genérico, sem "check-out pago". Trava real: hold do 406 (02–03/12) criado às 18:38, com vencimento às 18:53:46 — a leitura do mapa às 18:54:02 mostrou o 406 livre e a reserva CANCELADA ("Trava de 15 minutos expirou sem pagamento. Quarto liberado."). Zero erros de console.
+
+**Observado, fora do escopo (não mudado).** O alternativo do mapa sugere o quarto de menor número do mesmo padrão (302) e o da assistente/endpoint prefere o mesmo andar (407/304): o `.sort()` final da lista no `App.tsx` desfaz a prioridade de andar do comentário ("mesma regra do backend"). O KPI "Reservas ativas" do admin conta toda reserva não cancelada (trava incluída: 3 no teste), enquanto `GET /api/ocupacao` conta só as pagas (2) — definições diferentes com o mesmo nome. O selo "4" ao lado de "Alertas automáticos" é de notificações não lidas, não de alertas.
+
+Arquivos: `src/main/java/com/imperialpalace/service/HotelService.java` (`mapaQuartos()`, `quartoOcupadoHoje()`), `src/test/java/com/imperialpalace/service/HotelServiceTest.java`, `frontend/src/Assistant.tsx` (`verificarDisponibilidade()`).
+
+## 24. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

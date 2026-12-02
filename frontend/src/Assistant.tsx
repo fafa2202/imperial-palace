@@ -394,7 +394,12 @@ function temCriarConta(texto: string): boolean {
 
 /** Conferência de verdade com os dados do servidor: o quarto está livre
  *  nas datas? Se não, procura o equivalente (mesmo tipo e vista, livre).
- *  Cai para a janela do mapa se o endpoint falhar. */
+ *  Cai para o mapa se o endpoint falhar — e o mapa precisa enxergar os
+ *  dois jeitos de o quarto estar ocupado: a estadia atual (ocupado, com
+ *  check-out em ocupadoAte) e a próxima reserva futura (reservaChega /
+ *  reservaAte). Só a janela futura não basta: desde que o selo "Reserva
+ *  chega" passou a ser só-futuro, uma estadia atual sobreposta às datas
+ *  não aparecia nela e o fallback respondia "livre" por engano. */
 async function verificarDisponibilidade(quarto: number, ci: string, co: string): Promise<{ livre: boolean; sugerido: number | null }> {
   try {
     const d = await consultarDisponibilidade(quarto, ci, co);
@@ -403,8 +408,10 @@ async function verificarDisponibilidade(quarto: number, ci: string, co: string):
     const mapa = await mapaQuartos();
     const q = mapa.find((x) => x.numero === quarto);
     if (!q) return { livre: false, sugerido: null };
+    const hoje = hojeISO();
     const conflito = (x: QuartoMapa) =>
-      x.reservaChega !== '' && x.reservaAte !== '' && ci < x.reservaAte && co > x.reservaChega;
+      (x.reservaChega !== '' && x.reservaAte !== '' && ci < x.reservaAte && co > x.reservaChega)
+      || (x.ocupado && x.ocupadoAte !== '' && ci < x.ocupadoAte && co > hoje);
     if (!conflito(q)) return { livre: true, sugerido: null };
     const alt = mapa
       .filter((x) => x.numero !== quarto && x.tipo === q.tipo && x.vista === q.vista && !conflito(x))

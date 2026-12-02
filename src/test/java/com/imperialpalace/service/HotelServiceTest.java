@@ -22,6 +22,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -157,6 +158,47 @@ class HotelServiceTest {
         hotel.verificarExpiracoes(agora.plusSeconds(31 * 60));
         assertEquals(Reserva.Status.CANCELADA, reserva.getStatus());
         assertTrue(reserva.getMotivoBloqueio().contains("30 minutos"));
+    }
+
+    @Test
+    void mapaExpiraTravaVencida_quartoFicaLivre() {
+        LocalDate dia = DIA;
+        Reserva reserva = hotel.criarReserva(404, "Fabiano", dia, dia.plusDays(1));
+        assertEquals(Reserva.Status.TRAVADA, reserva.getStatus());
+
+        // 16 min depois, sem ninguém chamar verificarExpiracoes: a leitura
+        // do mapa tem que expirar a trava sozinha e liberar o quarto.
+        HotelService hotelDepois = new HotelService(
+                Clock.fixed(TestClockConfig.AGORA.plusSeconds(16 * 60), TestClockConfig.ZONE),
+                new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
+                notificacoes, contas, cartoes, paineis);
+        Map<String, Object> linha404 = hotelDepois.mapaQuartos().stream()
+                .filter(m -> (int) m.get("numero") == 404).findFirst().orElseThrow();
+        assertFalse(Boolean.TRUE.equals(linha404.get("ocupado")),
+                "trava vencida não pode manter o quarto ocupado no mapa");
+        assertEquals("", linha404.get("reservaChega"));
+        assertEquals(Reserva.Status.CANCELADA,
+                reservas.findById(reserva.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void mapaExpiraPixVencido_quartoFicaLivre() {
+        LocalDate dia = DIA;
+        Reserva reserva = hotel.criarReserva(403, "Fabiano", dia, dia.plusDays(1));
+        hotel.gerarPix(reserva.getId());
+        assertEquals(Reserva.Status.AGUARDANDO_PIX, reserva.getStatus());
+
+        // 31 min depois: o PIX venceu — o mapa tem que liberar o quarto.
+        HotelService hotelDepois = new HotelService(
+                Clock.fixed(TestClockConfig.AGORA.plusSeconds(31 * 60), TestClockConfig.ZONE),
+                new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
+                notificacoes, contas, cartoes, paineis);
+        Map<String, Object> linha403 = hotelDepois.mapaQuartos().stream()
+                .filter(m -> (int) m.get("numero") == 403).findFirst().orElseThrow();
+        assertFalse(Boolean.TRUE.equals(linha403.get("ocupado")),
+                "PIX vencido não pode manter o quarto ocupado no mapa");
+        assertEquals(Reserva.Status.CANCELADA,
+                reservas.findById(reserva.getId()).orElseThrow().getStatus());
     }
 
     @Test
