@@ -810,7 +810,84 @@ backend passando; frontend compila (`tsc + vite`). Todas as reservas e
 contas de teste foram apagadas do banco demo (33 contas, 5
 notificações, 0 alertas, 0 consumos — como no seed).
 
-## 22. Como rodar
+## 22. Fim das reservas semeadas — ocupação 100% do banco real (02/12/2026)
+
+**O que mudou.** O banco nasce com **ZERO reservas**: as 7 reservas
+semeadas foram removidas do seed (`HotelService.semearReservas()` e
+`semearReservaPaga()` apagados) — 401 e 407 ocupados, 301 e 508/502
+futuros, a fixa do 402 de 15/11 a 18/11/2026 e a cancelada do 305. O
+seed não criava extrato, consumo nem pontos (os pontos só nascem no
+check-in online), então não havia linhas dependentes para apagar além
+das próprias reservas; as notificações gerais do sino (5, 4 não lidas)
+e os painéis admin continuam semeados. Mantidos: 24 quartos, 33 contas
+(32 papéis da equipe + hóspede demo `cliente@imperialpalace.com`),
+planos e indicadores financeiros editáveis.
+
+**Ocupação agora é só banco real, em todo lugar.** `mapaQuartos()`:
+o selo "Reserva chega" só aparece para reserva **futura** de verdade
+(check-in depois de hoje) — antes ele mostrava o check-in da estadia
+atual, já passado. Sem reserva futura, não aparece nada; depois do
+check-out o quarto fica livre e, se houver reserva futura, passa a
+mostrar o próximo check-in. A trava de 15 min e o PIX de 30 min
+continuam bloqueando o quarto enquanto ativos e liberando ao expirar
+ou cancelar (regra já era do banco; nada mudou). `ficarMaisDias()`
+não sugere mais o 405 fixo: usa a mesma regra genérica da criação de
+reserva (mesmo padrão e andar primeiro). No front, o aviso de conflito
+do mapa vale para **qualquer** quarto (antes era só o 402, com "15/11"
+fixo no texto) e o botão sugere o alternativo livre nas datas
+escolhidas; os textos `mapaNota` e `mapstrip3S` nos 5 idiomas não
+falam mais da reserva de 15/11. O painel admin não mostra mais o
+"80%" editável: "Ocupação agora" na lateral e o KPI "Ocupação" do
+Relatório de Vendas leem `GET /api/ocupacao` (os demais indicadores
+continuam editáveis). A assistente já lia `/api/ocupacao` e
+`/api/quartos/{n}/proxima-livre` — nada mudou nela. Ficou de fora de
+propósito: as tarefas demo fixas do `AuthService` ("Levar malas do
+quarto 402 para o 405", massagem no "Quarto 402") e o texto de exemplo
+"troca do 402 pelo 405" — são textos de demonstração da equipe, não
+afetam mapa, ocupação nem assistente.
+
+**Testes.** 56/56 passando (eram 54; +2 novos): `bancoNasceSemReservas`
+(0 reservas, 24 quartos livres, nenhum selo) e
+`checkoutLiberaQuartoEMostraReservaFutura`. Os testes que dependiam do
+seed criam a própria reserva antes de testar (conflito 402→405,
+`proximaLivre`, `quartosLivres` 15–18/11, ocupação com chegadas/saídas
+de hoje). Frontend compila (`tsc + vite`).
+
+**Verificação (ao vivo, 02/12/2026, porta 8081, banco apagado e
+nascido do seed novo).** API: `/api/ocupacao` = 0 ocupados, 24 livres,
+0%; `/api/quartos/mapa` = 24 quartos, nenhum ocupado, nenhum
+`reservaChega`. No navegador (Chrome headless): mapa do 4º andar com
+401–408 todos "Livre", sem selo; assistente responde "0 de 24 quartos
+ocupados (0% de ocupação) e 24 livres. Hoje são 0 chegadas e 0
+saídas."; admin (Proprietário) mostra "Ocupação agora 0%" e KPI
+"Ocupação 0%", sem campo editável. Ciclo como hóspede (conta de teste
+criada na hora): reserva do 404 para 03–05/12 (R$ 2.750,00) → selo
+"Reserva chega 03/12" sem ocupado; reserva sobreposta no 404
+bloqueada pela trava, com sugestão do 407; pagamento com cartão 4111;
+reserva do 405 para 02–03/12 + check-in online (CPF válido, +858
+pontos) → 405 ocupado, ocupação 1 de 24 (4%); check-out → 405 livre,
+404 segue com o selo; cancelamento do 404 → mapa limpo (0%, nenhum
+selo). Depois do ciclo, a conta de teste, as 2 reservas, as 3
+notificações dela, os 2 alertas e a notificação de check-in à recepção
+foram apagados do H2 via SQL direto (servidor parado) — banco final:
+0 reservas, 33 contas, 0 alertas, 5 notificações gerais, 0 consumos.
+Servidor deixado no ar na 8081 com o build final e os dados limpos.
+
+**Ainda semeado (para o Fabiano decidir depois).** Indicadores
+financeiros do painel (receita R$ 326.400, despesas R$ 238.100, lucro
+R$ 88.300, financeiro mensal Jun–Ago/2026), as 5 notificações gerais,
+as tarefas/equipe padrão do painel e a conta hóspede demo — nada disso
+é reserva, mas também não vem de dados reais.
+
+Arquivos: `src/main/java/com/imperialpalace/service/HotelService.java`
+(seed, `mapaQuartos()`, `ficarMaisDias()`),
+`src/test/java/com/imperialpalace/service/HotelServiceTest.java`,
+`src/test/java/com/imperialpalace/service/ClubeImperialTest.java`
+(só o comentário do seed), `frontend/src/App.tsx` (conflito genérico),
+`frontend/src/Admin.tsx` (ocupação real), `frontend/src/i18n.ts`
+(textos nos 5 idiomas).
+
+## 23. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

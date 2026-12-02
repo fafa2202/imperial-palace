@@ -50,7 +50,8 @@ import java.util.UUID;
  * Regras dos quadros e do Sistema:
  * - trava de 15 min ao criar a reserva sem pagar;
  * - PIX expira em 30 min e cancela sozinho, liberando o quarto;
- * - conflito de quarto: 402 ocupado no dia seguinte → sugere o 405;
+ * - conflito de quarto: quarto ocupado no período → sugere outro do
+ *   mesmo padrão e andar (ex.: 402 ocupado → 405, mesma Vista Piscina);
  * - trava de calote: pagamento recusado/pendente bloqueia check-in e chave;
  * - chave digital liberada após pagamento + check-in online, só às 11h do dia da chegada;
  * - extrato ao vivo com preço por unidade e quantidade; gatilhos para camareira e mensageiro;
@@ -122,9 +123,10 @@ public class HotelService {
         if (quartosRepo.count() == 0) {
             semearQuartos();
         }
-        if (reservasRepo.count() == 0) {
-            semearReservas();
-        }
+        // Sem reservas semeadas: o banco nasce com ZERO reservas e a
+        // ocupação é 100% baseada em reservas reais criadas no app
+        // (antes havia 7 reservas semeadas — 401 e 407 ocupados, 402 com
+        // a fixa de 15/11 a 18/11/2026 — removidas em 02/12/2026, §22).
         if (notificacoesRepo.count() == 0) {
             semearNotificacoesGerais();
         }
@@ -174,50 +176,6 @@ public class HotelService {
         }
     }
 
-    /**
-     * 7 reservas semeadas (SISTEMA-SPEC.md §30.2): 401 e 407 ocupados hoje
-     * (como no snapshot da auditoria 2026-11-26 §8.6), 402 com a reserva
-     * fixa de 15/11 a 18/11/2026 (a do site ao vivo — selo "RESERVA CHEGA
-     * 15/11" no mapa; com ela, uma estadia de 03/12 a 05/12 não tem
-     * conflito, como no print original), e as demais nos andares 3 e 5
-     * (a ocupação desses andares não consta das referências, §34.5 —
-     * definida aqui a partir das 7 reservas semeadas).
-     */
-    private void semearReservas() {
-        LocalDate dia = hoje();
-        semearReservaPaga(401, "Hóspede demonstração", dia.minusDays(1), dia.plusDays(1),
-                new BigDecimal("500.00"));
-        semearReservaPaga(407, "Hóspede demonstração", dia, dia.plusDays(2),
-                new BigDecimal("1250.00"));
-        semearReservaPaga(402, "Reserva futura (demonstração)",
-                LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18),
-                new BigDecimal("780.00"));
-        semearReservaPaga(301, "Hóspede demonstração", dia.minusDays(2), dia.plusDays(1),
-                new BigDecimal("500.00"));
-        semearReservaPaga(508, "Hóspede demonstração", dia.plusDays(2), dia.plusDays(4),
-                new BigDecimal("780.00"));
-        semearReservaPaga(502, "Hóspede demonstração", dia.plusDays(6), dia.plusDays(8),
-                new BigDecimal("780.00"));
-        // Reserva passada, cancelada (não concluída: não consome número de
-        // recibo — o primeiro check-out gera REC-1-2026, como na spec §27.7).
-        Reserva passada = new Reserva(305, "Hóspede demonstração",
-                dia.minusDays(4), dia.minusDays(2),
-                new BigDecimal("780.00"), agora());
-        passada.setStatus(Reserva.Status.CANCELADA);
-        passada.setPagoCom("DEMO");
-        passada.setValorPago(passada.totalAPagar());
-        reservasRepo.save(passada);
-    }
-
-    private void semearReservaPaga(int quarto, String hospede, LocalDate checkin,
-                                   LocalDate checkout, BigDecimal diaria) {
-        Reserva r = new Reserva(quarto, hospede, checkin, checkout, diaria, agora());
-        r.setStatus(Reserva.Status.PAGA);
-        r.setPagoCom("DEMO");
-        r.setValorPago(r.totalAPagar());
-        reservasRepo.save(r);
-    }
-
     private void semearNotificacoesGerais() {
         notificar("GERAL", "Bem-vindo ao Imperial Palace",
                 "Ganhe 10% de desconto na sua primeira reserva com o plano Essencial.", "desconto");
@@ -262,7 +220,7 @@ public class HotelService {
         doc.put("equipe", List.of(
                 Map.of("nome", "Equipe de recepção", "cargo", "Recepção", "status", "Ativa"),
                 Map.of("nome", "Equipe de governança", "cargo", "Governança", "status", "Ativa")));
-        doc.put("alertas", List.of("Quarto 402: check-out pago, pode limpar."));
+        doc.put("alertas", List.of("Revisar o movimento de hoje no painel de reservas."));
         doc.put("financeiroMensal", List.of(
                 Map.of("mes", "Jun/2026", "receita", 301200, "lucro", 81200),
                 Map.of("mes", "Jul/2026", "receita", 315800, "lucro", 84500),
@@ -314,11 +272,13 @@ public class HotelService {
             // Aviso que aparece abaixo do quarto ocupado no mapa.
             linha.put("avisoOcupado", ocupacao.isPresent() ? "Quarto ocupado no momento" : "");
             // Próxima reserva do quarto (selo "Reserva chega dd/mm" no mapa):
-            // a de menor check-in entre as ativas, mesmo que já tenha
-            // começado — no original, a do 402 é a fixa de 15/11/2026, e o
-            // selo continua visível depois dessa data (print do Fabiano).
+            // só uma reserva FUTURA de verdade (check-in depois de hoje).
+            // A estadia atual não conta — o check-in dela já passou — e sem
+            // reserva futura o selo não aparece. Se houver estadia atual e
+            // uma futura, o selo mostra o check-in da futura.
             Optional<Reserva> futura = ativas.stream()
-                    .filter(r -> r.getQuartoNumero() == q.getNumero())
+                    .filter(r -> r.getQuartoNumero() == q.getNumero()
+                            && r.getCheckin().isAfter(dia))
                     .min(Comparator.comparing(Reserva::getCheckin));
             linha.put("reservaChega", futura.map(r -> r.getCheckin().toString()).orElse(""));
             linha.put("reservaAte", futura.map(r -> r.getCheckout().toString()).orElse(""));
@@ -1113,8 +1073,9 @@ public class HotelService {
 
     /**
      * Ficar mais dias. Se o quarto atual estiver ocupado no período novo,
-     * NÃO dá erro seco: devolve conflito=true sugerindo o 405.
-     * Para aceitar a troca, chame novamente com aceitarTrocaPara=405.
+     * NÃO dá erro seco: devolve conflito=true sugerindo outro quarto do
+     * mesmo padrão e andar (mesma regra da criação de reserva).
+     * Para aceitar a troca, chame novamente com aceitarTrocaPara=<sugerido>.
      */
     public ExtensaoResult ficarMaisDias(String id, int diasAdicionais, Integer aceitarTrocaPara) {
         Reserva reserva = buscarReservaOuErro(id);
@@ -1128,10 +1089,12 @@ public class HotelService {
         int quartoAlvo = aceitarTrocaPara != null ? aceitarTrocaPara : reserva.getQuartoNumero();
         if (quartoOcupado(quartoAlvo, reserva.getCheckout(), novoCheckout, reserva.getId())) {
             if (aceitarTrocaPara == null) {
-                int sugerido = quartoOcupado(405, reserva.getCheckout(), novoCheckout, reserva.getId()) ? -1 : 405;
+                int sugerido = quarto(reserva.getQuartoNumero())
+                        .map(q -> sugerirAlternativo(q, reserva.getCheckout(), novoCheckout))
+                        .orElse(-1);
                 String mensagem = sugerido > 0
                         ? "O " + reserva.getQuartoNumero() + " está ocupado amanhã. Quer mudar para o " + sugerido + "?"
-                        : "O " + reserva.getQuartoNumero() + " está ocupado amanhã e o 405 também. Fale com a recepção.";
+                        : "O " + reserva.getQuartoNumero() + " está ocupado amanhã e não há outro quarto livre nesse período. Fale com a recepção.";
                 return new ExtensaoResult(true, mensagem, sugerido > 0 ? sugerido : null, reserva);
             }
             throw new IllegalStateException("O quarto " + aceitarTrocaPara + " também está ocupado nesse período.");

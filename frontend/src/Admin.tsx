@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  BRL, atualizarQuarto, chegadasHoje, criarQuarto, getNotificacoes, listarQuartos, listarUsuarios, meuPainel,
+  BRL, atualizarQuarto, chegadasHoje, criarQuarto, getNotificacoes, getOcupacao, listarQuartos, listarUsuarios, meuPainel,
   painelAdmin, painelEquipe, removerQuarto, saidasHoje, salvarPainelAdmin,
-  type PainelEquipeLinha, type Quarto, type Sessao, type UsuarioAdmin,
+  type Ocupacao, type PainelEquipeLinha, type Quarto, type Sessao, type UsuarioAdmin,
 } from './api';
 import type { Lang } from './i18n';
 import { t } from './i18n';
@@ -40,6 +40,7 @@ export function AdminPanel({
   const [naoLidas, setNaoLidas] = useState(0);
   const [reservasLista, setReservasLista] = useState<PainelEquipeLinha[]>([]);
   const [quartos, setQuartos] = useState<Quarto[]>([]);
+  const [ocupacaoReal, setOcupacaoReal] = useState<Ocupacao | null>(null);
   const [filtroPizza, setFiltroPizza] = useState<'todas' | 'atual' | 'anterior'>('todas');
   const lideranca = !!sessao.ehLideranca;
 
@@ -56,6 +57,9 @@ export function AdminPanel({
     getNotificacoes().then((n) => setNaoLidas(n.naoLidas)).catch(() => undefined);
     painelEquipe('recepcao').then((p) => setReservasLista(p.reservas)).catch(() => undefined);
     listarQuartos().then(setQuartos).catch(() => undefined);
+    // Ocupação de verdade, das reservas reais do banco — nunca do
+    // indicador editável (antes mostrava o "80%" semeado no painel).
+    getOcupacao().then(setOcupacaoReal).catch(() => undefined);
   }, [lideranca]);
 
   // Busca do topo: salta para a aba certa conforme a palavra.
@@ -94,10 +98,10 @@ export function AdminPanel({
   const despesas = Number(doc?.despesas ?? painel?.despesas ?? 238100);
   const lucro = Number(doc?.lucro ?? painel?.lucro ?? receita - despesas);
 
-  const ocupacaoTxt =
-    indicadores['Ocupação'] ??
-    ((painel?.indicadores as Record<string, string> | undefined)?.['Ocupação'] ?? '80%');
-  const ocupacaoPct = Math.min(100, Math.max(0, parseInt(String(ocupacaoTxt).replace(/\D/g, ''), 10) || 80));
+  // Ocupação real do banco (GET /api/ocupacao). Não é editável: o
+  // indicador "Ocupação" do documento do painel não é mais usado aqui.
+  const ocupacaoPct = ocupacaoReal?.taxaOcupacao ?? 0;
+  const ocupacaoTxt = ocupacaoReal === null ? '–' : `${ocupacaoPct}%`;
   const indicadoresPainel = (painel?.indicadores ?? {}) as Record<string, string>;
 
   // ---- Relatório de Vendas (visão geral): tudo calculado dos dados reais ----
@@ -214,7 +218,7 @@ export function AdminPanel({
         <div className="admin-ocupacao">
           <span className="admin-ocupacao-logo" aria-hidden="true">✦</span>
           <small>Ocupação agora</small>
-          <b>{ocupacaoPct}%</b>
+          <b>{ocupacaoTxt}</b>
           <span>Diária média {indicadores['Diária média'] ?? indicadoresPainel['Diária média'] ?? 'R$ 500'}</span>
           <span>RevPAR {indicadores['RevPAR'] ?? indicadoresPainel['RevPAR'] ?? 'R$ 400'}</span>
         </div>
@@ -302,17 +306,8 @@ export function AdminPanel({
                   <span className="sr-icone"><IconeSr id="ocupacao" /></span>
                   <span className={classeVariacao(variacaoOcupacao)}>{fmtVariacao(variacaoOcupacao)}</span>
                   <small>Ocupação</small>
-                  {lideranca ? (
-                    <input
-                      className="sr-valor-input"
-                      value={indicadores['Ocupação'] ?? ''}
-                      onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, Ocupação: e.target.value } })}
-                      onBlur={(e) => setIndicador('Ocupação', e.target.value)}
-                      aria-label="Ocupação"
-                    />
-                  ) : (
-                    <b className="sr-valor">{ocupacaoTxt}</b>
-                  )}
+                  {/* Ocupação real do banco — não editável (os demais indicadores continuam editáveis). */}
+                  <b className="sr-valor">{ocupacaoTxt}</b>
                   <span className="sr-nota">Ocupação-alvo 80%</span>
                 </div>
                 <div className="sr-kpi">

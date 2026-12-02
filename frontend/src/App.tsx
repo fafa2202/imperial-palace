@@ -225,13 +225,25 @@ export default function App() {
   const totalDiarias = detalhe ? detalhe.diaria * noites : 0;
   const taxa = totalDiarias * 0.1;
   const total = totalDiarias + taxa;
-  // Conflito do 402: reserva fixa semeada de 15/11 a 18/11/2026 — as datas
-  // vêm do mapa (reservaChega/reservaAte do 402), não do dia de hoje.
-  // Uma estadia de 03/12 a 05/12 não conflita (como no original).
-  const conflito402 =
-    quartoSelMapa === 402 && detalhe !== undefined
+  // Conflito de datas no quarto selecionado: as datas vêm do mapa
+  // (reservaChega/reservaAte da próxima reserva FUTURA real do quarto,
+  // nunca de reserva fixa — o banco nasce sem reservas). Vale para
+  // qualquer quarto, não só o 402.
+  const conflitoQuarto =
+    detalhe !== undefined
     && detalhe.reservaChega !== '' && detalhe.reservaAte !== ''
     && checkin < detalhe.reservaAte && checkout > detalhe.reservaChega;
+  // Alternativo de mesmo padrão e andar, livre nas datas escolhidas
+  // (mesma regra do backend); cai para o mesmo padrão em outro andar.
+  const alternativoConflito = useMemo(() => {
+    if (!conflitoQuarto || !detalhe) return null;
+    const livreNasDatas = (q: QuartoMapa) =>
+      !q.ocupado && !(q.reservaChega !== '' && q.reservaAte !== '' && checkin < q.reservaAte && checkout > q.reservaChega);
+    const mesmoTipo = mapa.filter((q) => q.numero !== detalhe.numero && q.tipo === detalhe.tipo && livreNasDatas(q));
+    const mesmoAndar = mesmoTipo.filter((q) => Math.floor(q.numero / 100) === Math.floor(detalhe.numero / 100));
+    const lista = [...mesmoAndar, ...mesmoTipo.filter((q) => !mesmoAndar.includes(q))].sort((a, b) => a.numero - b.numero);
+    return lista[0]?.numero ?? null;
+  }, [conflitoQuarto, detalhe, mapa, checkin, checkout]);
 
   async function sair() {
     if (sessao) await logout(sessao.token);
@@ -532,11 +544,11 @@ export default function App() {
                         <input type="date" lang="pt-BR" value={checkout} min={hojeMais(1)} onChange={(e) => setCheckout(e.target.value)} />
                       </label>
                     </div>
-                    {conflito402 && (
+                    {conflitoQuarto && (
                       <div className="warnbox">
                         <b>Conflito de datas neste quarto.</b>
-                        <p>O 402 já foi vendido a partir de {detalhe.reservaChega ? fmtData(detalhe.reservaChega) : '15/11'} para outro hóspede. O 405, do mesmo padrão e também de frente para a piscina, está livre nas suas datas.</p>
-                        <button className="btn btn-gold btn-sm" onClick={() => setQuartoSelMapa(405)}>Mudar para o 405</button>
+                        <p>O {detalhe.numero} já foi vendido a partir de {detalhe.reservaChega ? fmtData(detalhe.reservaChega) : ''} para outro hóspede.{alternativoConflito ? ` O ${alternativoConflito}, do mesmo padrão, está livre nas suas datas.` : ' Não há outro quarto do mesmo padrão livre nessas datas.'}</p>
+                        {alternativoConflito && <button className="btn btn-gold btn-sm" onClick={() => setQuartoSelMapa(alternativoConflito)}>Mudar para o {alternativoConflito}</button>}
                       </div>
                     )}
                     <div className="totais">

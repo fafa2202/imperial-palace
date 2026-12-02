@@ -35,8 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 2) expiração da trava de 15 min e do PIX de 30 min;
  * 3) chave digital só após check-in online e às 11h do dia da chegada;
  * 4) check-in online valida CPF; PIX gera BR Code válido.
- * Nota: os testes usam o 404 como "quarto livre" porque o 401 nasce
- * ocupado no seed (como no snapshot da auditoria 2026-11-26).
+ * Nota: o banco nasce SEM reservas semeadas (desde 02/12/2026) — cada
+ * teste que precisa de uma reserva cria a sua antes de testar.
  */
 @SpringBootTest
 @Transactional
@@ -65,6 +65,21 @@ class HotelServiceTest {
     private static final LocalDate DIA = LocalDate.of(2026, 11, 12);
 
     @Test
+    void bancoNasceSemReservas_mapaTodoLivreSemSeloReservaChega() {
+        assertEquals(0, reservas.count(), "o banco nasce com ZERO reservas semeadas");
+        var mapa = hotel.mapaQuartos();
+        assertEquals(24, mapa.size());
+        assertTrue(mapa.stream().noneMatch(m -> Boolean.TRUE.equals(m.get("ocupado"))),
+                "nenhum quarto pode nascer ocupado");
+        assertTrue(mapa.stream().allMatch(m -> "".equals(m.get("reservaChega"))),
+                "sem reserva futura real, nenhum selo 'Reserva chega' pode aparecer");
+        var o = hotel.ocupacao();
+        assertEquals(0, o.get("ocupados"));
+        assertEquals(24, o.get("livres"));
+        assertEquals(0, o.get("taxaOcupacao"));
+    }
+
+    @Test
     void ficarMaisDias_no402OcupadoAmanha_sugere405SemErroSeco() {
         LocalDate dia = DIA;
 
@@ -73,7 +88,12 @@ class HotelServiceTest {
         hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
         assertEquals(Reserva.Status.PAGA, reserva.getStatus());
 
-        // A reserva fixa semeada ocupa o 402 de 15/11 a 18/11/2026.
+        // Outra reserva real ocupa o 402 de 15/11 a 18/11/2026 (criada
+        // aqui no teste — o banco não semeia mais reservas).
+        Reserva futura = hotel.criarReserva(402, "Outro Hóspede",
+                LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18));
+        hotel.pagarCartao(futura.getId(), "4111111111111111", 1);
+
         // Pedir +2 dias iria até hoje+4 → conflito.
         HotelService.ExtensaoResult resultado = hotel.ficarMaisDias(reserva.getId(), 2, null);
 
@@ -95,7 +115,10 @@ class HotelServiceTest {
 
     @Test
     void conflitoNaReservaDo402_sugere405MesmaCategoriaEMesmoAndar() {
-        // A reserva semeada ocupa o 402 de 15/11 a 18/11/2026.
+        // Reserva real criada aqui ocupa o 402 de 15/11 a 18/11/2026.
+        Reserva existente = hotel.criarReserva(402, "Hóspede",
+                LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18));
+        hotel.pagarCartao(existente.getId(), "4111111111111111", 1);
         LocalDate dia = DIA.plusDays(3);
         HotelService.QuartoOcupadoException erro = org.junit.jupiter.api.Assertions.assertThrows(
                 HotelService.QuartoOcupadoException.class,
@@ -235,12 +258,46 @@ class HotelServiceTest {
 
     @Test
     void mapaMostraReservaChegaDaProximaReservaFutura() {
-        // A reserva semeada ocupa o 402 de 15/11 a 18/11/2026.
+        // Sem reserva: nenhum selo.
+        var mapaVazio = hotel.mapaQuartos();
+        assertTrue(mapaVazio.stream().allMatch(m -> "".equals(m.get("reservaChega"))));
+
+        // Reserva futura real no 402 (criada aqui): o selo mostra o check-in dela.
+        Reserva futura402 = hotel.criarReserva(402, "Hóspede",
+                LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18));
+        hotel.pagarCartao(futura402.getId(), "4111111111111111", 1);
         var mapa = hotel.mapaQuartos();
         var q402 = mapa.stream().filter(m -> (int) m.get("numero") == 402).findFirst().orElseThrow();
         var q403 = mapa.stream().filter(m -> (int) m.get("numero") == 403).findFirst().orElseThrow();
         assertEquals("2026-11-15", q402.get("reservaChega"));
         assertEquals("", q403.get("reservaChega"));
+
+        // Estadia atual (check-in hoje) NÃO vira selo: o check-in já passou.
+        Reserva atual404 = hotel.criarReserva(404, "Hóspede", DIA, DIA.plusDays(1));
+        hotel.pagarCartao(atual404.getId(), "4111111111111111", 1);
+        var q404 = hotel.mapaQuartos().stream().filter(m -> (int) m.get("numero") == 404).findFirst().orElseThrow();
+        assertTrue(Boolean.TRUE.equals(q404.get("ocupado")));
+        assertEquals("", q404.get("reservaChega"));
+
+        // Estadia atual + reserva futura no mesmo quarto: o selo mostra a futura.
+        Reserva futura404 = hotel.criarReserva(404, "Hóspede", DIA.plusDays(2), DIA.plusDays(3));
+        hotel.pagarCartao(futura404.getId(), "4111111111111111", 1);
+        var q404depois = hotel.mapaQuartos().stream().filter(m -> (int) m.get("numero") == 404).findFirst().orElseThrow();
+        assertEquals("2026-11-14", q404depois.get("reservaChega"));
+    }
+
+    @Test
+    void checkoutLiberaQuartoEMostraReservaFutura() {
+        Reserva atual = hotel.criarReserva(404, "Fabiano", DIA, DIA.plusDays(1));
+        hotel.pagarCartao(atual.getId(), "4111111111111111", 1);
+        Reserva futura = hotel.criarReserva(404, "Outro Hóspede", DIA.plusDays(3), DIA.plusDays(4));
+        hotel.pagarCartao(futura.getId(), "4111111111111111", 1);
+
+        hotel.checkout(atual.getId());
+        var q404 = hotel.mapaQuartos().stream().filter(m -> (int) m.get("numero") == 404).findFirst().orElseThrow();
+        assertFalse(Boolean.TRUE.equals(q404.get("ocupado")), "depois do check-out o quarto fica livre");
+        assertEquals("2026-11-15", q404.get("reservaChega"),
+                "com reserva futura, passa a mostrar 'Reserva chega' do próximo check-in");
     }
 
     @Test
@@ -282,23 +339,35 @@ class HotelServiceTest {
 
     @Test
     void ocupacaoContaQuartosChegadasESaidasDeHoje() {
-        // Relógio fixo em 12/11/2026: ocupados 301, 401 e 407; chega o 407; nenhuma saída.
+        // Relógio fixo em 12/11/2026. Reservas reais criadas aqui:
+        // 401 ocupado (11/11–13/11), 407 ocupado com chegada hoje
+        // (12/11–14/11), 301 com saída hoje (10/11–12/11, já desocupado).
+        Reserva r401 = hotel.criarReserva(401, "Hóspede A", DIA.minusDays(1), DIA.plusDays(1));
+        hotel.pagarCartao(r401.getId(), "4111111111111111", 1);
+        Reserva r407 = hotel.criarReserva(407, "Hóspede B", DIA, DIA.plusDays(2));
+        hotel.pagarCartao(r407.getId(), "4111111111111111", 1);
+        Reserva r301 = hotel.criarReserva(301, "Hóspede C", DIA.minusDays(2), DIA);
+        hotel.pagarCartao(r301.getId(), "4111111111111111", 1);
         var o = hotel.ocupacao();
         assertEquals(24, o.get("totalQuartos"));
-        assertEquals(3, o.get("ocupados"));
-        assertEquals(21, o.get("livres"));
-        assertEquals(13, o.get("taxaOcupacao")); // 3/24 = 12,5% -> 13%
+        assertEquals(2, o.get("ocupados"));
+        assertEquals(22, o.get("livres"));
+        assertEquals(8, o.get("taxaOcupacao")); // 2/24 = 8,3% -> 8%
         assertEquals(1, o.get("chegadasHoje"));
-        assertEquals(0, o.get("saidasHoje"));
-        assertEquals(6, o.get("reservasAtivas")); // 6 reservas pagas semeadas
+        assertEquals(1, o.get("saidasHoje"));
+        assertEquals(3, o.get("reservasAtivas")); // 3 reservas pagas
     }
 
     @Test
     void proximaLivre402_livreHojeEEm18DeNovembro() {
+        // Reserva real criada aqui ocupa o 402 de 15/11 a 18/11/2026.
+        Reserva existente = hotel.criarReserva(402, "Hóspede",
+                LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18));
+        hotel.pagarCartao(existente.getId(), "4111111111111111", 1);
         var hoje = hotel.proximaLivre(402, DIA);
         assertTrue(hoje.livreAgora());
         assertNull(hoje.proximaLivre());
-        // Dentro da reserva fixa de 15/11 a 18/11: fica livre no dia do check-out.
+        // Dentro da reserva de 15/11 a 18/11: fica livre no dia do check-out.
         var dentro = hotel.proximaLivre(402, LocalDate.of(2026, 11, 16));
         assertFalse(dentro.livreAgora());
         assertEquals(LocalDate.of(2026, 11, 18), dentro.proximaLivre());
@@ -308,6 +377,10 @@ class HotelServiceTest {
 
     @Test
     void quartosLivresPara15a18Exclui402EInclui405() {
+        // Reserva real criada aqui ocupa o 402 de 15/11 a 18/11/2026.
+        Reserva existente = hotel.criarReserva(402, "Hóspede",
+                LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18));
+        hotel.pagarCartao(existente.getId(), "4111111111111111", 1);
         var livres = hotel.quartosLivres(LocalDate.of(2026, 11, 15), LocalDate.of(2026, 11, 18));
         assertFalse(livres.stream().anyMatch(q -> (int) q.get("numero") == 402));
         assertTrue(livres.stream().anyMatch(q -> (int) q.get("numero") == 405));
