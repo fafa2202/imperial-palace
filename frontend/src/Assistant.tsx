@@ -869,8 +869,12 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
   }
 
   /** Começa a reserva a partir da primeira mensagem do hóspede,
-   *  aproveitando o que ele já disse (quarto, datas, pessoas). */
+   *  aproveitando o que ele já disse (quarto, datas, pessoas). Reserva
+   *  exige login de hóspede (o servidor também bloqueia com 401):
+   *  visitante recebe o pedido de login com botão, em vez de seguir
+   *  informando datas, nome e CPF. */
   async function iniciarFluxo(pergunta: string): Promise<RespostaIA> {
+    if (!hospede) return { texto: t(lang, 'iaResLoginParaReservar'), acao: 'login' };
     const quarto = extrairQuarto(pergunta);
     const datas = extrairDatas(pergunta);
     const pessoas = extrairPessoas(pergunta);
@@ -1116,7 +1120,9 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
             abrirPagamento: { reserva: r, aba: metodo },
           };
         } catch (err) {
-          const e = err as Error & { dados?: { quartoSugerido?: number } };
+          const e = err as Error & { status?: number; dados?: { quartoSugerido?: number } };
+          // Sessão acabou no meio da conversa: pede login com botão.
+          if (e.status === 401) return { texto: t(lang, 'iaResLoginParaReservar'), acao: 'login' };
           const sug = e.dados?.quartoSugerido;
           if (sug && sug > 0) {
             const nf = { ...f, etapa: 'troca' as const, sugerido: sug };

@@ -257,6 +257,15 @@ export default function App() {
   const recarregarMapa = () => mapaQuartos().then(setMapa).catch(() => undefined);
   const fecharMenu = () => setMenuAberto(false);
 
+  // Reservar exige login de hóspede (o servidor também bloqueia com 401):
+  // visitante vê a tela de login, e cargo da equipe vê o aviso — mesmo
+  // padrão de "Minha estadia" e dos planos.
+  function abrirReserva(quarto: number) {
+    if (!sessao) { notify(t(lang, 'loginParaReservar')); setAuthAberto(true); return; }
+    if (!ehHospede(sessao)) { notify(t(lang, 'reservarSoHospede')); return; }
+    setBooking({ quarto });
+  }
+
   return (
     <>
       <header className={`topo${solido ? ' solido' : ' transparente'}`}>
@@ -559,7 +568,7 @@ export default function App() {
                     <div className="linha">
                       <button className="btn btn-outline" onClick={() => setTour({ numero: detalhe.numero, tipo: detalhe.tipo })}>{t(lang, 'ver360')}</button>
                     </div>
-                    <button className="btn btn-gold btn-block" onClick={() => setBooking({ quarto: detalhe.numero })} style={{ marginTop: '.6rem' }}>
+                    <button className="btn btn-gold btn-block" onClick={() => abrirReserva(detalhe.numero)} style={{ marginTop: '.6rem' }}>
                       {t(lang, 'reservarQuarto').replace('{n}', String(detalhe.numero))}
                     </button>
                     <p className="muted" style={{ marginTop: '.6rem' }}>{t(lang, 'travaNota')}</p>
@@ -904,7 +913,7 @@ export default function App() {
           tipo={tour.tipo}
           quartoNumero={tour.numero}
           onFechar={() => setTour(null)}
-          onReservar={() => { setTour(null); setQuartoSelMapa(tour.numero); setBooking({ quarto: tour.numero }); }}
+          onReservar={() => { setTour(null); setQuartoSelMapa(tour.numero); abrirReserva(tour.numero); }}
         />
       )}
 
@@ -932,6 +941,7 @@ export default function App() {
           abaPagamentoInicial={booking.abaPagamento}
           onFechar={() => { setBooking(null); recarregarMapa(); }}
           onAbrirMapa={() => { setBooking(null); recarregarMapa(); document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' }); }}
+          onAbrirLogin={() => { setBooking(null); setAuthAberto(true); }}
           notify={notify}
           onReservaPaga={(r) => { recarregarMapa(); if (booking.viaAssistente) setReservaPagaAssistente(r); }}
         />
@@ -946,6 +956,7 @@ export default function App() {
           notify={notify}
           onCheckin={(r) => { setStayAberto(false); setCheckinReserva(r); }}
           onCheckout={(r) => { setStayAberto(false); setCheckoutReserva(r); }}
+          onAbrirLogin={() => { setStayAberto(false); setAuthAberto(true); }}
         />
       )}
 
@@ -956,6 +967,7 @@ export default function App() {
           onFechar={() => setCheckinReserva(null)}
           notify={notify}
           onFeito={() => recarregarMapa()}
+          onAbrirLogin={() => { setCheckinReserva(null); setAuthAberto(true); }}
         />
       )}
 
@@ -966,6 +978,7 @@ export default function App() {
           onFechar={() => setCheckoutReserva(null)}
           notify={notify}
           onFeito={() => recarregarMapa()}
+          onAbrirLogin={() => { setCheckoutReserva(null); setAuthAberto(true); }}
         />
       )}
 

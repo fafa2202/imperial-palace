@@ -20,7 +20,7 @@ const NIVEIS = [
 ];
 
 export function StayModal({
-  lang, sessao, abaInicial, onFechar, notify, onCheckin, onCheckout,
+  lang, sessao, abaInicial, onFechar, notify, onCheckin, onCheckout, onAbrirLogin,
 }: {
   lang: Lang;
   sessao: Sessao;
@@ -30,6 +30,8 @@ export function StayModal({
   notify: (m: string) => void;
   onCheckin: (r: Reserva) => void;
   onCheckout: (r: Reserva) => void;
+  /** Abre a tela de login quando o servidor devolve 401 (sessão expirada). */
+  onAbrirLogin?: () => void;
 }) {
   const [aba, setAba] = useState<Aba>(abaInicial ?? 'reservas');
   const [reservas, setReservas] = useState<Reserva[]>([]);
@@ -45,7 +47,12 @@ export function StayModal({
         if (!reservaSel && rs.length > 0) setReservaSel(rs[0].id);
         else if (rs.length > 0 && !rs.some((r) => r.id === reservaSel)) setReservaSel(rs[0].id);
       })
-      .catch((e) => setErro(e instanceof Error ? e.message : 'Não consegui carregar as reservas.'))
+      .catch((e) => {
+        // Sessão expirada com o painel aberto: abre o login em vez de
+        // mostrar só o erro (o servidor devolve 401).
+        if ((e as { status?: number }).status === 401) { onAbrirLogin?.(); return; }
+        setErro(e instanceof Error ? e.message : 'Não consegui carregar as reservas.');
+      })
       .finally(() => setCarregando(false));
   };
   useEffect(recarregar, []); // eslint-disable-line react-hooks/exhaustive-deps

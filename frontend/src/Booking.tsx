@@ -11,7 +11,7 @@ import { t } from './i18n';
 
 // ============================ RESERVA + PAGAMENTO ============================
 export function BookingModal({
-  lang, sessao, mapa, quartoInicial, checkin, checkout, nomeInicial, reservaPronta, abaPagamentoInicial, onFechar, onAbrirMapa, notify, onReservaPaga,
+  lang, sessao, mapa, quartoInicial, checkin, checkout, nomeInicial, reservaPronta, abaPagamentoInicial, onFechar, onAbrirMapa, notify, onReservaPaga, onAbrirLogin,
 }: {
   lang: Lang;
   sessao: Sessao | null;
@@ -29,6 +29,8 @@ export function BookingModal({
   onAbrirMapa?: () => void;
   notify: (m: string) => void;
   onReservaPaga: (r: Reserva) => void;
+  /** Abre a tela de login quando o servidor devolve 401 (sessão expirada). */
+  onAbrirLogin?: () => void;
 }) {
   const [quartoSel, setQuartoSel] = useState(quartoInicial);
   const [ci, setCi] = useState(checkin);
@@ -62,6 +64,9 @@ export function BookingModal({
 
   async function travar() {
     setErro('');
+    // Reserva exige login (o servidor também bloqueia com 401): sem
+    // sessão, abre a tela de login em vez de travar o quarto.
+    if (!sessao) { setErro(t(lang, 'loginParaReservar')); onAbrirLogin?.(); return; }
     if (!nome.trim()) { setErro('Informe o seu nome.'); return; }
     if (co <= ci) { setErro('O check-out precisa ser depois do check-in.'); return; }
     setCarregando(true);
@@ -74,7 +79,8 @@ export function BookingModal({
       setReserva(r);
       setEtapa('pagamento');
     } catch (err) {
-      const e = err as Error & { dados?: { quartoSugerido?: number } };
+      const e = err as Error & { status?: number; dados?: { quartoSugerido?: number } };
+      if (e.status === 401) { onAbrirLogin?.(); return; }
       setErro(e.message);
       const sug = e.dados?.quartoSugerido;
       if (sug) setQuartoSel(sug);
@@ -88,7 +94,7 @@ export function BookingModal({
       <PagamentoModal
         lang={lang} sessao={sessao} reserva={reserva}
         abaInicial={abaPagamentoInicial}
-        onFechar={onFechar} notify={notify}
+        onFechar={onFechar} notify={notify} onAbrirLogin={onAbrirLogin}
         onPago={(r) => { setReserva(r); setEtapa('sucesso'); onReservaPaga(r); }}
         onCancelar={async () => {
           try { await cancelarReserva(reserva.id); } catch { /* já expirou/cancelada */ }
@@ -312,7 +318,7 @@ function CartaoPreview({
 
 // ============================ PAGAMENTO (3 abas) ============================
 function PagamentoModal({
-  lang, sessao, reserva, abaInicial, onFechar, notify, onPago, onCancelar,
+  lang, sessao, reserva, abaInicial, onFechar, notify, onPago, onCancelar, onAbrirLogin,
 }: {
   lang: Lang;
   sessao: Sessao | null;
@@ -322,6 +328,8 @@ function PagamentoModal({
   notify: (m: string) => void;
   onPago: (r: Reserva) => void;
   onCancelar: () => void;
+  /** Abre a tela de login quando o servidor devolve 401 (sessão expirada). */
+  onAbrirLogin?: () => void;
 }) {
   const [aba, setAba] = useState<'resumo' | 'cartao' | 'pix'>(abaInicial ?? 'resumo');
   const [num, setNum] = useState('');
@@ -385,6 +393,9 @@ function PagamentoModal({
       onPago(r);
     } catch (err) {
       const e = err as Error & { status?: number };
+      // Sessão expirada no meio do pagamento: abre o login em vez de
+      // mostrar erro seco (o servidor devolve 401).
+      if (e.status === 401) { onAbrirLogin?.(); return; }
       try {
         const atual = await buscarReserva(reserva.id);
         if (atual.status === 'CHECKIN_BLOQUEADO') {
@@ -404,6 +415,8 @@ function PagamentoModal({
     try {
       setPix(await gerarPix(reserva.id));
     } catch (err) {
+      const e = err as Error & { status?: number };
+      if (e.status === 401) { onAbrirLogin?.(); return; }
       setErro(err instanceof Error ? err.message : 'Não consegui gerar o PIX.');
     } finally {
       setCarregando(false);
@@ -417,6 +430,8 @@ function PagamentoModal({
       notify('PIX confirmado — chave digital liberada!');
       onPago(r);
     } catch (err) {
+      const e = err as Error & { status?: number };
+      if (e.status === 401) { onAbrirLogin?.(); return; }
       setErro(err instanceof Error ? err.message : 'Não consegui confirmar o PIX.');
     }
   }
@@ -638,13 +653,15 @@ function PagamentoModal({
 
 // ============================ CHECK-IN ONLINE ============================
 export function CheckinModal({
-  lang, reserva, onFechar, notify, onFeito,
+  lang, reserva, onFechar, notify, onFeito, onAbrirLogin,
 }: {
   lang: Lang;
   reserva: Reserva;
   onFechar: () => void;
   notify: (m: string) => void;
   onFeito: (r: Reserva) => void;
+  /** Abre a tela de login quando o servidor devolve 401 (sessão expirada). */
+  onAbrirLogin?: () => void;
 }) {
   const [nome, setNome] = useState(reserva.hospedeNome);
   // Documento informado na reserva (ex.: na conversa com a assistente)
@@ -688,6 +705,8 @@ export function CheckinModal({
       notify(r.mensagem ?? 'Check-in feito!');
       onFeito(r);
     } catch (err) {
+      const e = err as Error & { status?: number };
+      if (e.status === 401) { onAbrirLogin?.(); return; }
       setErro(err instanceof Error ? err.message : 'Não consegui fazer o check-in.');
     } finally {
       setCarregando(false);
@@ -771,13 +790,15 @@ export function CheckinModal({
 
 // ============================ CHECK-OUT DIGITAL ============================
 export function CheckoutModal({
-  lang, reserva, onFechar, notify, onFeito,
+  lang, reserva, onFechar, notify, onFeito, onAbrirLogin,
 }: {
   lang: Lang;
   reserva: Reserva;
   onFechar: () => void;
   notify: (m: string) => void;
   onFeito: (r: Reserva) => void;
+  /** Abre a tela de login quando o servidor devolve 401 (sessão expirada). */
+  onAbrirLogin?: () => void;
 }) {
   const [extrato, setExtrato] = useState<Extrato | null>(null);
   const [meio, setMeio] = useState('CARTAO');
@@ -814,6 +835,8 @@ export function CheckoutModal({
       notify('Check-out feito — a camareira foi avisada para limpar o quarto.');
       onFeito(r);
     } catch (err) {
+      const e = err as Error & { status?: number };
+      if (e.status === 401) { onAbrirLogin?.(); return; }
       setErro(err instanceof Error ? err.message : 'Não consegui fechar o check-out.');
     } finally {
       setCarregando(false);
