@@ -259,10 +259,10 @@ class AdicionaisHistoriasTest {
 
     @Test
     void alterarDatas_aposCheckin_bloqueia() {
-        Reserva r = pagar(criar(402, DIA.plusDays(3), DIA.plusDays(5), 2, false, false, false));
+        Reserva r = pagar(criar(402, DIA, DIA.plusDays(2), 2, false, false, false));
         checkin(r.getId());
         assertThrows(IllegalStateException.class,
-                () -> hotel.alterarDatas(r.getId(), DIA.plusDays(4), DIA.plusDays(6), null));
+                () -> hotel.alterarDatas(r.getId(), DIA.plusDays(1), DIA.plusDays(3), null));
     }
 
     // ---- história 3c: cancelar reserva paga ----
@@ -282,7 +282,7 @@ class AdicionaisHistoriasTest {
 
     @Test
     void cancelarAposCheckin_autoatendimentoBloqueia() {
-        Reserva r = pagar(criar(402, DIA.plusDays(3), DIA.plusDays(5), 2, false, false, false));
+        Reserva r = pagar(criar(402, DIA, DIA.plusDays(2), 2, false, false, false));
         checkin(r.getId());
         IllegalStateException erro = assertThrows(IllegalStateException.class,
                 () -> hotel.cancelarReservaAutoatendimento(r.getId()));
@@ -294,7 +294,7 @@ class AdicionaisHistoriasTest {
     void cancelarDepoisDoCheckin_estornaPontos() {
         auth.cadastroCliente("Hóspede Pontos", "pontos@email.com", "senha123");
         Reserva r = hotel.criarReserva(402, "Hóspede Pontos",
-                DIA.plusDays(3), DIA.plusDays(5), "pontos@email.com", null, 0, 2, false, false, false);
+                DIA, DIA.plusDays(2), "pontos@email.com", null, 0, 2, false, false, false);
         hotel.pagarCartao(r.getId(), "4111111111111111", 1);
         checkin(r.getId());
         long pontos = contas.findById("pontos@email.com").orElseThrow().getPontos();

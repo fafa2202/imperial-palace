@@ -483,7 +483,14 @@ export default function App() {
                   <p className="muted specs">{q.capacidade} hóspedes · {CAMA_TIPO[q.tipo] ?? ''} · {q.metragemM2} m²</p>
                   <p className="muted">{q.descricao}</p>
                   <p className="preco">
-                    {BRL(q.diaria)} <small>{t(lang, 'porNoite')}</small>
+                    {q.descontoPercentual ? (
+                      <>
+                        <s className="muted" style={{ fontSize: '.85rem' }}>{BRL(q.diaria)}</s>{' '}
+                        {BRL(q.diariaEfetiva ?? q.diaria)} <small>{t(lang, 'porNoite')}</small>
+                      </>
+                    ) : (
+                      <>{BRL(q.diaria)} <small>{t(lang, 'porNoite')}</small></>
+                    )}
                   </p>
                   <div className="linha">
                     <button
@@ -546,22 +553,32 @@ export default function App() {
                     <div key={q.numero}>
                       <button
                         type="button"
-                        className={`mapa-quarto${q.ocupado ? ' ocupado' : ''}${quartoSelMapa === q.numero ? ' selecionado' : ''}`}
-                        disabled={q.ocupado}
+                        className={`mapa-quarto${q.ocupado ? ' ocupado' : ''}${q.emLimpeza ? ' limpeza' : ''}${quartoSelMapa === q.numero ? ' selecionado' : ''}`}
+                        disabled={q.ocupado || q.emLimpeza}
                         onClick={() => setQuartoSelMapa(q.numero)}
                       >
                         <strong>{q.numero}</strong>
                         <small>{q.tipo}</small>
-                        <small>{BRL(q.diaria)}/noite</small>
+                        <small>
+                          {q.descontoPercentual ? <s className="muted">{BRL(q.diariaBase ?? q.diaria)}</s> : null}{' '}
+                          {BRL(q.diaria)}/noite
+                        </small>
                         {(presenca.porQuarto[q.numero] ?? 0) > 0 && (
                           <small className="presenca-quarto"><Olho tamanho={13} /> {presenca.porQuarto[q.numero]}</small>
                         )}
-                        {q.ocupado
-                          ? <small><span className="pill-ocupado">{t(lang, 'legendaOcupado')}</span></small>
-                          : q.reservaChega
-                            ? <small><span className="pill-chega">{t(lang, 'reservaChega')} {fmtData(q.reservaChega)}</span></small>
-                            : <small>{t(lang, 'livre')}</small>}
+                        {q.emLimpeza
+                          ? <small><span className="pill-limpeza">{t(lang, 'legendaLimpeza')}</span></small>
+                          : q.ocupado
+                            ? <small><span className="pill-ocupado">{t(lang, 'legendaOcupado')}</span></small>
+                            : q.reservaChega
+                              ? <small><span className="pill-chega">{t(lang, 'reservaChega')} {fmtData(q.reservaChega)}</span></small>
+                              : <small>{t(lang, 'livre')}</small>}
                       </button>
+                      {q.emLimpeza && (
+                        <div className="aviso-ocupado">
+                          {t(lang, 'quartoEmLimpeza')}
+                        </div>
+                      )}
                       {q.ocupado && (
                         <div className="aviso-ocupado">
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
@@ -589,6 +606,18 @@ export default function App() {
                   <div className="detail-corpo">
                     <p className="kicker">{Math.floor(detalhe.numero / 100)}º {t(lang, 'andar')} · {detalhe.vista === 'Piscina' ? 'Vista piscina' : detalhe.vista}</p>
                     <h3>Quarto {detalhe.numero} — {detalhe.nome}</h3>
+                    {detalhe.emLimpeza && (
+                      <div className="warnbox">
+                        <b>{t(lang, 'quartoEmLimpeza')}</b>
+                        <p>{t(lang, 'quartoEmLimpezaDetalhe')}</p>
+                      </div>
+                    )}
+                    {detalhe.descontoPercentual ? (
+                      <p className="muted">
+                        {t(lang, 'descontoAplicado').replace('{n}', String(detalhe.descontoPercentual))} —{' '}
+                        <s>{BRL(detalhe.diariaBase ?? detalhe.diaria)}</s> {BRL(detalhe.diaria)}/noite
+                      </p>
+                    ) : null}
                     {(presenca.porQuarto[detalhe.numero] ?? 0) > 0 && (
                       <p className="presenca-detalhe">
                         <Olho /> {t(lang, presenca.porQuarto[detalhe.numero] === 1 ? 'vendoQuarto1' : 'vendoQuartoN').replace('{n}', String(presenca.porQuarto[detalhe.numero]))}
@@ -620,7 +649,12 @@ export default function App() {
                     <div className="linha">
                       <button className="btn btn-outline" onClick={() => setTour({ numero: detalhe.numero, tipo: detalhe.tipo })}>{t(lang, 'ver360')}</button>
                     </div>
-                    <button className="btn btn-gold btn-block" onClick={() => abrirReserva(detalhe.numero)} style={{ marginTop: '.6rem' }}>
+                    <button
+                      className="btn btn-gold btn-block"
+                      onClick={() => abrirReserva(detalhe.numero)}
+                      style={{ marginTop: '.6rem' }}
+                      disabled={detalhe.emLimpeza}
+                    >
                       {t(lang, 'reservarQuarto').replace('{n}', String(detalhe.numero))}
                     </button>
                     <p className="muted" style={{ marginTop: '.6rem' }}>{t(lang, 'travaNota')}</p>
@@ -1027,6 +1061,7 @@ export default function App() {
         <CheckinModal
           lang={lang}
           reserva={checkinReserva}
+          sessao={sessao}
           onFechar={() => setCheckinReserva(null)}
           notify={notify}
           onFeito={() => recarregarMapa()}

@@ -55,12 +55,55 @@ public class AuthService {
     public static final Set<String> GERENCIAR_QUARTOS = Set.of(
             "Proprietário", "Gerente Geral", "Gerente de Operações", "Gerente de Recepção");
 
+    /**
+     * Os 3 cargos que veem os números financeiros (receita, lucro e
+     * relatórios). Gerente de Spa, Concierge e Governança são liderança
+     * e têm painel administrativo — mas NÃO veem o financeiro.
+     */
+    public static final Set<String> FINANCEIRO = Set.of(
+            "Proprietário", "Gerente Geral", "Gerente Financeiro");
+
+    /** Os 4 cargos da Governança — os únicos que marcam a limpeza como concluída. */
+    public static final Set<String> LIMPEZA_CARGOS = Set.of(
+            "Governanta", "Camareira", "Auxiliar de Limpeza", "Encarregado de Lavanderia");
+
     public static boolean ehLideranca(String cargo) {
         return cargo != null && LIDERANCAS.contains(cargo);
     }
 
     public static boolean podeGerenciarQuartos(String cargo) {
         return cargo != null && GERENCIAR_QUARTOS.contains(cargo);
+    }
+
+    public static boolean podeVerFinanceiro(String cargo) {
+        return cargo != null && FINANCEIRO.contains(cargo);
+    }
+
+    public static boolean ehGerenteGeral(String cargo) {
+        return "Gerente Geral".equals(cargo);
+    }
+
+    public static boolean podeMarcarLimpeza(String cargo) {
+        return cargo != null && LIMPEZA_CARGOS.contains(cargo);
+    }
+
+    /**
+     * Perfil do painel da equipe a partir do cargo e do setor — quem decide
+     * é o backend, nunca um parâmetro da URL que qualquer um pode trocar.
+     * Um usuário do Spa não consegue pedir a fila da Recepção.
+     */
+    public static String perfilEquipe(String cargo, String setor) {
+        if ("Camareira".equals(cargo) || "Auxiliar de Limpeza".equals(cargo)) return "camareira";
+        if ("Mensageiro".equals(cargo)) return "mensageiro";
+        if ("Concierge".equals(cargo)) return "concierge";
+        if ("Spa e Massagem".equals(setor)) return "spa";
+        if ("Governança".equals(setor)) return "governanca";
+        if ("Recepção e Reservas".equals(setor)) return "recepcao";
+        if ("Direção".equals(setor)) return "recepcao";
+        if ("Restaurante e Cozinha".equals(setor)) return "restaurante";
+        if ("Financeiro e Administrativo".equals(setor)) return "financeiro";
+        if ("Manutenção".equals(setor)) return "manutencao";
+        return "seguranca";
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -337,7 +380,8 @@ public class AuthService {
                     painel.put("tipo", "concierge");
                     painel.put("titulo", "Painel do Concierge");
                     painel.put("subtitulo", "Transfers, cafés da manhã no quarto e pedidos especiais.");
-                    painel.put("reservas", linhasReserva(reservas, true));
+                    // Concierge: sem valores financeiros — só o essencial do hóspede.
+                    painel.put("reservas", linhasReserva(reservas, false));
                     painel.put("chegadasHoje", hotel.chegadasHoje());
                     painel.put("saidasHoje", hotel.saidasHoje());
                     painel.put("tarefas", tarefasConcierge(hotel));
@@ -358,6 +402,9 @@ public class AuthService {
                 painel.put("titulo", "Tarefas de limpeza");
                 painel.put("subtitulo", "Só tarefas de limpeza — sem valores financeiros.");
                 painel.put("tarefas", tarefasLimpeza(hotel, cargo));
+                // Limpezas pendentes de verdade, com quarto e reserva, para o
+                // botão "Limpeza concluída" do painel.
+                painel.put("limpezasPendentes", hotel.listarLimpezasPendentes());
                 painel.put("alertas", mensagensAlerta(hotel, "camareira"));
             }
             case "Restaurante e Cozinha" -> {
@@ -405,10 +452,36 @@ public class AuthService {
         try {
             @SuppressWarnings("unchecked")
             Map<String, Object> doc = JSON.readValue(hotel.painelAdmin(cargo), Map.class);
-            return doc;
+            // Só Proprietário, Gerente Geral e Gerente Financeiro veem os
+            // números: os outros cargos de liderança recebem o documento
+            // sem receita, lucro e relatórios.
+            return podeVerFinanceiro(cargo) ? doc : semFinanceiro(doc);
         } catch (JsonProcessingException e) {
             return Map.of("erro", "Não consegui ler o painel administrativo.");
         }
+    }
+
+    /**
+     * Tira os números financeiros de um documento de painel (receita,
+     * despesas, lucro e o relatório mensal, no topo e nos indicadores).
+     * Devolve uma cópia — o documento guardado no banco não muda.
+     */
+    public static Map<String, Object> semFinanceiro(Map<String, Object> doc) {
+        Map<String, Object> copia = new LinkedHashMap<>(doc);
+        copia.remove("receita");
+        copia.remove("despesas");
+        copia.remove("lucro");
+        copia.remove("financeiroMensal");
+        Object ind = copia.get("indicadores");
+        if (ind instanceof Map<?, ?> mapa) {
+            Map<String, Object> indCopia = new LinkedHashMap<>();
+            mapa.forEach((k, v) -> indCopia.put(String.valueOf(k), v));
+            indCopia.remove("Receita");
+            indCopia.remove("Despesas");
+            indCopia.remove("Lucro");
+            copia.put("indicadores", indCopia);
+        }
+        return copia;
     }
 
     private void painelCliente(Map<String, Object> painel) {
@@ -496,10 +569,18 @@ public class AuthService {
 
     private List<Map<String, String>> tarefasLimpeza(HotelService hotel, String cargo) {
         List<Map<String, String>> tarefas = new ArrayList<>();
-        hotel.listarReservas().stream()
-                .filter(r -> r.getStatus() == Reserva.Status.CONCLUIDA)
-                .forEach(r -> tarefas.add(tarefa("Limpar quarto " + r.getQuartoNumero(),
-                        "Check-out pago — quarto vazio, pode ir limpar.", "Pendente")));
+        // Quartos aguardando limpeza de verdade (check-out concluído e a
+        // limpeza ainda não marcada como feita) — não mais toda reserva
+        // concluída da história do hotel.
+        List<Map<String, Object>> pendentes = hotel.listarLimpezasPendentes();
+        pendentes.forEach(l -> tarefas.add(tarefa("Limpar quarto " + l.get("quarto"),
+                "Check-out da reserva " + l.get("reservaId") + " · " + l.get("hospede")
+                        + " · aguardando desde " + l.get("desde") + ".",
+                "Pendente")));
+        if (pendentes.isEmpty()) {
+            tarefas.add(tarefa("Nenhum quarto para limpar no momento",
+                    "Os alertas de check-out aparecem aqui automaticamente.", "OK"));
+        }
         if ("Encarregado de Lavanderia".equals(cargo)) {
             tarefas.add(tarefa("Roupa de cama e toalhas", "Recolher, lavar e repor nos quartos.", "Rotina"));
             tarefas.add(tarefa("Uniformes da equipe", "Lavar e organizar os uniformes.", "Rotina"));
@@ -508,10 +589,6 @@ public class AuthService {
             tarefas.add(tarefa("Piscina — área externa", "Limpeza das espreguiçadeiras e do deck.", "Rotina"));
         } else {
             tarefas.add(tarefa("Arrumar quartos ocupados", "Troca de toalhas e arrumação diária.", "Rotina"));
-        }
-        if (tarefas.isEmpty()) {
-            tarefas.add(tarefa("Nenhum quarto para limpar no momento",
-                    "Os alertas de check-out aparecem aqui automaticamente.", "OK"));
         }
         return tarefas;
     }

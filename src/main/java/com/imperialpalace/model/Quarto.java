@@ -5,6 +5,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
 
 /** Um quarto exato do hotel — o hóspede escolhe o número no mapa, não só o tipo. */
 @Entity
@@ -30,6 +32,32 @@ public class Quarto {
     private BigDecimal diaria;
 
     private String foto;
+
+    /**
+     * Desconto manual na diária, em % (0–30), aplicado pelo Gerente Geral
+     * (outros cargos de liderança, no máximo 15%). Nulo = sem desconto.
+     * O preço com desconto é o que aparece no mapa e vale na reserva.
+     */
+    private Integer descontoPercentual;
+
+    /**
+     * Ciclo de limpeza: depois do check-out o quarto entra em
+     * "Aguardando Limpeza" e fica bloqueado para novas reservas imediatas
+     * até a Governança marcar a limpeza como concluída.
+     */
+    private Boolean emLimpeza;
+
+    /** Quando o check-out colocou o quarto em limpeza. */
+    private Instant limpezaDesde;
+
+    /** Reserva cujo check-out gerou a limpeza pendente. */
+    private String limpezaReservaId;
+
+    /** Quem marcou a limpeza como concluída (cargo + usuário). */
+    private String limpezaMarcadaPor;
+
+    /** Quando a limpeza foi marcada como concluída. */
+    private Instant limpezaConcluidaEm;
 
     public Quarto() {}
 
@@ -65,6 +93,32 @@ public class Quarto {
     public void setDiaria(BigDecimal diaria) { this.diaria = diaria; }
     public String getFoto() { return foto; }
     public void setFoto(String foto) { this.foto = foto; }
+
+    public int getDescontoPercentual() { return descontoPercentual == null ? 0 : descontoPercentual; }
+    public void setDescontoPercentual(Integer descontoPercentual) { this.descontoPercentual = descontoPercentual; }
+
+    /** Diária com o desconto manual aplicado (a que vale no mapa e na reserva). */
+    public BigDecimal diariaEfetiva() {
+        if (diaria == null) return BigDecimal.ZERO;
+        int desconto = getDescontoPercentual();
+        if (desconto <= 0) return diaria;
+        return diaria.multiply(BigDecimal.valueOf(100 - desconto))
+                .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+    }
+
+    /** Jackson: o preço com desconto vai no JSON como "diariaEfetiva". */
+    public BigDecimal getDiariaEfetiva() { return diariaEfetiva(); }
+
+    public boolean isEmLimpeza() { return Boolean.TRUE.equals(emLimpeza); }
+    public void setEmLimpeza(Boolean emLimpeza) { this.emLimpeza = emLimpeza; }
+    public Instant getLimpezaDesde() { return limpezaDesde; }
+    public void setLimpezaDesde(Instant limpezaDesde) { this.limpezaDesde = limpezaDesde; }
+    public String getLimpezaReservaId() { return limpezaReservaId; }
+    public void setLimpezaReservaId(String limpezaReservaId) { this.limpezaReservaId = limpezaReservaId; }
+    public String getLimpezaMarcadaPor() { return limpezaMarcadaPor; }
+    public void setLimpezaMarcadaPor(String limpezaMarcadaPor) { this.limpezaMarcadaPor = limpezaMarcadaPor; }
+    public Instant getLimpezaConcluidaEm() { return limpezaConcluidaEm; }
+    public void setLimpezaConcluidaEm(Instant limpezaConcluidaEm) { this.limpezaConcluidaEm = limpezaConcluidaEm; }
 
     /** Acessores no estilo do modelo antigo (usados pelo service). */
     public int numero() { return numero; }

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  BRL, buscarReserva, cancelarReserva, checkinOnline, checkoutDigital, cpfValido, criarReserva,
-  gerarPix, getClube, getExtrato, listarCartoes, luhnValido, pagarCartao, simularPixPago,
+  BRL, buscarReserva, cancelarReserva, checkinOnline, checkoutDigital, comprovanteQrTexto,
+  cpfValido, criarReserva, gerarPix, getClube, getExtrato, hojeMais, listarCartoes, luhnValido,
+  pagarCartao, quitarSaldo, simularPixPago,
   type CartaoSalvo, type Extrato, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
 import { Modal, Campo, Timer } from './components';
@@ -131,6 +132,7 @@ export function BookingModal({
             <p>Apresente este código na porta do quarto {reserva.quartoNumero}.</p>
           </div>
         ) : null}
+        <ComprovanteQr lang={lang} reserva={reserva} />
         <p className="muted" style={{ marginTop: '.8rem' }}>
           Guarde o código da reserva: <strong>{reserva.id}</strong>. Use-o em «Minha estadia»
           para ver o extrato, fazer check-in online e pedir no quarto.
@@ -356,12 +358,57 @@ function CartaoPreview({
   );
 }
 
+// ============================ COMPROVANTE COM QR CODE ============================
+/** Comprovante da reserva paga, com QR Code para apresentar no check-in:
+ *  o QR codifica o código da reserva, o quarto, o hóspede, as datas e a
+ *  chave digital (nunca dado de cartão). Aparece na confirmação do
+ *  pagamento e em "Minha estadia". */
+export function ComprovanteQr({ lang, reserva }: { lang: Lang; reserva: Reserva }) {
+  const [qr, setQr] = useState('');
+  useEffect(() => {
+    QRCode.toDataURL(comprovanteQrTexto(reserva), { width: 360, margin: 1 })
+      .then(setQr)
+      .catch(() => setQr(''));
+  }, [reserva]);
+  return (
+    <div className="comprovante" style={{ marginTop: '1rem' }}>
+      <h3 style={{ fontSize: '1.05rem' }}>{t(lang, 'comprovante')}</h3>
+      <div className="comprovante-qr">
+        {qr ? <img src={qr} alt="QR Code do comprovante" /> : <p className="muted">Gerando QR Code…</p>}
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <p>
+            {t(lang, 'reserva')}: <strong>{reserva.id}</strong>
+          </p>
+          <p>
+            {t(lang, 'quarto')}: <strong>{reserva.quartoNumero}</strong> · {reserva.hospedeNome}
+          </p>
+          <p>
+            {reserva.checkin} → {reserva.checkout} · {reserva.diarias} {t(lang, 'diarias')}
+          </p>
+          <p>
+            {t(lang, 'totalGeral')}: <strong>{BRL(reserva.totalGeral)}</strong> · {t(lang, 'valorPago')}:{' '}
+            <strong>{BRL(reserva.valorPago)}</strong>
+          </p>
+          {reserva.pagoCom && <p>{reserva.pagoCom}</p>}
+          {reserva.chaveDigital && (
+            <p>
+              {t(lang, 'chaveDigital')}: <strong>{reserva.chaveDigital}</strong>
+            </p>
+          )}
+          <p className="muted" style={{ marginTop: '.4rem' }}>{t(lang, 'comprovanteQrDica')}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ============================ PAGAMENTO (3 abas) ============================
 /** Pagamento da reserva — ou só da diferença (modoDiferenca), quando a
- *  alteração de datas deixou a estadia mais cara. Nesse modo o "Cancelar
- *  reserva" não aparece: a reserva continua paga. */
+ *  alteração de datas deixou a estadia mais cara, ou só do saldo restante
+ *  (modoSaldo), quando o check-in encontrou consumos/pedidos pendentes.
+ *  Nesses dois modos o "Cancelar reserva" não aparece: a reserva continua paga. */
 export function PagamentoModal({
-  lang, sessao, reserva, abaInicial, modoDiferenca, onFechar, notify, onPago, onCancelar, onAbrirLogin,
+  lang, sessao, reserva, abaInicial, modoDiferenca, modoSaldo, onFechar, notify, onPago, onCancelar, onAbrirLogin,
 }: {
   lang: Lang;
   sessao: Sessao | null;
@@ -369,6 +416,8 @@ export function PagamentoModal({
   abaInicial?: 'resumo' | 'cartao' | 'pix';
   /** Cobra só a diferença pendente (reserva já PAGA), não o total. */
   modoDiferenca?: boolean;
+  /** Quita só o saldo restante (consumos/pedidos) de uma reserva PAGA. */
+  modoSaldo?: boolean;
   onFechar: () => void;
   notify: (m: string) => void;
   onPago: (r: Reserva) => void;
@@ -409,8 +458,10 @@ export function PagamentoModal({
   }, [codigoPix]);
 
   // No modo diferença, cobra-se só a diferença pendente (a reserva já
-  // está paga); o servidor roteia para o pagamento da diferença.
-  const total = modoDiferenca ? (reserva.diferencaPendente || 0) : reserva.totalAPagar;
+  // está paga); no modo saldo, só o saldo restante (consumos/pedidos).
+  // O servidor roteia para o pagamento da diferença ou do saldo.
+  const total = modoDiferenca ? (reserva.diferencaPendente || 0)
+    : modoSaldo ? (reserva.saldoRestante || 0) : reserva.totalAPagar;
 
   async function pagarComCartao() {
     setErro('');
@@ -430,13 +481,25 @@ export function PagamentoModal({
     if (Object.keys(novosErros).length > 0) return;
     setCarregando(true);
     try {
+      // Quitar o saldo: a recusa não trava a reserva (o saldo continua
+      // pendente e o hóspede pode tentar outro cartão ou o PIX).
+      if (modoSaldo) {
+        const r = await quitarSaldo(
+          reserva.id, 'CARTAO',
+          cartaoSalvoId != null ? null : num.replace(/\D/g, ''),
+          cartaoSalvoId,
+        );
+        notify('Saldo quitado — obrigado!');
+        onPago(r);
+        return;
+      }
       const r = await pagarCartao(
         reserva.id,
         cartaoSalvoId != null ? null : num.replace(/\D/g, ''),
         parcelas, salvar, cartaoSalvoId,
       );
       if (r.status === 'CHECKIN_BLOQUEADO') {
-        setErro('Pagamento recusado — check-in bloqueado. Regularize pelo app ou na recepção.');
+        setErro('Pagamento recusado — tente outro cartão ou pague com PIX. A reserva continua aguardando pagamento; o check-in fica bloqueado até a confirmação.');
         return;
       }
       notify('Pagamento aprovado — chave digital liberada!');
@@ -449,11 +512,12 @@ export function PagamentoModal({
       try {
         const atual = await buscarReserva(reserva.id);
         if (atual.status === 'CHECKIN_BLOQUEADO') {
-          setErro('Pagamento recusado — check-in bloqueado (trava de calote). Regularize pelo app ou na recepção.');
+          setErro('Pagamento recusado — tente outro cartão ou pague com PIX. A reserva continua aguardando pagamento; o check-in fica bloqueado até a confirmação.');
           return;
         }
       } catch { /* mantém a mensagem original */ }
-      setErro((e.status === 402 ? 'Pagamento recusado. ' : '') + e.message + ' Regularize pelo app ou na recepção.');
+      // A mensagem do servidor já diz para tentar outro cartão ou o PIX.
+      setErro(err instanceof Error ? err.message : 'Não consegui concluir o pagamento.');
     } finally {
       setCarregando(false);
     }
@@ -463,6 +527,14 @@ export function PagamentoModal({
     setErro('');
     setCarregando(true);
     try {
+      // Saldo com PIX: o servidor gera o código e confirma na hora na
+      // demonstração (igual ao saldo do check-out digital).
+      if (modoSaldo) {
+        const r = await quitarSaldo(reserva.id, 'PIX');
+        notify('Saldo quitado com PIX (demonstração).');
+        onPago(r);
+        return;
+      }
       setPix(await gerarPix(reserva.id));
     } catch (err) {
       const e = err as Error & { status?: number };
@@ -502,10 +574,12 @@ export function PagamentoModal({
       <p>
         Reserva <strong>{reserva.id}</strong> · Quarto {reserva.quartoNumero} · {reserva.diarias} noite(s)
       </p>
-      <p style={{ marginTop: '.4rem' }}>
-        {t(lang, 'travaExpira')}{' '}
-        <Timer fimIso={reserva.travaExpiraEm} onExpirar={() => notify('O prazo expirou e a reserva foi cancelada.')} />
-      </p>
+      {(reserva.status === 'TRAVADA' || reserva.status === 'AGUARDANDO_PIX') && (
+        <p style={{ marginTop: '.4rem' }}>
+          {t(lang, 'travaExpira')}{' '}
+          <Timer fimIso={reserva.travaExpiraEm} onExpirar={() => notify('O prazo expirou e a reserva foi cancelada.')} />
+        </p>
+      )}
       <p className="muted" style={{ marginTop: '.3rem' }}>{t(lang, 'pagamentoDemo')}</p>
 
       <div className="pag-tabs">
@@ -524,7 +598,13 @@ export function PagamentoModal({
         <div>
           <table className="tabela">
             <tbody>
-              {modoDiferenca ? (
+              {modoSaldo ? (
+                <>
+                  <tr><td>{t(lang, 'totalGeral')}</td><td>{BRL(reserva.totalGeral)}</td></tr>
+                  <tr><td>{t(lang, 'valorPago')}</td><td>{BRL(reserva.valorPago)}</td></tr>
+                  <tr><td><strong>{t(lang, 'saldoRestante')}</strong></td><td><strong>{BRL(total)}</strong></td></tr>
+                </>
+              ) : modoDiferenca ? (
                 <>
                   <tr><td>{t(lang, 'totalEstadia')}</td><td>{BRL(reserva.totalAPagar)}</td></tr>
                   <tr><td>{t(lang, 'valorPago')}</td><td>{BRL(reserva.valorPago)}</td></tr>
@@ -708,7 +788,7 @@ export function PagamentoModal({
 
       {erro && <p className="msg erro">{erro}</p>}
       <p style={{ marginTop: '1rem' }}>
-        {modoDiferenca ? (
+        {modoDiferenca || modoSaldo ? (
           <a href="#" onClick={(e) => { e.preventDefault(); onFechar(); }}>{t(lang, 'fechar')}</a>
         ) : (
           <a href="#" onClick={(e) => { e.preventDefault(); onCancelar(); }}>Cancelar reserva</a>
@@ -720,10 +800,11 @@ export function PagamentoModal({
 
 // ============================ CHECK-IN ONLINE ============================
 export function CheckinModal({
-  lang, reserva, onFechar, notify, onFeito, onAbrirLogin,
+  lang, reserva, sessao, onFechar, notify, onFeito, onAbrirLogin,
 }: {
   lang: Lang;
   reserva: Reserva;
+  sessao?: Sessao | null;
   onFechar: () => void;
   notify: (m: string) => void;
   onFeito: (r: Reserva) => void;
@@ -745,6 +826,12 @@ export function CheckinModal({
   const [erro, setErro] = useState('');
   const [ok, setOk] = useState<{ pontos: number; msg: string } | null>(null);
   const [carregando, setCarregando] = useState(false);
+  /** Reserva atualizada quando o saldo é quitado aqui dentro. */
+  const [reservaAtual, setReservaAtual] = useState(reserva);
+  const [pagandoSaldo, setPagandoSaldo] = useState(false);
+  /** Trava de data na tela: o check-in só abre no dia da chegada. */
+  const antesDaData = reservaAtual.checkin > hojeMais(0);
+  const dataChegadaBr = reservaAtual.checkin.split('-').reverse().join('/');
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
@@ -798,8 +885,25 @@ export function CheckinModal({
   return (
     <Modal onFechar={onFechar} titulo={t(lang, 'checkinOnline')} grande>
       <p className="muted">
-        Reserva {reserva.id} · Quarto {reserva.quartoNumero} · {reserva.checkin} → {reserva.checkout}
+        Reserva {reservaAtual.id} · Quarto {reservaAtual.quartoNumero} · {reservaAtual.checkin} → {reservaAtual.checkout}
       </p>
+      {antesDaData && (
+        <div className="warnbox" style={{ marginTop: '.6rem' }}>
+          <b>{t(lang, 'checkinAntesData')}</b>
+          <p>{t(lang, 'checkinAntesDataDetalhe').replace('{data}', dataChegadaBr)}</p>
+        </div>
+      )}
+      {reservaAtual.saldoRestante > 0 && (
+        <div className="warnbox" style={{ marginTop: '.6rem' }}>
+          <b>{t(lang, 'saldoPendente')}</b>
+          <p>
+            {t(lang, 'saldoPendenteDetalhe').replace('{valor}', BRL(reservaAtual.saldoRestante))}
+          </p>
+          <button type="button" className="btn btn-gold btn-sm" style={{ marginTop: '.4rem' }} onClick={() => setPagandoSaldo(true)}>
+            {t(lang, 'quitarSaldo')} ({BRL(reservaAtual.saldoRestante)})
+          </button>
+        </div>
+      )}
       <form onSubmit={enviar}>
         <Campo label={t(lang, 'nomeCompleto')}>
           <input value={nome} onChange={(e) => setNome(e.target.value)} required />
@@ -846,11 +950,21 @@ export function CheckinModal({
           <input type="checkbox" checked={termos} onChange={(e) => setTermos(e.target.checked)} />
           Confirmo os dados e aceito os termos da estadia.
         </label>
-        <button className="btn btn-gold btn-block" type="submit" disabled={carregando}>
+        <button className="btn btn-gold btn-block" type="submit" disabled={carregando || antesDaData}>
           Confirmar check-in online
         </button>
         {erro && <p className="msg erro">{erro}</p>}
       </form>
+      {pagandoSaldo && (
+        <PagamentoModal
+          lang={lang} sessao={sessao ?? null} reserva={reservaAtual} modoSaldo
+          onFechar={() => setPagandoSaldo(false)}
+          notify={notify}
+          onPago={(r) => { setReservaAtual(r); setPagandoSaldo(false); }}
+          onCancelar={() => setPagandoSaldo(false)}
+          onAbrirLogin={onAbrirLogin}
+        />
+      )}
     </Modal>
   );
 }
@@ -874,7 +988,7 @@ export function CheckoutModal({
   const [nota, setNota] = useState(0);
   const [comentario, setComentario] = useState('');
   const [erro, setErro] = useState('');
-  const [ok, setOk] = useState<{ recibo: string; saldo: number; pontos: number } | null>(null);
+  const [ok, setOk] = useState<{ recibo: string; saldo: number; pontos: number; quarto: number } | null>(null);
   const [carregando, setCarregando] = useState(false);
 
   useEffect(() => {
@@ -898,7 +1012,7 @@ export function CheckoutModal({
         avaliacaoNota: nota || null,
         avaliacaoComentario: comentario.trim(),
       });
-      setOk({ recibo: r.recibo ?? '', saldo: r.saldoPago ?? 0, pontos: r.pontosComplemento ?? 0 });
+      setOk({ recibo: r.recibo ?? '', saldo: r.saldoPago ?? 0, pontos: r.pontosComplemento ?? 0, quarto: r.quartoNumero });
       notify('Check-out feito — a camareira foi avisada para limpar o quarto.');
       onFeito(r);
     } catch (err) {
@@ -920,6 +1034,9 @@ export function CheckoutModal({
         {ok.pontos > 0 && <p>Pontos de consumo creditados: <strong>{ok.pontos}</strong></p>}
         <p className="muted" style={{ marginTop: '.5rem' }}>
           O quarto foi liberado e a chave digital desativada. Obrigado pela estadia!
+        </p>
+        <p className="muted" style={{ marginTop: '.4rem' }}>
+          {t(lang, 'quartoAguardandoLimpeza').replace('{n}', String(ok.quarto))}
         </p>
         <button className="btn btn-dark btn-block" style={{ marginTop: '1rem' }} onClick={onFechar}>
           {t(lang, 'fechar')}

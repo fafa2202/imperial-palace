@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  BRL, atualizarQuarto, chegadasHoje, criarQuarto, getNotificacoes, getOcupacao, listarQuartos, listarUsuarios, meuPainel,
+  BRL, aplicarDesconto, atualizarQuarto, chegadasHoje, checkinRecepcao, checkoutRecepcao, concluirLimpeza, criarQuarto, getNotificacoes, getOcupacao, listarQuartos, listarUsuarios, meuPainel,
   painelAdmin, painelEquipe, removerQuarto, saidasHoje, salvarPainelAdmin,
-  type Ocupacao, type PainelEquipeLinha, type Quarto, type Sessao, type UsuarioAdmin,
+  type LimpezaPendente, type Ocupacao, type PainelEquipeLinha, type Quarto, type Sessao, type UsuarioAdmin,
 } from './api';
 import type { Lang } from './i18n';
 import { t } from './i18n';
@@ -39,10 +39,13 @@ export function AdminPanel({
   const [busca, setBusca] = useState('');
   const [naoLidas, setNaoLidas] = useState(0);
   const [reservasLista, setReservasLista] = useState<PainelEquipeLinha[]>([]);
+  const [limpezas, setLimpezas] = useState<LimpezaPendente[]>([]);
   const [quartos, setQuartos] = useState<Quarto[]>([]);
   const [ocupacaoReal, setOcupacaoReal] = useState<Ocupacao | null>(null);
   const [filtroPizza, setFiltroPizza] = useState<'todas' | 'atual' | 'anterior'>('todas');
   const lideranca = !!sessao.ehLideranca;
+  /** Só Proprietário, Gerente Geral e Gerente Financeiro veem os números. */
+  const podeVerFinanceiro = !!sessao.podeVerFinanceiro;
 
   useEffect(() => {
     setCarregando(true);
@@ -55,7 +58,12 @@ export function AdminPanel({
       setCarregando(false);
     });
     getNotificacoes().then((n) => setNaoLidas(n.naoLidas)).catch(() => undefined);
-    painelEquipe('recepcao').then((p) => setReservasLista(p.reservas)).catch(() => undefined);
+    // O perfil vem do cargo de quem chamou — não há mais seletor de perfil
+    // (um usuário do Spa não pode pedir a fila da Recepção).
+    painelEquipe().then((p) => {
+      setReservasLista(p.reservas);
+      setLimpezas(p.limpezasPendentes ?? []);
+    }).catch(() => undefined);
     listarQuartos().then(setQuartos).catch(() => undefined);
     // Ocupação de verdade, das reservas reais do banco — nunca do
     // indicador editável (antes mostrava o "80%" semeado no painel).
@@ -75,27 +83,29 @@ export function AdminPanel({
     else setAba('visao');
   }
 
-  const abas: { id: AbaAdmin; label: string }[] = lideranca
-    ? [
-        { id: 'visao', label: t(lang, 'visaoGeral') },
-        { id: 'reservas', label: t(lang, 'reservasMovimento') },
-        { id: 'alertas', label: t(lang, 'alertas') },
-        { id: 'equipe', label: t(lang, 'equipe') },
-        { id: 'financeiro', label: t(lang, 'financeiro') },
-        { id: 'relatorios', label: t(lang, 'relatorios') },
-      ]
-    : [
-        { id: 'visao', label: t(lang, 'visaoGeral') },
-        { id: 'reservas', label: t(lang, 'reservasMovimento') },
-        { id: 'alertas', label: t(lang, 'alertas') },
-      ];
+  // As abas de financeiro só existem para quem vê os números (Proprietário,
+  // Gerente Geral e Gerente Financeiro) — os demais da liderança não as veem.
+  const abas: { id: AbaAdmin; label: string }[] = [
+    { id: 'visao', label: t(lang, 'visaoGeral') },
+    { id: 'reservas', label: t(lang, 'reservasMovimento') },
+    { id: 'alertas', label: t(lang, 'alertas') },
+    ...(lideranca ? [{ id: 'equipe', label: t(lang, 'equipe') } as const] : []),
+    ...(podeVerFinanceiro
+      ? [
+          { id: 'financeiro', label: t(lang, 'financeiro') } as const,
+          { id: 'relatorios', label: t(lang, 'relatorios') } as const,
+        ]
+      : []),
+  ];
 
   const indicadores = (doc?.indicadores ?? {}) as Record<string, string>;
   const alertasDoc = (doc?.alertas ?? []) as string[];
   const equipeDoc = (doc?.equipe ?? []) as { nome: string; cargo: string; status: string }[];
+  // Sem fallback fixo: se o servidor não devolver os números (cargo sem
+  // acesso ao financeiro), mostra "—" em vez de inventar R$ 326.400.
   const financeiroMensal = ((doc?.financeiroMensal ?? painel?.financeiroMensal ?? []) as { mes: string; receita: number; lucro: number }[]);
-  const receita = Number(doc?.receita ?? painel?.receita ?? 326400);
-  const despesas = Number(doc?.despesas ?? painel?.despesas ?? 238100);
+  const receita = Number(doc?.receita ?? painel?.receita ?? 0);
+  const despesas = Number(doc?.despesas ?? painel?.despesas ?? 0);
   const lucro = Number(doc?.lucro ?? painel?.lucro ?? receita - despesas);
 
   // Ocupação real do banco (GET /api/ocupacao). Não é editável: o
@@ -182,6 +192,20 @@ export function AdminPanel({
     }
   }
 
+  // Marca a limpeza concluída (Governança) e recarrega a lista de pendências.
+  async function concluirLimpezaPainel(numero: number) {
+    try {
+      await concluirLimpeza(numero);
+      notify(`Limpeza do quarto ${numero} concluída — o quarto voltou a ficar disponível.`);
+      painelEquipe().then((p) => {
+        setLimpezas(p.limpezasPendentes ?? []);
+        setReservasLista(p.reservas);
+      }).catch(() => undefined);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui marcar a limpeza.');
+    }
+  }
+
   const setIndicador = (chave: string, valor: string) => {
     if (!doc) return;
     salvarDoc({ ...doc, indicadores: { ...indicadores, [chave]: valor } });
@@ -204,7 +228,7 @@ export function AdminPanel({
         </a>
         <p className="admin-secao">Menu</p>
         {abas.filter((a) => a.id === 'visao' || a.id === 'reservas' || a.id === 'alertas' || a.id === 'equipe').map(botaoAba)}
-        {lideranca && (
+        {podeVerFinanceiro && (
           <>
             <p className="admin-secao">Financial</p>
             {abas.filter((a) => a.id === 'financeiro' || a.id === 'relatorios').map(botaoAba)}
@@ -250,8 +274,12 @@ export function AdminPanel({
         </div>
         <div className="admin-cabecalho">
           <div>
-            <h2>{aba === 'visao' ? 'Relatório de Vendas' : abas.find((a) => a.id === aba)?.label}</h2>
-            {aba === 'visao' && <p className="muted">{dataHoje}</p>}
+            <h2>
+              {aba === 'visao'
+                ? (podeVerFinanceiro ? 'Relatório de Vendas' : String(painel?.titulo ?? t(lang, 'visaoGeral')))
+                : abas.find((a) => a.id === aba)?.label}
+            </h2>
+            {aba === 'visao' && <p className="muted">{podeVerFinanceiro ? dataHoje : String(painel?.subtitulo ?? '')}</p>}
           </div>
           {aba === 'visao' && (
             <div className="admin-acoes">
@@ -269,7 +297,7 @@ export function AdminPanel({
         {carregando && <p className="muted">{t(lang, 'carregando')}</p>}
         {erro && <p className="msg erro">{erro}</p>}
 
-        {aba === 'visao' && (
+        {aba === 'visao' && podeVerFinanceiro && (
           <div className="sr-visao">
             <div className="sr-linha">
               <div className="sr-kpis">
@@ -434,6 +462,13 @@ export function AdminPanel({
           </div>
         )}
 
+        {aba === 'visao' && !podeVerFinanceiro && (
+          <PainelOperacional
+            lang={lang} sessao={sessao} painel={painel} limpezas={limpezas}
+            onConcluirLimpeza={concluirLimpezaPainel}
+          />
+        )}
+
         {aba === 'reservas' && <ReservasMovimento lang={lang} sessao={sessao} notify={notify} />}
 
         {aba === 'alertas' && (
@@ -466,7 +501,7 @@ export function AdminPanel({
           </div>
         )}
 
-        {aba === 'financeiro' && lideranca && (
+        {aba === 'financeiro' && podeVerFinanceiro && (
           <div>
             <div className="indicadores kpis-3">
               <div className="indicador">
@@ -545,10 +580,11 @@ export function AdminPanel({
                 </p>
               </div>
             )}
+            <DescontoDiaria lang={lang} sessao={sessao} notify={notify} />
           </div>
         )}
 
-        {aba === 'relatorios' && lideranca && (
+        {aba === 'relatorios' && podeVerFinanceiro && (
           <div>
             <p className="muted">
               Ocupação-alvo 80% · RevPAR R$ 400 · Diária média R$ 500 · 50 funcionários.
@@ -565,6 +601,136 @@ export function AdminPanel({
           </div>
         )}
       </main>
+    </div>
+  );
+}
+
+// Painel operacional (quem não vê financeiro): tarefas do setor, alertas
+// e as limpezas pendentes — o Relatório de Vendas fica só para quem vê os números.
+function PainelOperacional({
+  lang, sessao, painel, limpezas, onConcluirLimpeza,
+}: {
+  lang: Lang;
+  sessao: Sessao;
+  painel: Record<string, unknown> | null;
+  limpezas: LimpezaPendente[];
+  onConcluirLimpeza: (numero: number) => void;
+}) {
+  const tarefas = (painel?.tarefas ?? []) as { titulo: string; detalhe?: string; status?: string }[];
+  const alertas = (painel?.alertas ?? []) as string[];
+  const podeLimpar = sessao.setor === 'Governança';
+  return (
+    <div>
+      {tarefas.map((tf, i) => (
+        <div className="tarefa" key={i}>
+          <span className="status">{tf.status ?? '—'}</span>
+          <b>{tf.titulo}</b>
+          {tf.detalhe ? <small>{tf.detalhe}</small> : null}
+        </div>
+      ))}
+      {tarefas.length === 0 && <p className="muted">Nenhuma tarefa pendente.</p>}
+      <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'limpezasPendentes')}</h3>
+      {limpezas.length === 0 ? (
+        <p className="muted">Nenhum quarto aguardando limpeza.</p>
+      ) : (
+        <table className="tabela">
+          <thead>
+            <tr><th>Quarto</th><th>Hóspede</th><th>Desde</th><th></th></tr>
+          </thead>
+          <tbody>
+            {limpezas.map((l) => (
+              <tr key={l.quarto}>
+                <td><strong>{l.quarto}</strong> · {l.tipo}</td>
+                <td>{l.hospede}</td>
+                <td>{l.desde ? new Date(l.desde).toLocaleString('pt-BR') : '—'}</td>
+                <td>
+                  <button
+                    className="btn btn-gold btn-sm"
+                    disabled={!podeLimpar}
+                    onClick={() => onConcluirLimpeza(l.quarto)}
+                  >
+                    {t(lang, 'limpezaConcluida')}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {!podeLimpar && limpezas.length > 0 && (
+        <p className="muted">Só a Governança marca a limpeza concluída.</p>
+      )}
+      {alertas.length > 0 && (
+        <>
+          <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'alertas')}</h3>
+          {alertas.map((a, i) => (
+            <div className="alerta" key={i}>{a}</div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+// Desconto manual na diária (aba financeiro, só liderança): o Gerente
+// Geral aplica 0–30%; os outros cargos da liderança, no máximo 15%.
+// O preço com desconto aparece na hora no mapa e na reserva.
+function DescontoDiaria({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; notify: (m: string) => void }) {
+  const [quartos, setQuartos] = useState<Quarto[]>([]);
+  const [numero, setNumero] = useState(402);
+  const [pct, setPct] = useState(0);
+  const [erro, setErro] = useState('');
+  const [ok, setOk] = useState('');
+  const max = sessao.podeEditarDiaria ? 30 : 15;
+  const carregar = () => listarQuartos().then(setQuartos).catch(() => undefined);
+  useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const quarto = quartos.find((q) => q.numero === numero);
+  async function aplicar(e: React.FormEvent) {
+    e.preventDefault();
+    setErro('');
+    setOk('');
+    try {
+      const r = await aplicarDesconto(numero, pct);
+      setOk(`Desconto de ${r.descontoPercentual}% aplicado no quarto ${numero} — diária ${BRL(r.diariaEfetiva ?? r.diaria)}.`);
+      notify(`Desconto de ${r.descontoPercentual}% aplicado no quarto ${numero}.`);
+      carregar();
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não consegui aplicar o desconto.');
+    }
+  }
+  return (
+    <div className="card" style={{ marginTop: '1rem' }}>
+      <h3>{t(lang, 'descontoDiaria')}</h3>
+      <p className="muted">
+        {sessao.podeEditarDiaria
+          ? 'Gerente Geral: de 0 a 30% na diária do quarto.'
+          : 'Liderança: no máximo 15% na diária do quarto (acima disso, só o Gerente Geral).'}
+      </p>
+      <form onSubmit={aplicar} className="campo-row">
+        <div className="campo">
+          <label>Quarto</label>
+          <select value={numero} onChange={(e) => setNumero(+e.target.value)}>
+            {quartos.map((q) => (
+              <option key={q.numero} value={q.numero}>
+                {q.numero} — {q.nome} ({BRL(q.diariaEfetiva ?? q.diaria)})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="campo">
+          <label>Desconto (%)</label>
+          <input type="number" min={0} max={max} value={pct} onChange={(e) => setPct(Math.max(0, Math.min(max, +e.target.value || 0)))} />
+        </div>
+        <button className="btn btn-gold btn-sm" type="submit" style={{ alignSelf: 'end' }}>{t(lang, 'aplicarDesconto')}</button>
+      </form>
+      {quarto && quarto.descontoPercentual ? (
+        <p className="muted" style={{ marginTop: '.5rem' }}>
+          {t(lang, 'descontoAplicado').replace('{n}', String(quarto.descontoPercentual))} —{' '}
+          <s>{BRL(quarto.diaria)}</s> {BRL(quarto.diariaEfetiva ?? quarto.diaria)}/noite
+        </p>
+      ) : null}
+      {erro && <p className="msg erro">{erro}</p>}
+      {ok && <p className="msg ok">{ok}</p>}
     </div>
   );
 }
@@ -798,7 +964,8 @@ function ListaUsuarios({ lang }: { lang: Lang }) {
 function AlertasEquipe() {
   const [alertas, setAlertas] = useState<{ para: string; mensagem: string }[]>([]);
   useEffect(() => {
-    painelEquipe('recepcao').then((p) => setAlertas(p.alertas)).catch(() => undefined);
+    // O perfil vem do cargo de quem chamou — sem parâmetro de perfil.
+    painelEquipe().then((p) => setAlertas(p.alertas)).catch(() => undefined);
   }, []);
   if (alertas.length === 0) return null;
   return (
@@ -813,38 +980,87 @@ function AlertasEquipe() {
 }
 
 function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; notify: (m: string) => void }) {
-  const [perfil, setPerfil] = useState('recepcao');
+  // O perfil vem do cargo de quem chamou — não há mais seletor de perfil
+  // (um usuário do Spa não pode pedir a fila da Recepção).
+  const [perfil, setPerfil] = useState('');
   const [linhas, setLinhas] = useState<PainelEquipeLinha[]>([]);
+  const [limpezas, setLimpezas] = useState<LimpezaPendente[]>([]);
   const [chegadas, setChegadas] = useState<Movimento[]>([]);
   const [saidas, setSaidas] = useState<Movimento[]>([]);
   const [erro, setErro] = useState('');
+  const [msg, setMsg] = useState('');
 
-  useEffect(() => {
-    painelEquipe(perfil).then((p) => setLinhas(p.reservas)).catch(() => setErro('Não consegui carregar as reservas.'));
-  }, [perfil]);
+  const carregar = () => {
+    painelEquipe().then((p) => {
+      setPerfil(p.perfil);
+      setLinhas(p.reservas);
+      setLimpezas(p.limpezasPendentes ?? []);
+    }).catch(() => setErro('Não consegui carregar as reservas.'));
+  };
+  useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     chegadasHoje().then(setChegadas).catch(() => undefined);
     saidasHoje().then(setSaidas).catch(() => undefined);
   }, []);
+
+  // A coluna Total só aparece quando o servidor devolve valores — a
+  // Camareira e o Spa não veem totais (o backend omite o campo).
+  const mostrarTotal = linhas.some((r) => r.total != null);
 
   const badge = (r: PainelEquipeLinha) =>
     r.pago ? 'pago' : r.status === 'AGUARDANDO_PIX' || r.status === 'TRAVADA' ? 'aguardando' : 'devendo';
   const label = (r: PainelEquipeLinha) =>
     r.pago ? 'Pago' : r.status === 'AGUARDANDO_PIX' || r.status === 'TRAVADA' ? 'Aguardando' : 'Devendo / bloqueado';
 
+  async function fazerCheckin(id: string) {
+    setErro(''); setMsg('');
+    try {
+      const r = await checkinRecepcao(id);
+      // Alerta de saldo pendente: o valor aparece aqui (o hóspede quita no
+      // app ou paga no check-out — o check-out digital cobra o saldo).
+      const alertaSaldo = r.saldoRestante > 0
+        ? ` Atenção: saldo pendente de ${BRL(r.saldoRestante)} (consumos/pedidos) — quite no app ou pague no check-out.`
+        : '';
+      setMsg(`Check-in feito.${alertaSaldo}`);
+      notify(`Check-in feito.${alertaSaldo}`);
+      carregar();
+      chegadasHoje().then(setChegadas).catch(() => undefined);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui fazer o check-in.');
+    }
+  }
+  async function fazerCheckout(id: string) {
+    setErro(''); setMsg('');
+    try {
+      await checkoutRecepcao(id);
+      setMsg('Check-out feito — o quarto entrou em limpeza.');
+      notify('Check-out feito — o quarto entrou em limpeza.');
+      carregar();
+      saidasHoje().then(setSaidas).catch(() => undefined);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui fazer o check-out.');
+    }
+  }
+  async function concluir(id: number) {
+    setErro(''); setMsg('');
+    try {
+      await concluirLimpeza(id);
+      setMsg(`Limpeza do quarto ${id} concluída.`);
+      notify(`Limpeza do quarto ${id} concluída — o quarto voltou a ficar disponível.`);
+      carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui marcar a limpeza.');
+    }
+  }
+
   return (
     <div>
-      <div className="tabs">
-        {(['recepcao', 'camareira', 'mensageiro'] as const).map((p) => (
-          <button key={p} className={`tab${perfil === p ? ' ativo' : ''}`} onClick={() => setPerfil(p)}>
-            {p === 'recepcao' ? 'Recepção' : p === 'camareira' ? 'Camareira' : 'Mensageiro'}
-          </button>
-        ))}
-      </div>
+      <p className="muted">Sua fila: <strong>{perfil || '—'}</strong></p>
       {erro && <p className="msg erro">{erro}</p>}
+      {msg && <p className="msg ok">{msg}</p>}
       <table className="tabela">
         <thead>
-          <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{perfil !== 'camareira' && <th>Total</th>}</tr>
+          <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{mostrarTotal && <th>Total</th>}</tr>
         </thead>
         <tbody>
           {linhas.map((r) => (
@@ -853,7 +1069,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
               <td>{r.quarto}</td>
               <td>{r.checkin} → {r.checkout}</td>
               <td><span className={`badge ${badge(r)}`}>{label(r)}</span></td>
-              {perfil !== 'camareira' && <td>{r.total != null ? BRL(r.total) : '—'}</td>}
+              {mostrarTotal && <td>{r.total != null ? BRL(r.total) : '—'}</td>}
             </tr>
           ))}
           {linhas.length === 0 && <tr><td colSpan={5} className="muted">Nenhuma reserva.</td></tr>}
@@ -863,6 +1079,35 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
         Verde = pago · Vermelho = devendo / bloqueado · Amarelo = aguardando pagamento.
         {perfil === 'camareira' ? ' Camareira não vê valores financeiros — só os alertas de limpeza.' : ''}
       </p>
+
+      {limpezas.length > 0 && (
+        <>
+          <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'limpezasPendentes')}</h3>
+          <table className="tabela">
+            <tbody>
+              {limpezas.map((l) => (
+                <tr key={l.quarto}>
+                  <td><strong>Quarto {l.quarto}</strong> · {l.tipo}</td>
+                  <td>{l.hospede}</td>
+                  <td>{l.desde ? new Date(l.desde).toLocaleString('pt-BR') : '—'}</td>
+                  <td>
+                    <button
+                      className="btn btn-gold btn-sm"
+                      disabled={sessao.setor !== 'Governança'}
+                      onClick={() => concluir(l.quarto)}
+                    >
+                      {t(lang, 'limpezaConcluida')}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {sessao.setor !== 'Governança' && (
+            <p className="muted">Só a Governança marca a limpeza concluída.</p>
+          )}
+        </>
+      )}
 
       <div className="mov-lado">
         <div>
@@ -875,7 +1120,9 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                     <td><strong>{c.hospede}</strong></td>
                     <td>Quarto {c.quarto}</td>
                     <td>{c.horaChegada ? `Chegada prevista ${c.horaChegada}` : ''}</td>
-                    <td>{c.checkinFeito ? <span className="badge pago">Check-in feito</span> : <span className="badge aguardando">Check-in pendente</span>}</td>
+                    <td>{c.checkinFeito ? <span className="badge pago">Check-in feito</span> : (
+                      <button className="btn btn-gold btn-sm" onClick={() => fazerCheckin(c.reservaId)}>Check-in</button>
+                    )}</td>
                   </tr>
                 ))}
               </tbody>
@@ -891,7 +1138,9 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                   <tr key={c.reservaId}>
                     <td><strong>{c.hospede}</strong></td>
                     <td>Quarto {c.quarto}</td>
-                    <td>{c.checkoutFeito ? <span className="badge pago">Check-out feito</span> : <span className="badge aguardando">Check-out pendente</span>}</td>
+                    <td>{c.checkoutFeito ? <span className="badge pago">Check-out feito</span> : (
+                      <button className="btn btn-gold btn-sm" onClick={() => fazerCheckout(c.reservaId)}>Check-out</button>
+                    )}</td>
                   </tr>
                 ))}
               </tbody>
@@ -900,16 +1149,19 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
         </div>
       </div>
 
-      {sessao.podeGerenciarQuartos && <GestaoQuartos lang={lang} notify={notify} />}
+      {sessao.podeGerenciarQuartos && <GestaoQuartos lang={lang} sessao={sessao} notify={notify} />}
     </div>
   );
 }
 
-function GestaoQuartos({ lang, notify }: { lang: Lang; notify: (m: string) => void }) {
+function GestaoQuartos({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; notify: (m: string) => void }) {
   const [quartos, setQuartos] = useState<Quarto[]>([]);
   const [erro, setErro] = useState('');
   const [editando, setEditando] = useState<Quarto | null>(null);
   const [novo, setNovo] = useState<Partial<Quarto>>({ numero: 0, tipo: 'Quarto Deluxe', nome: 'Quarto Deluxe', descricao: '', vista: 'Jardim', capacidade: 2, metragemM2: 32, diaria: 500, foto: '' });
+  // Só o Gerente Geral cria quarto e muda a diária; os outros 3 cargos
+  // que gerenciam quartos editam só nome, tipo, vista e descrição.
+  const podeEditarDiaria = !!sessao.podeEditarDiaria;
   const carregar = () => listarQuartos().then(setQuartos).catch(() => undefined);
   useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -948,7 +1200,12 @@ function GestaoQuartos({ lang, notify }: { lang: Lang; notify: (m: string) => vo
             <tbody>
               {quartos.map((q) => (
                 <tr key={q.numero}>
-                  <td>{q.numero}</td><td>{q.tipo}</td><td>{q.vista}</td><td>{BRL(q.diaria)}</td>
+                  <td>{q.numero}</td><td>{q.tipo}</td><td>{q.vista}</td>
+                  <td>
+                    {q.descontoPercentual ? (
+                      <><s className="muted">{BRL(q.diaria)}</s> {BRL(q.diariaEfetiva ?? q.diaria)}</>
+                    ) : BRL(q.diariaEfetiva ?? q.diaria)}
+                  </td>
                   <td style={{ whiteSpace: 'nowrap' }}>
                     <button className="btn btn-outline btn-sm" onClick={() => setEditando(q)}>{t(lang, 'editar')}</button>{' '}
                     <button
@@ -968,27 +1225,31 @@ function GestaoQuartos({ lang, notify }: { lang: Lang; notify: (m: string) => vo
           </table>
         </div>
 
-        <form onSubmit={salvarNovo} className="card" style={{ marginTop: 0 }}>
-          <h3>{t(lang, 'adicionarQuarto')}</h3>
-          <div className="campo-row">
-            <div className="campo"><label>Número</label><input type="number" value={novo.numero || ''} onChange={(e) => setNovo({ ...novo, numero: +e.target.value })} required /></div>
-            <div className="campo"><label>Tipo</label><input value={novo.tipo} onChange={(e) => setNovo({ ...novo, tipo: e.target.value })} /></div>
-          </div>
-          <div className="campo-row">
-            <div className="campo"><label>Nome</label><input value={novo.nome} onChange={(e) => setNovo({ ...novo, nome: e.target.value })} /></div>
-            <div className="campo"><label>Vista</label><input value={novo.vista} onChange={(e) => setNovo({ ...novo, vista: e.target.value })} /></div>
-          </div>
-          <div className="campo-row">
-            <div className="campo"><label>Capacidade</label><input type="number" value={novo.capacidade} onChange={(e) => setNovo({ ...novo, capacidade: +e.target.value })} /></div>
-            <div className="campo"><label>Metragem (m²)</label><input type="number" value={novo.metragemM2} onChange={(e) => setNovo({ ...novo, metragemM2: +e.target.value })} /></div>
-          </div>
-          <div className="campo-row">
-            <div className="campo"><label>Diária (R$)</label><input type="number" value={novo.diaria} onChange={(e) => setNovo({ ...novo, diaria: +e.target.value })} /></div>
-            <div className="campo"><label>Foto (URL)</label><input value={novo.foto} onChange={(e) => setNovo({ ...novo, foto: e.target.value })} placeholder="https://…" /></div>
-          </div>
-          <button className="btn btn-gold btn-sm" type="submit">{t(lang, 'adicionarQuarto')}</button>
-          {erro && <p className="msg erro">{erro}</p>}
-        </form>
+        {podeEditarDiaria ? (
+          <form onSubmit={salvarNovo} className="card" style={{ marginTop: 0 }}>
+            <h3>{t(lang, 'adicionarQuarto')}</h3>
+            <div className="campo-row">
+              <div className="campo"><label>Número</label><input type="number" value={novo.numero || ''} onChange={(e) => setNovo({ ...novo, numero: +e.target.value })} required /></div>
+              <div className="campo"><label>Tipo</label><input value={novo.tipo} onChange={(e) => setNovo({ ...novo, tipo: e.target.value })} /></div>
+            </div>
+            <div className="campo-row">
+              <div className="campo"><label>Nome</label><input value={novo.nome} onChange={(e) => setNovo({ ...novo, nome: e.target.value })} /></div>
+              <div className="campo"><label>Vista</label><input value={novo.vista} onChange={(e) => setNovo({ ...novo, vista: e.target.value })} /></div>
+            </div>
+            <div className="campo-row">
+              <div className="campo"><label>Capacidade</label><input type="number" value={novo.capacidade} onChange={(e) => setNovo({ ...novo, capacidade: +e.target.value })} /></div>
+              <div className="campo"><label>Metragem (m²)</label><input type="number" value={novo.metragemM2} onChange={(e) => setNovo({ ...novo, metragemM2: +e.target.value })} /></div>
+            </div>
+            <div className="campo-row">
+              <div className="campo"><label>Diária (R$)</label><input type="number" value={novo.diaria} onChange={(e) => setNovo({ ...novo, diaria: +e.target.value })} /></div>
+              <div className="campo"><label>Foto (URL)</label><input value={novo.foto} onChange={(e) => setNovo({ ...novo, foto: e.target.value })} placeholder="https://…" /></div>
+            </div>
+            <button className="btn btn-gold btn-sm" type="submit">{t(lang, 'adicionarQuarto')}</button>
+            {erro && <p className="msg erro">{erro}</p>}
+          </form>
+        ) : (
+          <p className="muted">Só o Gerente Geral adiciona quartos novos.</p>
+        )}
       </div>
 
       {editando && (
@@ -1001,7 +1262,14 @@ function GestaoQuartos({ lang, notify }: { lang: Lang; notify: (m: string) => vo
           <div className="campo"><label>Descrição</label><input value={editando.descricao} onChange={(e) => setEditando({ ...editando, descricao: e.target.value })} /></div>
           <div className="campo-row">
             <div className="campo"><label>Vista</label><input value={editando.vista} onChange={(e) => setEditando({ ...editando, vista: e.target.value })} /></div>
-            <div className="campo"><label>Diária (R$)</label><input type="number" value={editando.diaria} onChange={(e) => setEditando({ ...editando, diaria: +e.target.value })} /></div>
+            <div className="campo">
+              <label>Diária (R$){podeEditarDiaria ? '' : ' — só o Gerente Geral muda'}</label>
+              <input
+                type="number" value={editando.diaria}
+                disabled={!podeEditarDiaria}
+                onChange={(e) => setEditando({ ...editando, diaria: +e.target.value })}
+              />
+            </div>
           </div>
           <div className="linha">
             <button className="btn btn-gold btn-sm" type="submit">{t(lang, 'salvar')}</button>

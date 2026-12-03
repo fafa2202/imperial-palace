@@ -5,7 +5,7 @@ import {
   salvarPreferencias, trocarPlano,
   type CartaoSalvo, type Clube, type Conta, type Extrato, type Reserva, type Sessao,
 } from './api';
-import { PagamentoModal } from './Booking';
+import { ComprovanteQr, PagamentoModal } from './Booking';
 import { Modal, Campo, PREFS_OPCOES, jsonParaPrefs, prefsParaJson } from './components';
 import { FRIGOBAR_FALLBACK, PLANOS } from './data';
 import type { Lang } from './i18n';
@@ -41,6 +41,8 @@ export function StayModal({
   const [erro, setErro] = useState('');
   /** Reserva com diferença pendente (alteração de datas) — abre o pagamento da diferença. */
   const [pagamentoDiferenca, setPagamentoDiferenca] = useState<Reserva | null>(null);
+  /** Reserva com pagamento recusado (CHECKIN_BLOQUEADO) — abre o pagamento para tentar de novo. */
+  const [pagamentoReserva, setPagamentoReserva] = useState<Reserva | null>(null);
 
   const recarregar = () => {
     setCarregando(true);
@@ -89,6 +91,7 @@ export function StayModal({
           lang={lang} reservas={reservas} onCheckin={onCheckin} onCheckout={onCheckout}
           onRecarregar={recarregar} notify={notify}
           onPagarDiferenca={(r) => setPagamentoDiferenca(r)}
+          onPagarReserva={(r) => setPagamentoReserva(r)}
         />
       )}
       {aba === 'extrato' && reserva && (
@@ -103,6 +106,16 @@ export function StayModal({
       {aba === 'plano' && <PlanoTab lang={lang} notify={notify} />}
       {aba !== 'reservas' && !reserva && !carregando && (
         <p className="muted">{t(lang, 'semReserva')}</p>
+      )}
+      {pagamentoReserva && (
+        <PagamentoModal
+          lang={lang} sessao={sessao} reserva={pagamentoReserva}
+          onFechar={() => setPagamentoReserva(null)}
+          notify={notify}
+          onPago={() => { setPagamentoReserva(null); notify('Pagamento aprovado — chave digital liberada!'); recarregar(); }}
+          onCancelar={() => setPagamentoReserva(null)}
+          onAbrirLogin={onAbrirLogin}
+        />
       )}
       {pagamentoDiferenca && (
         <PagamentoModal
@@ -120,7 +133,7 @@ export function StayModal({
 
 // ---------------- Reservas ----------------
 function ReservasTab({
-  lang, reservas, onCheckin, onCheckout, onRecarregar, notify, onPagarDiferenca,
+  lang, reservas, onCheckin, onCheckout, onRecarregar, notify, onPagarDiferenca, onPagarReserva,
 }: {
   lang: Lang;
   reservas: Reserva[];
@@ -129,11 +142,13 @@ function ReservasTab({
   onRecarregar: () => void;
   notify: (m: string) => void;
   onPagarDiferenca: (r: Reserva) => void;
+  onPagarReserva: (r: Reserva) => void;
 }) {
   const [msg, setMsg] = useState('');
   const [alterandoId, setAlterandoId] = useState<string | null>(null);
   const [novaCi, setNovaCi] = useState('');
   const [novaCo, setNovaCo] = useState('');
+  const [comprovanteId, setComprovanteId] = useState<string | null>(null);
   if (reservas.length === 0) return <p className="muted">{t(lang, 'semReserva')}</p>;
   const statusBadge = (s: string) =>
     s === 'PAGA' ? 'pago' : s === 'CHECKIN_BLOQUEADO' ? 'devendo' : s === 'CANCELADA' ? 'devendo' : 'aguardando';
@@ -226,6 +241,11 @@ function ReservasTab({
                 Total: <strong>{BRL(r.totalGeral)}</strong> · Saldo: <strong>{BRL(r.saldoRestante)}</strong>
                 {r.motivoBloqueio ? <span className="msg erro"> · {r.motivoBloqueio}</span> : null}
               </p>
+              {r.saldoRestante > 0 && r.status === 'PAGA' && !r.checkinFeito && (
+                <p className="msg" style={{ marginTop: '.3rem' }}>
+                  {t(lang, 'saldoPendenteDetalhe').replace('{valor}', BRL(r.saldoRestante))}
+                </p>
+              )}
               {r.diferencaPendente > 0 && (
                 <p style={{ marginTop: '.3rem' }}>
                   {t(lang, 'diferencaPagar')}: <strong>{BRL(r.diferencaPendente)}</strong>
@@ -238,6 +258,19 @@ function ReservasTab({
               )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '.45rem', minWidth: 190 }}>
+              {r.status === 'CHECKIN_BLOQUEADO' && (
+                <button className="btn btn-gold btn-sm" onClick={() => onPagarReserva(r)}>
+                  {t(lang, 'pagarNovamente')}
+                </button>
+              )}
+              {(r.status === 'PAGA' || r.status === 'CONCLUIDA') && r.chaveDigital && (
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setComprovanteId(comprovanteId === r.id ? null : r.id)}
+                >
+                  {t(lang, 'comprovante')}
+                </button>
+              )}
               {r.status === 'PAGA' && !r.checkinFeito && (
                 <button className="btn btn-gold btn-sm" onClick={() => onCheckin(r)}>
                   {t(lang, 'checkinOnline')}
@@ -286,6 +319,11 @@ function ReservasTab({
               )}
             </div>
           </div>
+          {comprovanteId === r.id && (
+            <div style={{ marginTop: '.8rem', borderTop: '1px solid var(--borda, #e5e5e5)', paddingTop: '.8rem' }}>
+              <ComprovanteQr lang={lang} reserva={r} />
+            </div>
+          )}
           {alterandoId === r.id && (
             <div style={{ marginTop: '.8rem', borderTop: '1px solid var(--borda, #e5e5e5)', paddingTop: '.8rem' }}>
               <div className="campo-row">

@@ -33,8 +33,9 @@ public class DemoPaymentProvider implements PaymentProvider {
         }
         if ("0002".equals(ultimos4Digitos)) {
             return PaymentResult.recusado(
-                    "Cartão recusado (demonstração). Check-in e chave digital bloqueados "
-                    + "até regularizar pelo app ou na recepção.");
+                    "Cartão recusado (demonstração). Tente outro cartão ou pague com PIX — "
+                    + "a reserva continua aguardando pagamento e o check-in e a chave digital "
+                    + "ficam bloqueados até a confirmação do pagamento.");
         }
         return PaymentResult.aprovado("DEMO-AUT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
     }

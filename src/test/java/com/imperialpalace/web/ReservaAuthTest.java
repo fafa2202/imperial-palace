@@ -54,6 +54,11 @@ class ReservaAuthTest {
     private String criarReserva(String token, int quarto) throws Exception {
         LocalDate ci = LocalDate.now().plusDays(30);
         LocalDate co = LocalDate.now().plusDays(32);
+        return criarReserva(token, quarto, ci, co);
+    }
+
+    /** Reserva com datas explícitas (o check-in só abre no dia da chegada). */
+    private String criarReserva(String token, int quarto, LocalDate ci, LocalDate co) throws Exception {
         MvcResult r = mock.perform(post("/api/reservas")
                         .header("X-Auth-Token", token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -157,7 +162,8 @@ class ReservaAuthTest {
         String tokenDono = login(HOSPEDE);
         String tokenOutro = criarOutroHospede();
         String tokenRecepcao = login("recepcionista@imperialpalace.com");
-        String reservaId = criarReserva(tokenDono, 404);
+        // O check-in só abre no dia da chegada: a reserva é de hoje.
+        String reservaId = criarReserva(tokenDono, 404, LocalDate.now(), LocalDate.now().plusDays(2));
         try {
             pagar(tokenDono, reservaId);
             String corpo = "{\"nomeCompleto\":\"Teste Hospede\",\"documento\":\"11144477735\","
@@ -192,7 +198,8 @@ class ReservaAuthTest {
     void checkinDeRecepcaoExigeEquipe() throws Exception {
         String tokenDono = login(HOSPEDE);
         String tokenRecepcao = login("recepcionista@imperialpalace.com");
-        String reservaId = criarReserva(tokenDono, 405);
+        // O check-in só abre no dia da chegada: a reserva é de hoje.
+        String reservaId = criarReserva(tokenDono, 405, LocalDate.now(), LocalDate.now().plusDays(2));
         try {
             pagar(tokenDono, reservaId);
 

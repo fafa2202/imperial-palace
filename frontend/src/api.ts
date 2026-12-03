@@ -12,6 +12,10 @@ export interface Sessao {
   permissoes?: string[];
   ehLideranca?: boolean;
   podeGerenciarQuartos?: boolean;
+  /** Só o Gerente Geral muda diárias e cadastra quartos. */
+  podeEditarDiaria?: boolean;
+  /** Só Proprietário, Gerente Geral e Gerente Financeiro veem o financeiro. */
+  podeVerFinanceiro?: boolean;
   plano?: string | null;
   pontos?: number;
   demonstracao?: boolean;
@@ -27,6 +31,14 @@ export interface Quarto {
   metragemM2: number;
   diaria: number;
   foto: string;
+  /** Desconto manual na diária, em % (0–30). */
+  descontoPercentual?: number;
+  /** Diária com o desconto aplicado (a que vale no mapa e na reserva). */
+  diariaEfetiva?: number;
+  /** O quarto está aguardando limpeza (depois do check-out). */
+  emLimpeza?: boolean;
+  limpezaDesde?: string;
+  limpezaReservaId?: string;
 }
 
 export interface QuartoMapa extends Quarto {
@@ -37,6 +49,20 @@ export interface QuartoMapa extends Quarto {
   reservaChega: string;
   /** Check-out dessa reserva (ISO, '' se nenhuma) — fim da janela de conflito. */
   reservaAte: string;
+  /** Diária sem desconto, para mostrar "de R$ X por R$ Y". */
+  diariaBase?: number;
+}
+
+/** Quarto aguardando limpeza, com a reserva que gerou a pendência. */
+export interface LimpezaPendente {
+  quarto: number;
+  tipo: string;
+  nome: string;
+  desde: string;
+  reservaId: string;
+  hospede: string;
+  checkin: string;
+  checkout: string;
 }
 
 export interface Consumo {
@@ -393,11 +419,23 @@ export interface CheckinReq {
   aceitouTermos: boolean;
 }
 export const checkinOnline = (id: string, req: CheckinReq) =>
-  api<Reserva & { pontosGanhos: number; mensagem: string }>(`/api/reservas/${id}/checkin-online`, {
+  api<Reserva & { pontosGanhos: number; mensagem: string; saldoRestante: number }>(`/api/reservas/${id}/checkin-online`, {
     method: 'POST',
     body: JSON.stringify(req),
   });
 export const liberarChave = (id: string) => api<Reserva>(`/api/reservas/${id}/liberar-chave`, { method: 'POST', body: '{}' });
+/** Check-in de recepção (só equipe; bloqueado antes do dia da chegada). */
+export const checkinRecepcao = (id: string) =>
+  api<Reserva>(`/api/reservas/${id}/checkin`, { method: 'POST', body: '{}' });
+/** Check-out de recepção (só equipe; o quarto entra em "Aguardando Limpeza"). */
+export const checkoutRecepcao = (id: string) =>
+  api<Reserva>(`/api/reservas/${id}/checkout`, { method: 'POST', body: '{}' });
+/** Quita o saldo restante de uma reserva PAGA (check-in: "pagar o saldo agora"). */
+export const quitarSaldo = (id: string, meioPagamento: string, numeroCartao?: string | null, cartaoSalvoId?: number | null) =>
+  api<Reserva>(`/api/reservas/${id}/quitar-saldo`, {
+    method: 'POST',
+    body: JSON.stringify({ meioPagamento, numeroCartao: numeroCartao ?? null, cartaoSalvoId: cartaoSalvoId ?? null }),
+  });
 export const checkoutDigital = (
   id: string,
   req: { meioPagamento: string; numeroCartao?: string | null; cartaoSalvoId?: number | null; lateCheckout: boolean; avaliacaoNota?: number | null; avaliacaoComentario?: string },
@@ -433,9 +471,19 @@ export interface PainelEquipeLinha {
   total?: number;
   pagoCom?: string;
 }
-export const painelEquipe = (perfil: string) =>
-  api<{ perfil: string; reservas: PainelEquipeLinha[]; alertas: { para: string; mensagem: string }[]; legenda: string }>(
-    `/api/equipe/painel?perfil=${encodeURIComponent(perfil)}`,
+/**
+ * Painel da equipe: o perfil vem DO CARGO de quem chamou (o backend
+ * decide) — não há mais parâmetro "perfil" para trocar. Valores
+ * financeiros (total) só vêm para a Recepção e para quem vê o financeiro.
+ */
+export const painelEquipe = () =>
+  api<{ perfil: string; reservas: PainelEquipeLinha[]; alertas: { para: string; mensagem: string }[]; legenda: string; limpezasPendentes?: LimpezaPendente[] }>(
+    '/api/equipe/painel',
+  );
+/** "Limpeza concluída" — só a Governança; o quarto volta a "Disponível". */
+export const concluirLimpeza = (numero: number) =>
+  api<{ quarto: number; emLimpeza: boolean; limpezaMarcadaPor: string; limpezaConcluidaEm: string }>(
+    `/api/equipe/limpeza/${numero}/concluir`, { method: 'POST', body: '{}' },
   );
 export const chegadasHoje = () => api<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }[]>('/api/equipe/chegadas-hoje');
 export const saidasHoje = () => api<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }[]>('/api/equipe/saidas-hoje');
@@ -459,6 +507,30 @@ export const criarQuarto = (q: Partial<Quarto>) =>
 export const atualizarQuarto = (numero: number, q: Partial<Quarto>) =>
   api<Quarto>(`/api/admin/quartos/${numero}`, { method: 'PUT', body: JSON.stringify(q) });
 export const removerQuarto = (numero: number) => api(`/api/admin/quartos/${numero}`, { method: 'DELETE' });
+/** Desconto manual na diária (Gerente Geral 0–30%, demais lideranças 0–15%). */
+export const aplicarDesconto = (numero: number, descontoPercentual: number) =>
+  api<Quarto>(`/api/admin/quartos/${numero}/desconto`, {
+    method: 'POST',
+    body: JSON.stringify({ descontoPercentual }),
+  });
+
+/**
+ * Texto que o QR Code do comprovante codifica: código da reserva, quarto,
+ * hóspede, datas e chave digital — o que a recepção precisa para conferir
+ * o check-in ao escanear. Só texto, sem dado de cartão.
+ */
+export function comprovanteQrTexto(r: Reserva): string {
+  return [
+    'IMPERIAL PALACE',
+    `RESERVA:${r.id}`,
+    `QUARTO:${r.quartoNumero}`,
+    `HOSPEDE:${r.hospedeNome}`,
+    `CHECKIN:${r.checkin}`,
+    `CHECKOUT:${r.checkout}`,
+    `TOTAL:${r.totalGeral}`,
+    `CHAVE:${r.chaveDigital || ''}`,
+  ].join('|');
+}
 
 // ---- util ----
 export const BRL = (v: number | string | null | undefined) =>

@@ -169,8 +169,9 @@ class ConsultaReservaTest {
     @Test
     void cancelarPaga_logado_aposCheckin_bloqueiaParaHospedeELiberaParaRecepcao() throws Exception {
         String token = login(HOSPEDE);
-        LocalDate ci = LocalDate.now().plusDays(45);
-        LocalDate co = LocalDate.now().plusDays(47);
+        // O check-in só abre no dia da chegada: a reserva é de hoje.
+        LocalDate ci = LocalDate.now();
+        LocalDate co = LocalDate.now().plusDays(2);
         String id = criarReserva(token, 304, ci, co);
         pagar(token, id);
         checkinOnline(token, id);

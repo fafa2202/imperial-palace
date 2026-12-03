@@ -129,6 +129,11 @@ public class HotelController {
                     resp.put("permissoes", u.permissoes());
                     resp.put("ehLideranca", AuthService.ehLideranca(u.cargo()));
                     resp.put("podeGerenciarQuartos", AuthService.podeGerenciarQuartos(u.cargo()));
+                    // Só o Gerente Geral muda diárias e cadastra quartos;
+                    // só Proprietário, Gerente Geral e Gerente Financeiro
+                    // veem os números financeiros do painel.
+                    resp.put("podeEditarDiaria", AuthService.ehGerenteGeral(u.cargo()));
+                    resp.put("podeVerFinanceiro", AuthService.podeVerFinanceiro(u.cargo()));
                     auth.contaDe(u.usuario()).ifPresent(c -> {
                         resp.put("plano", c.getPlano());
                         resp.put("pontos", c.getPontos());
@@ -596,7 +601,22 @@ public class HotelController {
         Map<String, Object> view = reservaView(resultado.reserva());
         view.put("pontosGanhos", resultado.pontosGanhos());
         view.put("mensagem", resultado.mensagem());
+        view.put("saldoRestante", resultado.saldoRestante());
         return ResponseEntity.ok(view);
+    }
+
+    public record QuitarSaldoReq(String meioPagamento, String numeroCartao, Long cartaoSalvoId) {}
+
+    /** Quita o saldo restante de uma reserva PAGA (check-in: "pagar o saldo agora"). */
+    @PostMapping("/reservas/{id}/quitar-saldo")
+    public ResponseEntity<?> quitarSaldo(@PathVariable String id,
+                                        @RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                        @RequestBody QuitarSaldoReq req) {
+        Usuario u = exigirLogin(token);
+        exigirReservaDonoOuEquipe(id, u);
+        return ResponseEntity.ok(reservaView(hotel.quitarSaldo(id,
+                req.meioPagamento() == null ? "CARTAO" : req.meioPagamento(),
+                req.numeroCartao(), req.cartaoSalvoId())));
     }
 
     @PostMapping("/reservas/{id}/liberar-chave")
@@ -712,9 +732,22 @@ public class HotelController {
     }
 
     // ---- equipe ----
+    /**
+     * Painel da equipe: exige login de quem trabalha no hotel (401 sem
+     * token, 403 para hóspede). O perfil é derivado DO CARGO de quem
+     * chamou — o parâmetro "perfil" da URL é ignorado: um usuário do Spa
+     * não consegue pedir a fila da Recepção (com totais) só trocando o
+     * seletor. Valores financeiros (total, pagoCom) só vão para a
+     * Recepção e para quem vê o financeiro (Proprietário, Gerente Geral
+     * e Gerente Financeiro); os demais perfis recebem só o essencial do
+     * hóspede (nome e número do quarto).
+     */
     @GetMapping("/equipe/painel")
-    public Map<String, Object> painel(@RequestParam(defaultValue = "recepcao") String perfil) {
-        boolean camareira = "camareira".equalsIgnoreCase(perfil);
+    public Map<String, Object> painel(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                      @RequestParam(defaultValue = "recepcao") String perfil) {
+        Usuario u = exigirEquipe(token);
+        String perfilReal = AuthService.perfilEquipe(u.cargo(), u.setor());
+        boolean comValores = "recepcao".equals(perfilReal) || AuthService.podeVerFinanceiro(u.cargo());
         List<Map<String, Object>> linhas = hotel.listarReservas().stream().map(r -> {
             Map<String, Object> linha = new LinkedHashMap<>();
             linha.put("reservaId", r.getId());
@@ -724,26 +757,53 @@ public class HotelController {
             linha.put("checkout", r.getCheckout().toString());
             linha.put("status", r.getStatus().name());
             linha.put("pago", r.isPago());
-            // Camareira: sem acesso a valores financeiros (regra do quadro).
-            if (!camareira) {
+            if (comValores) {
                 linha.put("total", r.totalGeral());
                 linha.put("pagoCom", r.getPagoCom() == null ? "" : r.getPagoCom());
             }
             return linha;
         }).toList();
-        return Map.of(
-                "perfil", perfil,
-                "reservas", linhas,
-                "alertas", hotel.listarAlertas().stream()
-                        .filter(a -> camareira ? "camareira".equals(a.para())
-                                : "mensageiro".equalsIgnoreCase(perfil) ? "mensageiro".equals(a.para()) : true)
-                        .toList(),
-                "legenda", "Verde = pago | Vermelho = devendo / bloqueado");
+        Map<String, Object> corpo = new LinkedHashMap<>();
+        corpo.put("perfil", perfilReal);
+        corpo.put("reservas", linhas);
+        corpo.put("alertas", hotel.listarAlertas().stream()
+                .filter(a -> alertaParaPerfil(a, perfilReal))
+                .toList());
+        corpo.put("legenda", "Verde = pago | Vermelho = devendo / bloqueado");
+        if ("governanca".equals(perfilReal) || "camareira".equals(perfilReal)
+                || "recepcao".equals(perfilReal) || AuthService.podeVerFinanceiro(u.cargo())) {
+            corpo.put("limpezasPendentes", hotel.listarLimpezasPendentes());
+        }
+        return corpo;
+    }
+
+    /** Alerta pertence ao perfil de quem chamou? (Recepção vê todos.) */
+    private boolean alertaParaPerfil(Alerta a, String perfil) {
+        return switch (perfil) {
+            case "camareira", "governanca" -> "camareira".equals(a.para()) || "governanca".equals(a.para());
+            case "mensageiro" -> "mensageiro".equals(a.para());
+            case "concierge" -> "concierge".equals(a.para());
+            case "spa" -> "spa".equals(a.para());
+            case "recepcao" -> true;
+            default -> perfil.equals(a.para());
+        };
     }
 
     @GetMapping("/equipe/alertas")
-    public List<Alerta> alertas() {
-        return hotel.listarAlertas();
+    public List<Alerta> alertas(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirEquipe(token);
+        String perfil = AuthService.perfilEquipe(u.cargo(), u.setor());
+        return hotel.listarAlertas().stream()
+                .filter(a -> alertaParaPerfil(a, perfil))
+                .toList();
+    }
+
+    /** "Limpeza concluída" — só a Governança; o quarto volta a "Disponível". */
+    @PostMapping("/equipe/limpeza/{numero}/concluir")
+    public ResponseEntity<?> concluirLimpeza(@PathVariable int numero,
+                                             @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirEquipe(token);
+        return ResponseEntity.ok(hotel.concluirLimpeza(numero, u.cargo(), u.usuario()));
     }
 
     /** Chegadas de hoje (recepção): quem chega, com check-in feito ou não. */
@@ -768,6 +828,12 @@ public class HotelController {
         try {
             @SuppressWarnings("unchecked")
             Map<String, Object> doc = JSON.readValue(hotel.painelAdmin(u.cargo()), Map.class);
+            // Só Proprietário, Gerente Geral e Gerente Financeiro veem os
+            // números: Gerente de Spa, Governanta e os demais cargos de
+            // liderança recebem o documento sem receita, lucro e relatórios.
+            if (!AuthService.podeVerFinanceiro(u.cargo())) {
+                doc = AuthService.semFinanceiro(doc);
+            }
             return ResponseEntity.ok(doc);
         } catch (JsonProcessingException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
@@ -803,6 +869,18 @@ public class HotelController {
                                             @PathVariable int numero, @RequestBody Quarto dados) {
         Usuario u = exigirEquipe(token);
         return ResponseEntity.ok(hotel.atualizarQuarto(u.cargo(), numero, dados));
+    }
+
+    public record DescontoReq(Integer descontoPercentual) {}
+
+    /** Desconto manual na diária (0–30% para o Gerente Geral, 0–15% para os demais cargos de liderança). */
+    @PostMapping("/admin/quartos/{numero}/desconto")
+    public ResponseEntity<?> aplicarDesconto(@PathVariable int numero,
+                                             @RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                             @RequestBody DescontoReq req) {
+        Usuario u = exigirLideranca(token);
+        int desconto = req.descontoPercentual() == null ? 0 : req.descontoPercentual();
+        return ResponseEntity.ok(hotel.aplicarDesconto(u.cargo(), numero, desconto));
     }
 
     @DeleteMapping("/admin/quartos/{numero}")
