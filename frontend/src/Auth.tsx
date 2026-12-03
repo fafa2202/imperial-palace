@@ -11,6 +11,7 @@ export function AuthModal({
   onFechar,
   onLogin,
   notify,
+  onConsultarReserva,
 }: {
   lang: Lang;
   /** E-mail já preenchido (a assistente abre o login com ele) e modo inicial. */
@@ -19,6 +20,8 @@ export function AuthModal({
   onFechar: () => void;
   onLogin: (s: Sessao) => void;
   notify: (m: string) => void;
+  /** Abre a consulta pública por código + e-mail (sem login). */
+  onConsultarReserva?: () => void;
 }) {
   const [modo, setModo] = useState<'login' | 'cadastro'>(modoInicial ?? 'login');
   const [usuario, setUsuario] = useState(emailInicial ?? '');
@@ -126,6 +129,13 @@ export function AuthModal({
               {t(lang, 'criarConta')}
             </a>
           </p>
+          {onConsultarReserva && (
+            <p style={{ marginTop: '.5rem' }}>
+              <a href="#" onClick={(e) => { e.preventDefault(); onConsultarReserva(); }}>
+                {t(lang, 'consultarReserva')}
+              </a>
+            </p>
+          )}
           <p className="muted" style={{ marginTop: '.5rem' }}>
             Demonstração — equipe: use o cargo (ex.: camareira@imperialpalace.com ou só
             «camareira») com a senha imperial123.

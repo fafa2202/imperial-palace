@@ -7,6 +7,7 @@ import {
 import { AuthModal } from './Auth';
 import { Assistente } from './Assistant';
 import { BookingModal, CheckinModal, CheckoutModal } from './Booking';
+import { ConsultarReservaModal } from './Consulta';
 import { StayModal } from './Stay';
 import { AdminPanel } from './Admin';
 import { Tour360 } from './Tour360';
@@ -115,6 +116,8 @@ export default function App() {
   const [checkinReserva, setCheckinReserva] = useState<Reserva | null>(null);
   const [checkoutReserva, setCheckoutReserva] = useState<Reserva | null>(null);
   const [tour, setTour] = useState<{ numero: number; tipo: string } | null>(null);
+  /** Consulta pública por código + e-mail (história 3a): sem login. */
+  const [consultaAberta, setConsultaAberta] = useState(false);
 
   const [notifs, setNotifs] = useState<Notificacao[]>([]);
   const [naoLidas, setNaoLidas] = useState(0);
@@ -285,6 +288,7 @@ export default function App() {
           {sessao && ehHospede(sessao) && (
             <a className="so-mobile" onClick={() => { fecharMenu(); setStayAberto(true); }}>{t(lang, 'minhaEstadia')}</a>
           )}
+          <a className="so-mobile" onClick={() => { fecharMenu(); setConsultaAberta(true); }}>{t(lang, 'consultarReserva')}</a>
           {sessao && !ehHospede(sessao) && (
             <a className="so-mobile" onClick={() => { fecharMenu(); setAdminAberto(true); }}>{t(lang, 'areaAdmin')}</a>
           )}
@@ -317,9 +321,14 @@ export default function App() {
               <button className="btn btn-ghost btn-sm" onClick={() => void sair()}>{t(lang, 'sair')}</button>
             </>
           ) : (
-            <button className="btn btn-ghost btn-sm" onClick={() => setAuthAberto(true)}>
-              {t(lang, 'entrar')}
-            </button>
+            <>
+              <button className="btn btn-ghost btn-sm" onClick={() => setConsultaAberta(true)}>
+                {t(lang, 'consultarReserva')}
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={() => setAuthAberto(true)}>
+                {t(lang, 'entrar')}
+              </button>
+            </>
           )}
           <a className="btn btn-gold btn-sm book" href="#mapa">{t(lang, 'reservarBtn')} →</a>
           <button className="menu-btn" aria-label="Abrir menu" onClick={() => setMenuAberto((v) => !v)}>☰</button>
@@ -917,6 +926,15 @@ export default function App() {
         />
       )}
 
+      {consultaAberta && (
+        <ConsultarReservaModal
+          lang={lang}
+          onFechar={() => setConsultaAberta(false)}
+          notify={notify}
+          onAbrirLogin={() => { setConsultaAberta(false); setAuthAberto(true); }}
+        />
+      )}
+
       {authAberto && (
         <AuthModal
           lang={lang}
@@ -925,6 +943,7 @@ export default function App() {
           onFechar={() => { setAuthAberto(false); setAuthInicial(null); }}
           onLogin={(s) => { setSessao(s); carregarNotifs(); }}
           notify={notify}
+          onConsultarReserva={() => { setAuthAberto(false); setConsultaAberta(true); }}
         />
       )}
 
@@ -937,6 +956,7 @@ export default function App() {
           checkin={booking.checkin ?? checkin}
           checkout={booking.checkout ?? checkout}
           nomeInicial={booking.nome}
+          hospedesInicial={hospedes}
           reservaPronta={booking.reservaPronta}
           abaPagamentoInicial={booking.abaPagamento}
           onFechar={() => { setBooking(null); recarregarMapa(); }}

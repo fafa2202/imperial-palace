@@ -357,6 +357,21 @@ public class HotelService {
     public Reserva criarReserva(int quartoNumero, String hospedeNome,
                                 LocalDate checkin, LocalDate checkout,
                                 String contaEmail, String planoNome, long pontosUsados) {
+        return criarReserva(quartoNumero, hospedeNome, checkin, checkout,
+                contaEmail, planoNome, pontosUsados, 2, false, false, false);
+    }
+
+    /**
+     * Reserva com conta, plano, pontos, hóspedes e adicionais (história 2).
+     * Os preços dos adicionais são calculados NO SERVIDOR (Reserva) — o
+     * cliente só diz quais itens quer, nunca o valor. Hóspedes: padrão 2,
+     * máximo = capacidade do quarto.
+     */
+    public Reserva criarReserva(int quartoNumero, String hospedeNome,
+                                LocalDate checkin, LocalDate checkout,
+                                String contaEmail, String planoNome, long pontosUsados,
+                                int hospedes, boolean adicionalSpa,
+                                boolean adicionalTransfer, boolean adicionalCafe) {
         Quarto quarto = quarto(quartoNumero)
                 .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoNumero + " não existe."));
         if (hospedeNome == null || hospedeNome.isBlank()) {
@@ -364,6 +379,11 @@ public class HotelService {
         }
         if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
             throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
+        }
+        int qtdHospedes = hospedes <= 0 ? 2 : hospedes;
+        if (qtdHospedes > quarto.getCapacidade()) {
+            throw new IllegalArgumentException("O quarto " + quartoNumero + " é para até "
+                    + quarto.getCapacidade() + " hóspedes.");
         }
         Plano plano = Plano.de(planoNome);
         Conta conta = contaEmail == null ? null : contasRepo.findById(contaEmail.trim().toLowerCase()).orElse(null);
@@ -390,6 +410,10 @@ public class HotelService {
         Reserva reserva = new Reserva(quartoNumero, hospedeNome.trim(), checkin, checkout,
                 quarto.diaria(), agora());
         reserva.setContaEmail(conta == null ? null : conta.getEmail());
+        reserva.setHospedes(qtdHospedes);
+        reserva.setAdicionalSpa(adicionalSpa);
+        reserva.setAdicionalTransfer(adicionalTransfer);
+        reserva.setAdicionalCafe(adicionalCafe);
         reserva.setPlano(plano == null ? null : plano.name());
         BigDecimal descontoPlano = plano == null ? BigDecimal.ZERO
                 : reserva.totalDiarias().multiply(plano.getDesconto())
@@ -606,7 +630,134 @@ public class HotelService {
         estornarPontos(reserva);
         reserva.setStatus(Reserva.Status.CANCELADA);
         reserva.setMotivoBloqueio("Reserva cancelada pelo hóspede.");
-        return reservasRepo.save(reserva);
+        Reserva salva = reservasRepo.save(reserva);
+        removerTarefasAdicionais(reserva.getId());
+        return salva;
+    }
+
+    /**
+     * Cancelamento por autoatendimento (hóspede, em "Minha estadia" ou na
+     * consulta por código + e-mail): só enquanto o check-in NÃO foi feito.
+     * Depois do check-in, só a Recepção cancela ("fale com a Recepção").
+     */
+    public Reserva cancelarReservaAutoatendimento(String id) {
+        Reserva reserva = buscarReservaOuErro(id);
+        if (reserva.isCheckinFeito()) {
+            throw new IllegalStateException(
+                    "O check-in já foi feito — para cancelar após o check-in, fale com a Recepção.");
+        }
+        return cancelarReserva(id);
+    }
+
+    /**
+     * Consulta pública por código + e-mail (história 3a): o código e o
+     * e-mail têm que bater EXATAMENTE com a reserva. Código errado OU
+     * e-mail errado devolvem o mesmo 404, sem revelar qual falhou.
+     */
+    public Reserva consultarReserva(String codigo, String email) {
+        verificarExpiracoes();
+        Reserva reserva = codigo == null ? null
+                : reservasRepo.findById(codigo.trim()).orElse(null);
+        if (reserva == null || reserva.getContaEmail() == null || email == null
+                || !reserva.getContaEmail().equalsIgnoreCase(email.trim())) {
+            throw new com.imperialpalace.web.ReservaNaoEncontradaException();
+        }
+        return reserva;
+    }
+
+    public record AlteracaoResult(boolean conflito, String mensagem,
+                                  Integer quartoSugerido, Reserva reserva,
+                                  BigDecimal novoTotal, BigDecimal diferenca) {}
+
+    /**
+     * Alterar as datas da reserva (história 3b): só reserva PAGA e sem
+     * check-in feito. Valida datas (nada no passado, check-out depois do
+     * check-in) e conflito — se o mesmo quarto estiver ocupado no novo
+     * período, devolve conflito com outro quarto sugerido (mesma regra da
+     * criação); aceitar a troca é chamar de novo com aceitarTrocaPara.
+     * Recalcula o total (diárias × novas noites + 10% + adicionais, com o
+     * café recalculado para as novas noites) e a diferença: mais caro gera
+     * diferencaPendente (a pagar); mais barato vira crédito no extrato.
+     */
+    public AlteracaoResult alterarDatas(String id, LocalDate novoCheckin,
+                                       LocalDate novoCheckout, Integer aceitarTrocaPara) {
+        Reserva reserva = buscarReservaOuErro(id);
+        if (!reserva.isPago()) {
+            throw new IllegalStateException("Só é possível alterar as datas após o pagamento da reserva.");
+        }
+        if (reserva.isCheckinFeito()) {
+            throw new IllegalStateException(
+                    "O check-in já foi feito — para alterar as datas, fale com a Recepção.");
+        }
+        if (novoCheckin == null || novoCheckout == null || !novoCheckout.isAfter(novoCheckin)) {
+            throw new IllegalArgumentException("O novo check-out precisa ser depois do novo check-in.");
+        }
+        if (novoCheckin.isBefore(hoje())) {
+            throw new IllegalArgumentException("A nova data de check-in não pode ser no passado.");
+        }
+        int quartoAlvo = aceitarTrocaPara != null ? aceitarTrocaPara : reserva.getQuartoNumero();
+        if (quartoOcupado(quartoAlvo, novoCheckin, novoCheckout, reserva.getId())) {
+            if (aceitarTrocaPara == null) {
+                int sugerido = quarto(reserva.getQuartoNumero())
+                        .map(q -> sugerirAlternativo(q, novoCheckin, novoCheckout))
+                        .orElse(-1);
+                String mensagem = sugerido > 0
+                        ? "O " + reserva.getQuartoNumero() + " está ocupado nesse período. Quer mudar para o " + sugerido + "?"
+                        : "O " + reserva.getQuartoNumero() + " está ocupado nesse período e não há outro quarto livre. Fale com a recepção.";
+                return new AlteracaoResult(true, mensagem, sugerido > 0 ? sugerido : null,
+                        reserva, reserva.totalAPagar(), BigDecimal.ZERO);
+            }
+            throw new IllegalStateException("O quarto " + aceitarTrocaPara + " também está ocupado nesse período.");
+        }
+        if (aceitarTrocaPara != null && aceitarTrocaPara != reserva.getQuartoNumero()) {
+            int antigo = reserva.getQuartoNumero();
+            reserva.setQuartoNumero(aceitarTrocaPara);
+            alertasRepo.save(new Alerta("mensageiro",
+                    "Vá ao quarto " + antigo + " às 11h ajudar o cliente a levar as malas para o quarto "
+                            + aceitarTrocaPara + " (alteração de datas).",
+                    agora()));
+        }
+        reserva.setCheckin(novoCheckin);
+        reserva.setCheckout(novoCheckout);
+        // O desconto do plano acompanha as diárias novas (sem plano = sem desconto).
+        Plano plano = Plano.de(reserva.getPlano());
+        reserva.setDescontoPlano(plano == null ? BigDecimal.ZERO
+                : reserva.totalDiarias().multiply(plano.getDesconto())
+                        .setScale(2, RoundingMode.HALF_UP));
+        BigDecimal novoTotal = reserva.totalAPagar();
+        // Diferença sempre líquida do que já foi pago: mais caro → a pagar;
+        // mais barato → crédito (abate o saldo do check-out).
+        BigDecimal saldoCredor = (reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago())
+                .subtract(novoTotal);
+        BigDecimal diferenca;
+        if (saldoCredor.signum() >= 0) {
+            reserva.setCreditoAlteracao(saldoCredor.setScale(2, RoundingMode.HALF_UP));
+            reserva.setDiferencaPendente(BigDecimal.ZERO);
+            diferenca = saldoCredor.negate().setScale(2, RoundingMode.HALF_UP);
+        } else {
+            reserva.setCreditoAlteracao(BigDecimal.ZERO);
+            reserva.setDiferencaPendente(saldoCredor.negate().setScale(2, RoundingMode.HALF_UP));
+            diferenca = saldoCredor.negate().setScale(2, RoundingMode.HALF_UP);
+        }
+        reservasRepo.save(reserva);
+        String mensagem;
+        if (diferenca.signum() > 0) {
+            mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
+                    + ". Novo total " + brl(novoTotal) + " — diferença de " + brl(diferenca) + " a pagar.";
+        } else if (diferenca.signum() < 0) {
+            mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
+                    + ". Novo total " + brl(novoTotal) + " — crédito de " + brl(diferenca.negate())
+                    + " no extrato (abate o saldo do check-out).";
+        } else {
+            mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
+                    + ". O total continua " + brl(novoTotal) + ".";
+        }
+        return new AlteracaoResult(false, mensagem, null, reserva, novoTotal, diferenca);
+    }
+
+    private String brl(BigDecimal valor) {
+        return java.text.NumberFormat.getCurrencyInstance(new java.util.Locale("pt", "BR"))
+                .format(valor);
     }
 
     private void estornarPontos(Reserva reserva) {
@@ -634,6 +785,13 @@ public class HotelService {
                 || reserva.getStatus() == Reserva.Status.CONCLUIDA) {
             throw new IllegalStateException("Reserva " + reserva.getStatus() + " — não é possível pagar.");
         }
+        // Reserva já paga com diferença pendente (alteração de datas para um
+        // período mais caro): cobra só a diferença, sem gerar nova chave.
+        if (reserva.getStatus() == Reserva.Status.PAGA
+                && reserva.getDiferencaPendente() != null
+                && reserva.getDiferencaPendente().signum() > 0) {
+            return pagarDiferencaCartao(id, numeroCartao, parcelas, salvarCartao);
+        }
         String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
         if (!DemoPaymentProvider.luhnValido(digitos)) {
             throw new IllegalArgumentException("Número do cartão de teste inválido. Use 4111 1111 1111 1111.");
@@ -657,6 +815,11 @@ public class HotelService {
     /** Paga com um cartão já salvo na conta (só bandeira + últimos 4 vão para o provedor). */
     public Reserva pagarComCartaoSalvo(String id, long cartaoId, int parcelas) {
         Reserva reserva = buscarReservaOuErro(id);
+        if (reserva.getStatus() == Reserva.Status.PAGA
+                && reserva.getDiferencaPendente() != null
+                && reserva.getDiferencaPendente().signum() > 0) {
+            return pagarDiferencaCartaoSalvo(id, cartaoId, parcelas);
+        }
         CartaoSalvo cartao = cartoesRepo.findById(cartaoId)
                 .orElseThrow(() -> new IllegalArgumentException("Cartão salvo não encontrado."));
         if (reserva.getContaEmail() == null || !reserva.getContaEmail().equals(cartao.getContaEmail())) {
@@ -680,6 +843,11 @@ public class HotelService {
                 || reserva.getStatus() == Reserva.Status.CONCLUIDA) {
             throw new IllegalStateException("Reserva " + reserva.getStatus() + " — não é possível gerar PIX.");
         }
+        if (reserva.getStatus() == Reserva.Status.PAGA
+                && reserva.getDiferencaPendente() != null
+                && reserva.getDiferencaPendente().signum() > 0) {
+            return gerarPixDiferenca(id);
+        }
         PaymentProvider.PaymentResult resultado = pagamento.criarPix(id, reserva.totalAPagar());
         reserva.setStatus(Reserva.Status.AGUARDANDO_PIX);
         reserva.setPixCopiaCola(resultado.pixCopiaCola());
@@ -691,6 +859,11 @@ public class HotelService {
     /** Demonstração: simula a confirmação do PIX (no modo real, quem confirma é o webhook). */
     public Reserva simularPixPago(String id) {
         Reserva reserva = buscarReservaOuErro(id);
+        // PIX da diferença (reserva continua PAGA): confirma só a diferença.
+        if (reserva.getStatus() == Reserva.Status.PAGA
+                && reserva.getPixDiferencaCopiaCola() != null) {
+            return simularPixDiferencaPago(id);
+        }
         verificarExpiracoes();
         if (reserva.getStatus() == Reserva.Status.CANCELADA) {
             throw new IllegalStateException("PIX expirou (30 min). A reserva foi cancelada — gere uma nova reserva.");
@@ -700,6 +873,106 @@ public class HotelService {
         }
         liberarPagamento(reserva, "PIX (demonstração)");
         return reserva;
+    }
+
+    // ---- pagamento da diferença (alteração de datas para período mais caro) ----
+
+    /** Paga só a diferença com cartão (reserva já PAGA: não gera nova chave). */
+    public Reserva pagarDiferencaCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao) {
+        Reserva reserva = buscarReservaOuErro(id);
+        BigDecimal diferenca = reserva.getDiferencaPendente() == null
+                ? BigDecimal.ZERO : reserva.getDiferencaPendente();
+        if (diferenca.signum() <= 0) {
+            throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
+        }
+        String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
+        if (!DemoPaymentProvider.luhnValido(digitos)) {
+            throw new IllegalArgumentException("Número do cartão de teste inválido. Use 4111 1111 1111 1111.");
+        }
+        String ultimos4 = digitos.substring(digitos.length() - 4);
+        PaymentProvider.PaymentResult resultado =
+                pagamento.cobrarCartao(id, diferenca, ultimos4, Math.max(1, parcelas));
+        if (!resultado.aprovado()) {
+            throw new IllegalStateException("Pagamento da diferença recusado: " + resultado.motivo());
+        }
+        if (Boolean.TRUE.equals(salvarCartao) && reserva.getContaEmail() != null) {
+            salvarCartao(reserva.getContaEmail(), numeroCartao, reserva.getHospedeNome(), "");
+        }
+        quitarDiferenca(reserva, "Cartão •••• " + ultimos4 + " em " + Math.max(1, parcelas) + "x");
+        return reserva;
+    }
+
+    /** Paga só a diferença com um cartão já salvo na conta. */
+    public Reserva pagarDiferencaCartaoSalvo(String id, long cartaoId, int parcelas) {
+        Reserva reserva = buscarReservaOuErro(id);
+        BigDecimal diferenca = reserva.getDiferencaPendente() == null
+                ? BigDecimal.ZERO : reserva.getDiferencaPendente();
+        if (diferenca.signum() <= 0) {
+            throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
+        }
+        CartaoSalvo cartao = cartoesRepo.findById(cartaoId)
+                .orElseThrow(() -> new IllegalArgumentException("Cartão salvo não encontrado."));
+        if (reserva.getContaEmail() == null || !reserva.getContaEmail().equals(cartao.getContaEmail())) {
+            throw new IllegalStateException("Este cartão não pertence a esta reserva.");
+        }
+        PaymentProvider.PaymentResult resultado =
+                pagamento.cobrarCartao(id, diferenca, cartao.getUltimos4(), Math.max(1, parcelas));
+        if (!resultado.aprovado()) {
+            throw new IllegalStateException("Pagamento da diferença recusado: " + resultado.motivo());
+        }
+        quitarDiferenca(reserva, cartao.getBandeira() + " •••• " + cartao.getUltimos4()
+                + " em " + Math.max(1, parcelas) + "x");
+        return reserva;
+    }
+
+    /** Gera o PIX só da diferença (30 min; a reserva continua PAGA). */
+    public Reserva gerarPixDiferenca(String id) {
+        Reserva reserva = buscarReservaOuErro(id);
+        BigDecimal diferenca = reserva.getDiferencaPendente() == null
+                ? BigDecimal.ZERO : reserva.getDiferencaPendente();
+        if (diferenca.signum() <= 0) {
+            throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
+        }
+        PaymentProvider.PaymentResult resultado = pagamento.criarPix(id, diferenca);
+        reserva.setPixDiferencaCopiaCola(resultado.pixCopiaCola());
+        reserva.setPixDiferencaExpiraEm(agora().plus(PIX_MINUTOS));
+        return reservasRepo.save(reserva);
+    }
+
+    /** Demonstração: confirma o PIX da diferença (no modo real, pelo webhook). */
+    public Reserva simularPixDiferencaPago(String id) {
+        Reserva reserva = buscarReservaOuErro(id);
+        if (reserva.getPixDiferencaCopiaCola() == null) {
+            throw new IllegalStateException("Não há PIX de diferença aguardando pagamento para esta reserva.");
+        }
+        if (reserva.getPixDiferencaExpiraEm() != null
+                && agora().isAfter(reserva.getPixDiferencaExpiraEm())) {
+            reserva.setPixDiferencaCopiaCola(null);
+            reserva.setPixDiferencaExpiraEm(null);
+            reservasRepo.save(reserva);
+            throw new IllegalStateException("O PIX da diferença expirou (30 min) — gere outro.");
+        }
+        reserva.setPixDiferencaCopiaCola(null);
+        reserva.setPixDiferencaExpiraEm(null);
+        quitarDiferenca(reserva, "PIX (demonstração)");
+        return reserva;
+    }
+
+    /** Quita a diferença da alteração de datas: soma ao valor pago, sem gerar nova chave. */
+    private void quitarDiferenca(Reserva reserva, String meio) {
+        BigDecimal diferenca = reserva.getDiferencaPendente();
+        reserva.setValorPago((reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago())
+                .add(diferenca));
+        reserva.setDiferencaPendente(BigDecimal.ZERO);
+        reserva.setCreditoAlteracao(BigDecimal.ZERO);
+        reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ")
+                + "Diferença " + brl(diferenca) + " (" + meio + ")");
+        reservasRepo.save(reserva);
+        if (reserva.getContaEmail() != null) {
+            notificar(reserva.getContaEmail(), "Diferença paga",
+                    "A diferença de " + brl(diferenca) + " da alteração de datas do quarto "
+                            + reserva.getQuartoNumero() + " foi paga.", "estadia");
+        }
     }
 
     /** Webhook do Mercado Pago (modo real): confirma o pagamento pelo external_reference. */
@@ -728,11 +1001,58 @@ public class HotelService {
             });
         }
         reservasRepo.save(reserva);
+        criarTarefasAdicionais(reserva);
         if (reserva.getContaEmail() != null) {
             notificar(reserva.getContaEmail(), "Pagamento confirmado",
                     "Sua reserva do quarto " + reserva.getQuartoNumero() + " foi confirmada. Faça o check-in online para liberar a chave digital às 11h do dia da chegada.",
                     "estadia");
         }
+    }
+
+    /**
+     * Tarefas dos adicionais (história 2): quando a reserva é PAGA, cada
+     * adicional vira um alerta para o cargo responsável, VINCULADO à
+     * reserva (quarto, hóspede, datas, item e valor). Spa → painel do Spa
+     * ("spa"); transfer e café → painel do Concierge ("concierge").
+     */
+    private void criarTarefasAdicionais(Reserva reserva) {
+        String base = "Quarto " + reserva.getQuartoNumero() + " (" + reserva.getHospedeNome() + "), "
+                + reserva.getCheckin() + " → " + reserva.getCheckout()
+                + " · Reserva " + reserva.getId() + ".";
+        if (reserva.isAdicionalSpa()) {
+            Alerta a = new Alerta("spa",
+                    "Massagem / sessão de spa (50 min) — " + base + " R$ 150,00.", agora());
+            a.setReservaId(reserva.getId());
+            alertasRepo.save(a);
+        }
+        if (reserva.isAdicionalTransfer()) {
+            Alerta a = new Alerta("concierge",
+                    "Transfer aeroporto ↔ hotel (ida e volta) — " + base + " R$ 180,00.", agora());
+            a.setReservaId(reserva.getId());
+            alertasRepo.save(a);
+        }
+        if (reserva.isAdicionalCafe()) {
+            BigDecimal valorCafe = Reserva.PRECO_ADICIONAL_CAFE
+                    .multiply(BigDecimal.valueOf(reserva.getHospedes()))
+                    .multiply(BigDecimal.valueOf(reserva.diarias()))
+                    .setScale(2, RoundingMode.HALF_UP);
+            Alerta a = new Alerta("concierge",
+                    "Café da manhã no quarto × " + reserva.getHospedes()
+                            + (reserva.getHospedes() == 1 ? " pessoa × " : " pessoas × ")
+                            + reserva.diarias()
+                            + (reserva.diarias() == 1 ? " noite — " : " noites — ")
+                            + base + " " + brl(valorCafe) + " (R$ 45,00 por pessoa, por diária).", agora());
+            a.setReservaId(reserva.getId());
+            alertasRepo.save(a);
+        }
+    }
+
+    /** Cancelou a reserva: as tarefas dos adicionais somem do painel. */
+    private void removerTarefasAdicionais(String reservaId) {
+        List<Alerta> tarefas = alertasRepo.findAll().stream()
+                .filter(a -> reservaId.equals(a.getReservaId()))
+                .toList();
+        alertasRepo.deleteAll(tarefas);
     }
 
     // ---- check-in online / chave digital --------------------------------

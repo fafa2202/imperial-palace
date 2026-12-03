@@ -343,7 +343,9 @@ public class HotelController {
     public record CriarReservaReq(int quartoNumero, String hospedeNome,
                                   LocalDate checkin, LocalDate checkout,
                                   String plano, Long pontosUsados,
-                                  String documento, String documentoTipo) {}
+                                  String documento, String documentoTipo,
+                                  Integer hospedes, Boolean adicionalSpa,
+                                  Boolean adicionalTransfer, Boolean adicionalCafe) {}
 
     /** Disponibilidade de verdade para um período (a assistente usa para
      *  conferir antes de pedir o resto; a criação da reserva confirma). */
@@ -406,7 +408,11 @@ public class HotelController {
             Reserva reserva = hotel.criarReserva(req.quartoNumero(), req.hospedeNome(),
                     req.checkin(), req.checkout(), contaEmail,
                     req.plano(),
-                    req.pontosUsados() == null ? 0 : req.pontosUsados());
+                    req.pontosUsados() == null ? 0 : req.pontosUsados(),
+                    req.hospedes() == null ? 2 : req.hospedes(),
+                    Boolean.TRUE.equals(req.adicionalSpa()),
+                    Boolean.TRUE.equals(req.adicionalTransfer()),
+                    Boolean.TRUE.equals(req.adicionalCafe()));
             // Documento informado na conversa com a assistente (ou em outro
             // canal): fica guardado na reserva para o check-in online já
             // vir preenchido. Validado como no check-in.
@@ -434,12 +440,76 @@ public class HotelController {
         return ResponseEntity.ok(reservaView(exigirReservaDonoOuEquipe(id, u)));
     }
 
+    // ---- consulta pública por código + e-mail (história 3a) ----
+    // Sem login: a prova é código + e-mail juntos. Código errado OU e-mail
+    // errado devolvem o mesmo 404, sem revelar qual dos dois falhou.
+
+    /** Consulta pública: quarto, datas, noites, total, status, chave e adicionais. */
+    @GetMapping("/reservas/consultar")
+    public ResponseEntity<?> consultarReserva(@RequestParam String codigo,
+                                              @RequestParam String email) {
+        return ResponseEntity.ok(reservaView(hotel.consultarReserva(codigo, email)));
+    }
+
+    public record ConsultaReq(String codigo, String email) {}
+
+    /** Cancelamento pela consulta pública (mesma regra do autoatendimento:
+     *  só antes do check-in; depois, só a Recepção cancela). */
+    @PostMapping("/reservas/consultar/cancelar")
+    public ResponseEntity<?> cancelarConsulta(@RequestBody ConsultaReq req) {
+        Reserva reserva = hotel.consultarReserva(req.codigo(), req.email());
+        return ResponseEntity.ok(reservaView(hotel.cancelarReservaAutoatendimento(reserva.getId())));
+    }
+
+    public record AlterarDatasConsultaReq(String codigo, String email,
+                                          LocalDate checkin, LocalDate checkout,
+                                          Integer aceitarTrocaPara) {}
+
+    /** Alteração de datas pela consulta pública (prova código + e-mail). */
+    @PostMapping("/reservas/consultar/alterar-datas")
+    public ResponseEntity<?> alterarDatasConsulta(@RequestBody AlterarDatasConsultaReq req) {
+        Reserva reserva = hotel.consultarReserva(req.codigo(), req.email());
+        return ResponseEntity.ok(alteracaoView(
+                hotel.alterarDatas(reserva.getId(), req.checkin(), req.checkout(), req.aceitarTrocaPara())));
+    }
+
+    public record AlterarDatasReq(LocalDate checkin, LocalDate checkout,
+                                  Integer aceitarTrocaPara) {}
+
+    /** Alteração de datas em "Minha estadia" (dono ou equipe). */
+    @PostMapping("/reservas/{id}/alterar-datas")
+    public ResponseEntity<?> alterarDatas(@PathVariable String id,
+                                         @RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                         @RequestBody AlterarDatasReq req) {
+        Usuario u = exigirLogin(token);
+        exigirReservaDonoOuEquipe(id, u);
+        return ResponseEntity.ok(alteracaoView(
+                hotel.alterarDatas(id, req.checkin(), req.checkout(), req.aceitarTrocaPara())));
+    }
+
+    /** Resposta da alteração de datas: conflito/sugestão, novo total e diferença. */
+    private Map<String, Object> alteracaoView(HotelService.AlteracaoResult resultado) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("conflito", resultado.conflito());
+        view.put("mensagem", resultado.mensagem());
+        view.put("quartoSugerido", resultado.quartoSugerido() == null ? 0 : resultado.quartoSugerido());
+        view.put("novoTotal", resultado.novoTotal());
+        view.put("diferenca", resultado.diferenca());
+        view.put("reserva", reservaView(resultado.reserva()));
+        return view;
+    }
+
     @PostMapping("/reservas/{id}/cancelar")
     public ResponseEntity<?> cancelarReserva(@PathVariable String id,
                                              @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
         exigirReservaDonoOuEquipe(id, u);
-        return ResponseEntity.ok(reservaView(hotel.cancelarReserva(id)));
+        // Autoatendimento (hóspede): só antes do check-in. A equipe
+        // (Recepção) pode cancelar depois do check-in.
+        Reserva reserva = u.isCliente()
+                ? hotel.cancelarReservaAutoatendimento(id)
+                : hotel.cancelarReserva(id);
+        return ResponseEntity.ok(reservaView(reserva));
     }
 
     public record PagamentoCartaoReq(String numeroCartao, int parcelas, Boolean salvarCartao, Long cartaoSalvoId) {}
@@ -739,6 +809,13 @@ public class HotelController {
         view.put("diarias", r.diarias());
         view.put("diaria", r.getDiaria());
         view.put("totalDiarias", r.totalDiarias());
+        view.put("hospedes", r.getHospedes());
+        view.put("adicionais", r.adicionais());
+        view.put("totalAdicionais", r.totalAdicionais());
+        view.put("diferencaPendente", r.getDiferencaPendente() == null ? BigDecimal.ZERO : r.getDiferencaPendente());
+        view.put("creditoAlteracao", r.getCreditoAlteracao() == null ? BigDecimal.ZERO : r.getCreditoAlteracao());
+        view.put("pixDiferencaCopiaCola", r.getPixDiferencaCopiaCola() == null ? "" : r.getPixDiferencaCopiaCola());
+        view.put("pixDiferencaExpiraEm", r.getPixDiferencaExpiraEm() == null ? "" : r.getPixDiferencaExpiraEm().toString());
         view.put("plano", r.getPlano());
         view.put("descontoPlano", r.getDescontoPlano());
         view.put("descontoPontos", r.getDescontoPontos());
@@ -779,6 +856,11 @@ public class HotelController {
         view.put("hospede", r.getHospedeNome());
         view.put("quarto", r.getQuartoNumero());
         view.put("totalDiarias", r.totalDiarias());
+        view.put("hospedes", r.getHospedes());
+        view.put("adicionais", r.adicionais());
+        view.put("totalAdicionais", r.totalAdicionais());
+        view.put("diferencaPendente", r.getDiferencaPendente() == null ? BigDecimal.ZERO : r.getDiferencaPendente());
+        view.put("creditoAlteracao", r.getCreditoAlteracao() == null ? BigDecimal.ZERO : r.getCreditoAlteracao());
         view.put("descontoPlano", r.getDescontoPlano());
         view.put("descontoPontos", r.getDescontoPontos());
         view.put("taxaServico", r.taxaServico());
@@ -800,13 +882,16 @@ public class HotelController {
     }
 
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class,
-            NaoAutenticadoException.class, AcessoNegadoException.class})
+            NaoAutenticadoException.class, AcessoNegadoException.class,
+            ReservaNaoEncontradaException.class})
     public ResponseEntity<Map<String, String>> errosDeRegra(RuntimeException e) {
         HttpStatus status;
         if (e instanceof NaoAutenticadoException) {
             status = HttpStatus.UNAUTHORIZED;
         } else if (e instanceof AcessoNegadoException) {
             status = HttpStatus.FORBIDDEN;
+        } else if (e instanceof ReservaNaoEncontradaException) {
+            status = HttpStatus.NOT_FOUND;
         } else if (e instanceof IllegalStateException) {
             status = HttpStatus.CONFLICT;
         } else {

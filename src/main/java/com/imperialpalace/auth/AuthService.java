@@ -333,6 +333,15 @@ public class AuthService {
                     painel.put("subtitulo", "Só as suas entregas — sem valores financeiros.");
                     painel.put("tarefas", tarefasMensageiro(hotel));
                     painel.put("alertas", mensagensAlerta(hotel, "mensageiro"));
+                } else if ("Concierge".equals(cargo)) {
+                    painel.put("tipo", "concierge");
+                    painel.put("titulo", "Painel do Concierge");
+                    painel.put("subtitulo", "Transfers, cafés da manhã no quarto e pedidos especiais.");
+                    painel.put("reservas", linhasReserva(reservas, true));
+                    painel.put("chegadasHoje", hotel.chegadasHoje());
+                    painel.put("saidasHoje", hotel.saidasHoje());
+                    painel.put("tarefas", tarefasConcierge(hotel));
+                    painel.put("alertas", mensagensAlerta(hotel, "concierge"));
                 } else {
                     painel.put("tipo", "recepcao");
                     painel.put("titulo", "Painel da Recepção");
@@ -528,6 +537,27 @@ public class AuthService {
                 .flatMap(r -> r.getConsumos().stream())
                 .filter(c -> c.descricao().toLowerCase().contains("spa"))
                 .forEach(c -> tarefas.add(tarefa(c.descricao(), "Pedido lançado no extrato do hóspede", "Pedido")));
+        // Adicional pago na reserva (história 2): massagem de spa da estadia.
+        hotel.listarReservas().stream()
+                .filter(r -> r.isAdicionalSpa() && r.isPago())
+                .forEach(r -> tarefas.add(tarefa("Massagem / sessão de spa (50 min)",
+                        "Quarto " + r.getQuartoNumero() + " · " + r.getHospedeNome()
+                                + " · " + r.getCheckin() + " → " + r.getCheckout()
+                                + " · Reserva " + r.getId() + " · R$ 150,00",
+                        "Agendado")));
+        return tarefas;
+    }
+
+    /** Tarefas do Concierge: transfers e cafés da manhã pagos como adicional. */
+    private List<Map<String, String>> tarefasConcierge(HotelService hotel) {
+        List<Map<String, String>> tarefas = new ArrayList<>();
+        hotel.listarAlertas().stream()
+                .filter(a -> "concierge".equals(a.para()))
+                .forEach(a -> tarefas.add(tarefa(a.mensagem(), "Adicional pago na reserva", "Pendente")));
+        if (tarefas.isEmpty()) {
+            tarefas.add(tarefa("Nenhum transfer ou café agendado",
+                    "Os adicionais pagos nas reservas aparecem aqui automaticamente.", "OK"));
+        }
         return tarefas;
     }
 

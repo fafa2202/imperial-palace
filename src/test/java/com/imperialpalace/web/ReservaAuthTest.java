@@ -156,6 +156,7 @@ class ReservaAuthTest {
     void checkinOnlineExigeDono() throws Exception {
         String tokenDono = login(HOSPEDE);
         String tokenOutro = criarOutroHospede();
+        String tokenRecepcao = login("recepcionista@imperialpalace.com");
         String reservaId = criarReserva(tokenDono, 404);
         try {
             pagar(tokenDono, reservaId);
@@ -181,7 +182,9 @@ class ReservaAuthTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.checkinFeito").value(true));
         } finally {
-            cancelar(tokenDono, reservaId);
+            // Depois do check-in, o hóspede não cancela mais sozinho
+            // (autoatendimento): a limpeza é feita pela Recepção.
+            cancelar(tokenRecepcao, reservaId);
         }
     }
 

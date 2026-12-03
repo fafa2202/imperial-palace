@@ -93,6 +93,38 @@ public class Reserva {
     /** Valor efetivamente pago na confirmação (diárias com desconto + taxa). */
     private BigDecimal valorPago = BigDecimal.ZERO;
 
+    // ---- adicionais da reserva (história 2) ----
+    /** Preços dos adicionais — calculados NO SERVIDOR, nunca no cliente. */
+    public static final BigDecimal PRECO_ADICIONAL_SPA = new BigDecimal("150.00");
+    public static final BigDecimal PRECO_ADICIONAL_TRANSFER = new BigDecimal("180.00");
+    public static final BigDecimal PRECO_ADICIONAL_CAFE = new BigDecimal("45.00");
+
+    /** Hóspedes da reserva (o café é R$ 45 por pessoa, por diária).
+     *  Integer anulável: o banco antigo não tem a coluna e o Hibernate
+     *  (ddl-auto=update) não consegue criar NOT NULL com linhas antigas;
+     *  o getter devolve 2 quando é nulo. */
+    private Integer hospedes = 2;
+
+    /** Massagem / sessão de spa (50 min, 1 sessão): R$ 150 por estadia. */
+    private Boolean adicionalSpa = false;
+
+    /** Transfer aeroporto ↔ hotel (ida e volta): R$ 180 por estadia. */
+    private Boolean adicionalTransfer = false;
+
+    /** Café da manhã no quarto: R$ 45 por pessoa, por diária. */
+    private Boolean adicionalCafe = false;
+
+    /** Diferença a pagar depois de alterar as datas para um período mais caro. */
+    private BigDecimal diferencaPendente = BigDecimal.ZERO;
+
+    /** Crédito no extrato depois de alterar as datas para um período mais barato. */
+    private BigDecimal creditoAlteracao = BigDecimal.ZERO;
+
+    /** PIX da diferença (alteração de datas): a reserva continua PAGA. */
+    private String pixDiferencaCopiaCola;
+
+    private Instant pixDiferencaExpiraEm;
+
     // ---- check-in online ----
     private boolean checkinFeito = false;
 
@@ -177,9 +209,66 @@ public class Reserva {
         return subtotalDiarias().multiply(TAXA_SERVICO).setScale(2, RoundingMode.HALF_UP);
     }
 
-    /** O que é cobrado no pagamento: diárias com desconto + taxa. */
+    /** O que é cobrado no pagamento: diárias com desconto + taxa + adicionais. */
     public BigDecimal totalAPagar() {
-        return subtotalDiarias().add(taxaServico()).setScale(2, RoundingMode.HALF_UP);
+        return subtotalDiarias().add(taxaServico()).add(totalAdicionais())
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** Total dos adicionais: spa (R$ 150/estadia) + transfer (R$ 180/estadia)
+     *  + café (R$ 45 por pessoa, por diária). A taxa de 10% NÃO incide aqui. */
+    public BigDecimal totalAdicionais() {
+        BigDecimal total = BigDecimal.ZERO;
+        if (isAdicionalSpa()) {
+            total = total.add(PRECO_ADICIONAL_SPA);
+        }
+        if (isAdicionalTransfer()) {
+            total = total.add(PRECO_ADICIONAL_TRANSFER);
+        }
+        if (isAdicionalCafe()) {
+            total = total.add(PRECO_ADICIONAL_CAFE
+                    .multiply(BigDecimal.valueOf(getHospedes()))
+                    .multiply(BigDecimal.valueOf(diarias())));
+        }
+        return total.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** Linhas dos adicionais para o extrato e para "Minha estadia". */
+    public java.util.List<java.util.Map<String, Object>> adicionais() {
+        java.util.List<java.util.Map<String, Object>> lista = new ArrayList<>();
+        if (isAdicionalSpa()) {
+            lista.add(java.util.Map.of(
+                    "codigo", "SPA",
+                    "descricao", "Massagem / sessão de spa (50 min, 1 sessão)",
+                    "precoUnitario", PRECO_ADICIONAL_SPA,
+                    "quantidade", 1,
+                    "valor", PRECO_ADICIONAL_SPA));
+        }
+        if (isAdicionalTransfer()) {
+            lista.add(java.util.Map.of(
+                    "codigo", "TRANSFER",
+                    "descricao", "Transfer aeroporto ↔ hotel (ida e volta)",
+                    "precoUnitario", PRECO_ADICIONAL_TRANSFER,
+                    "quantidade", 1,
+                    "valor", PRECO_ADICIONAL_TRANSFER));
+        }
+        if (isAdicionalCafe()) {
+            long noites = diarias();
+            int pessoas = getHospedes();
+            BigDecimal valor = PRECO_ADICIONAL_CAFE
+                    .multiply(BigDecimal.valueOf(pessoas))
+                    .multiply(BigDecimal.valueOf(noites))
+                    .setScale(2, RoundingMode.HALF_UP);
+            lista.add(java.util.Map.of(
+                    "codigo", "CAFE",
+                    "descricao", "Café da manhã no quarto × " + pessoas
+                            + (pessoas == 1 ? " pessoa × " : " pessoas × ") + noites
+                            + (noites == 1 ? " noite" : " noites"),
+                    "precoUnitario", PRECO_ADICIONAL_CAFE,
+                    "quantidade", (int) (pessoas * noites),
+                    "valor", valor));
+        }
+        return lista;
     }
 
     public BigDecimal totalConsumos() {
@@ -246,6 +335,22 @@ public class Reserva {
     public void setPontosUsados(long pontosUsados) { this.pontosUsados = pontosUsados; }
     public BigDecimal getValorPago() { return valorPago; }
     public void setValorPago(BigDecimal valorPago) { this.valorPago = valorPago; }
+    public int getHospedes() { return hospedes == null ? 2 : hospedes; }
+    public void setHospedes(int hospedes) { this.hospedes = hospedes; }
+    public boolean isAdicionalSpa() { return Boolean.TRUE.equals(adicionalSpa); }
+    public void setAdicionalSpa(boolean adicionalSpa) { this.adicionalSpa = adicionalSpa; }
+    public boolean isAdicionalTransfer() { return Boolean.TRUE.equals(adicionalTransfer); }
+    public void setAdicionalTransfer(boolean adicionalTransfer) { this.adicionalTransfer = adicionalTransfer; }
+    public boolean isAdicionalCafe() { return Boolean.TRUE.equals(adicionalCafe); }
+    public void setAdicionalCafe(boolean adicionalCafe) { this.adicionalCafe = adicionalCafe; }
+    public BigDecimal getDiferencaPendente() { return diferencaPendente; }
+    public void setDiferencaPendente(BigDecimal diferencaPendente) { this.diferencaPendente = diferencaPendente; }
+    public BigDecimal getCreditoAlteracao() { return creditoAlteracao; }
+    public void setCreditoAlteracao(BigDecimal creditoAlteracao) { this.creditoAlteracao = creditoAlteracao; }
+    public String getPixDiferencaCopiaCola() { return pixDiferencaCopiaCola; }
+    public void setPixDiferencaCopiaCola(String pixDiferencaCopiaCola) { this.pixDiferencaCopiaCola = pixDiferencaCopiaCola; }
+    public Instant getPixDiferencaExpiraEm() { return pixDiferencaExpiraEm; }
+    public void setPixDiferencaExpiraEm(Instant pixDiferencaExpiraEm) { this.pixDiferencaExpiraEm = pixDiferencaExpiraEm; }
     public boolean isCheckinFeito() { return checkinFeito; }
     public void setCheckinFeito(boolean checkinFeito) { this.checkinFeito = checkinFeito; }
     public Instant getCheckinFeitoEm() { return checkinFeitoEm; }

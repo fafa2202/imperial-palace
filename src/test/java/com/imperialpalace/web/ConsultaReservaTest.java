@@ -1,0 +1,186 @@
+package com.imperialpalace.web;
+
+import java.time.LocalDate;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * História 3a/3b/3c no HTTP: consulta pública por código + e-mail (sem
+ * login), alteração de datas logada e cancelamento de reserva paga —
+ * com o bloqueio de autoatendimento depois do check-in.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+class ConsultaReservaTest {
+
+    @Autowired
+    private MockMvc mock;
+
+    private static final String HOSPEDE = "cliente@imperialpalace.com";
+    private static final String SENHA_DEMO = "imperial123";
+    private static final String CARTAO_TESTE = "4111111111111111";
+
+    private String login(String usuario) throws Exception {
+        MvcResult r = mock.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"usuario\":\"" + usuario + "\",\"senha\":\"" + SENHA_DEMO + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return com.jayway.jsonpath.JsonPath.read(r.getResponse().getContentAsString(), "$.token");
+    }
+
+    private String criarReserva(String token, int quarto, LocalDate ci, LocalDate co) throws Exception {
+        MvcResult r = mock.perform(post("/api/reservas")
+                        .header("X-Auth-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quartoNumero\":" + quarto + ",\"hospedeNome\":\"Teste Hospede\","
+                                + "\"checkin\":\"" + ci + "\",\"checkout\":\"" + co + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return com.jayway.jsonpath.JsonPath.read(r.getResponse().getContentAsString(), "$.id");
+    }
+
+    private void pagar(String token, String reservaId) throws Exception {
+        mock.perform(post("/api/reservas/" + reservaId + "/pagamento-cartao")
+                        .header("X-Auth-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"numeroCartao\":\"" + CARTAO_TESTE + "\",\"parcelas\":1}"))
+                .andExpect(status().isOk());
+    }
+
+    private void checkinOnline(String token, String reservaId) throws Exception {
+        mock.perform(post("/api/reservas/" + reservaId + "/checkin-online")
+                        .header("X-Auth-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nomeCompleto\":\"Teste Hospede\",\"documento\":\"11144477735\","
+                                + "\"documentoTipo\":\"CPF\",\"dataNascimento\":null,\"telefone\":\"\","
+                                + "\"endereco\":\"\",\"acompanhantes\":[],\"horaChegadaPrevista\":\"14:00\","
+                                + "\"pedidosEspeciais\":\"\",\"aceitouTermos\":true}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void consultar_codigoEEmailCertos_mostraReserva_semLogin() throws Exception {
+        String token = login(HOSPEDE);
+        LocalDate ci = LocalDate.now().plusDays(45);
+        LocalDate co = LocalDate.now().plusDays(47);
+        String id = criarReserva(token, 406, ci, co);
+        mock.perform(get("/api/reservas/consultar")
+                        .param("codigo", id)
+                        .param("email", HOSPEDE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.quartoNumero").value(406))
+                .andExpect(jsonPath("$.status").value("TRAVADA"));
+    }
+
+    @Test
+    void consultar_emailErrado_ouCodigoErrado_mesmo404() throws Exception {
+        String token = login(HOSPEDE);
+        LocalDate ci = LocalDate.now().plusDays(45);
+        LocalDate co = LocalDate.now().plusDays(47);
+        String id = criarReserva(token, 407, ci, co);
+        String erroEmail = mock.perform(get("/api/reservas/consultar")
+                        .param("codigo", id)
+                        .param("email", "outro@email.com"))
+                .andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        String erroCodigo = mock.perform(get("/api/reservas/consultar")
+                        .param("codigo", "xxxxxx")
+                        .param("email", HOSPEDE))
+                .andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(erroEmail, erroCodigo,
+                "código errado e e-mail errado devolvem o mesmo 404, sem revelar qual falhou");
+    }
+
+    @Test
+    void consultar_cancelarSemLogin_funcionaComProva() throws Exception {
+        String token = login(HOSPEDE);
+        LocalDate ci = LocalDate.now().plusDays(45);
+        LocalDate co = LocalDate.now().plusDays(47);
+        String id = criarReserva(token, 408, ci, co);
+        mock.perform(post("/api/reservas/consultar/cancelar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigo\":\"" + id + "\",\"email\":\"" + HOSPEDE + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELADA"));
+    }
+
+    @Test
+    void consultar_cancelarComEmailErrado_404() throws Exception {
+        String token = login(HOSPEDE);
+        LocalDate ci = LocalDate.now().plusDays(45);
+        LocalDate co = LocalDate.now().plusDays(47);
+        String id = criarReserva(token, 301, ci, co);
+        mock.perform(post("/api/reservas/consultar/cancelar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigo\":\"" + id + "\",\"email\":\"outro@email.com\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void alterarDatas_logado_mudaDatasERecalculaTotal() throws Exception {
+        String token = login(HOSPEDE);
+        LocalDate ci = LocalDate.now().plusDays(45);
+        LocalDate co = LocalDate.now().plusDays(47);
+        String id = criarReserva(token, 302, ci, co);
+        pagar(token, id);
+        LocalDate novaCo = co.plusDays(1);
+        mock.perform(post("/api/reservas/" + id + "/alterar-datas")
+                        .header("X-Auth-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"checkin\":\"" + ci + "\",\"checkout\":\"" + novaCo + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conflito").value(false))
+                // 3 noites: 2340 + 234 = 2574; diferença 858 a pagar.
+                .andExpect(jsonPath("$.novoTotal").value(2574.00))
+                .andExpect(jsonPath("$.diferenca").value(858.00))
+                .andExpect(jsonPath("$.reserva.checkout").value(novaCo.toString()))
+                .andExpect(jsonPath("$.reserva.diferencaPendente").value(858.00));
+    }
+
+    @Test
+    void cancelarPaga_logado_antesDoCheckin_funciona() throws Exception {
+        String token = login(HOSPEDE);
+        LocalDate ci = LocalDate.now().plusDays(45);
+        LocalDate co = LocalDate.now().plusDays(47);
+        String id = criarReserva(token, 303, ci, co);
+        pagar(token, id);
+        mock.perform(post("/api/reservas/" + id + "/cancelar")
+                        .header("X-Auth-Token", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELADA"));
+        // O quarto fica livre na hora: outra reserva nas mesmas datas passa.
+        criarReserva(token, 303, ci, co);
+    }
+
+    @Test
+    void cancelarPaga_logado_aposCheckin_bloqueiaParaHospedeELiberaParaRecepcao() throws Exception {
+        String token = login(HOSPEDE);
+        LocalDate ci = LocalDate.now().plusDays(45);
+        LocalDate co = LocalDate.now().plusDays(47);
+        String id = criarReserva(token, 304, ci, co);
+        pagar(token, id);
+        checkinOnline(token, id);
+        mock.perform(post("/api/reservas/" + id + "/cancelar")
+                        .header("X-Auth-Token", token))
+                .andExpect(status().isConflict());
+        String tokenRecepcao = login("recepcionista@imperialpalace.com");
+        mock.perform(post("/api/reservas/" + id + "/cancelar")
+                        .header("X-Auth-Token", tokenRecepcao))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELADA"));
+    }
+}

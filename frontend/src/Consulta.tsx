@@ -1,0 +1,209 @@
+import { useState } from 'react';
+import {
+  BRL, alterarDatasConsulta, cancelarConsulta, consultarReserva,
+  type Reserva,
+} from './api';
+import { Modal, Campo } from './components';
+import type { Lang } from './i18n';
+import { t } from './i18n';
+
+// ============================ CONSULTAR RESERVA (sem login) ============================
+// História 3a: código + e-mail juntos são a prova. O servidor devolve o
+// mesmo 404 para código errado ou e-mail errado, sem revelar qual falhou.
+export function ConsultarReservaModal({
+  lang, onFechar, notify, onAbrirLogin,
+}: {
+  lang: Lang;
+  onFechar: () => void;
+  notify: (m: string) => void;
+  /** Abre a tela de login (pagar continua exigindo login). */
+  onAbrirLogin: () => void;
+}) {
+  const [codigo, setCodigo] = useState('');
+  const [email, setEmail] = useState('');
+  const [reserva, setReserva] = useState<Reserva | null>(null);
+  const [erro, setErro] = useState('');
+  const [msg, setMsg] = useState('');
+  const [carregando, setCarregando] = useState(false);
+  const [alterando, setAlterando] = useState(false);
+  const [novaCi, setNovaCi] = useState('');
+  const [novaCo, setNovaCo] = useState('');
+
+  const statusLabel: Record<string, string> = {
+    TRAVADA: 'Travada (aguardando pagamento)', AGUARDANDO_PIX: 'Aguardando PIX',
+    PAGA: 'Paga', CHECKIN_BLOQUEADO: 'Check-in bloqueado', CANCELADA: 'Cancelada', CONCLUIDA: 'Concluída',
+  };
+
+  async function consultar(e?: React.FormEvent) {
+    e?.preventDefault();
+    setErro('');
+    setMsg('');
+    if (!codigo.trim() || !email.trim()) {
+      setErro(t(lang, 'reservaNaoEncontrada'));
+      return;
+    }
+    setCarregando(true);
+    try {
+      const r = await consultarReserva(codigo.trim(), email.trim());
+      setReserva(r);
+      setNovaCi(r.checkin);
+      setNovaCo(r.checkout);
+    } catch (err) {
+      setReserva(null);
+      setErro(err instanceof Error ? err.message : t(lang, 'reservaNaoEncontrada'));
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function cancelar() {
+    if (!reserva) return;
+    if (!window.confirm(t(lang, 'cancelarReservaConfirmar'))) return;
+    try {
+      const r = await cancelarConsulta(reserva.id, email.trim());
+      setReserva(r);
+      notify('Reserva cancelada — o quarto ficou livre na hora.');
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não consegui cancelar a reserva.');
+    }
+  }
+
+  async function mudarDatas(aceitarTrocaPara?: number | null) {
+    if (!reserva) return;
+    setErro('');
+    setMsg('');
+    try {
+      const res = await alterarDatasConsulta(reserva.id, email.trim(), novaCi, novaCo, aceitarTrocaPara ?? null);
+      if (res.conflito) {
+        const aceitar = res.quartoSugerido
+          ? window.confirm(`${res.mensagem} ${t(lang, 'aceitarTrocaQuarto').replace('{n}', String(res.quartoSugerido))}`)
+          : false;
+        if (aceitar && res.quartoSugerido) {
+          const r2 = await alterarDatasConsulta(reserva.id, email.trim(), novaCi, novaCo, res.quartoSugerido);
+          setReserva(r2.reserva);
+          setMsg(r2.mensagem);
+          setAlterando(false);
+        } else {
+          setMsg(res.mensagem);
+        }
+        return;
+      }
+      setReserva(res.reserva);
+      setMsg(res.mensagem);
+      setAlterando(false);
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não consegui alterar as datas.');
+    }
+  }
+
+  return (
+    <Modal onFechar={onFechar} titulo={t(lang, 'consultarReserva')} grande>
+      <p className="muted">{t(lang, 'consultarReservaSub')}</p>
+      <form onSubmit={consultar} style={{ marginTop: '.8rem' }}>
+        <div className="campo-row">
+          <Campo label={t(lang, 'codigoReserva')}>
+            <input value={codigo} onChange={(e) => setCodigo(e.target.value)} placeholder="Ex.: a1b2c3d4" required />
+          </Campo>
+          <Campo label={t(lang, 'email')}>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="voce@email.com" required />
+          </Campo>
+        </div>
+        <button className="btn btn-gold" type="submit" disabled={carregando}>
+          {t(lang, 'consultar')}
+        </button>
+      </form>
+      {erro && <p className="msg erro" style={{ marginTop: '.6rem' }}>{erro}</p>}
+
+      {reserva && (
+        <div className="card" style={{ marginTop: '1rem' }}>
+          <h3 style={{ fontSize: '1.3rem' }}>Quarto {reserva.quartoNumero} · {reserva.hospedeNome}</h3>
+          <p className="muted">
+            {reserva.checkin} → {reserva.checkout} · {reserva.diarias} noite(s) · Código {reserva.id}
+          </p>
+          <p>
+            <span className={`badge ${reserva.status === 'PAGA' ? 'pago' : reserva.status === 'CANCELADA' ? 'devendo' : 'aguardando'}`}>
+              {statusLabel[reserva.status] ?? reserva.status}
+            </span>{' '}
+            {reserva.chaveDigital ? <span className="badge info">Chave {reserva.chaveDigital}</span> : null}{' '}
+            {reserva.checkinFeito ? <span className="badge pago">Check-in feito</span> : null}
+          </p>
+          {(reserva.adicionais ?? []).length > 0 && (
+            <p style={{ marginTop: '.4rem' }}>
+              {reserva.adicionais.map((a) => (
+                <span key={a.codigo} style={{ display: 'block' }}>
+                  {a.descricao} — <strong>{BRL(a.valor)}</strong>
+                </span>
+              ))}
+            </p>
+          )}
+          <p style={{ marginTop: '.4rem' }}>
+            Total: <strong>{BRL(reserva.totalGeral)}</strong> · Saldo: <strong>{BRL(reserva.saldoRestante)}</strong>
+          </p>
+          {reserva.diferencaPendente > 0 && (
+            <p style={{ marginTop: '.3rem' }}>
+              {t(lang, 'diferencaPagar')}: <strong>{BRL(reserva.diferencaPendente)}</strong>
+            </p>
+          )}
+          {reserva.creditoAlteracao > 0 && (
+            <p style={{ marginTop: '.3rem' }}>
+              {t(lang, 'creditoAlteracao')}: <strong>− {BRL(reserva.creditoAlteracao)}</strong>
+            </p>
+          )}
+          <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap', marginTop: '.8rem' }}>
+            {(reserva.status === 'TRAVADA' || reserva.status === 'AGUARDANDO_PIX') && (
+              <button
+                className="btn btn-gold btn-sm"
+                onClick={() => { notify(t(lang, 'pagarLogin')); onAbrirLogin(); }}
+              >
+                {t(lang, 'pagar')}
+              </button>
+            )}
+            {reserva.status === 'PAGA' && !reserva.checkinFeito && (
+              <>
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() => { setAlterando(!alterando); setMsg(''); }}
+                >
+                  {t(lang, 'alterarDatas')}
+                </button>
+                <button className="btn btn-outline btn-sm" onClick={() => void cancelar()}>
+                  {t(lang, 'cancelar')} reserva
+                </button>
+              </>
+            )}
+            {reserva.status === 'PAGA' && reserva.diferencaPendente > 0 && (
+              <button
+                className="btn btn-gold btn-sm"
+                onClick={() => { notify(t(lang, 'pagarLogin')); onAbrirLogin(); }}
+              >
+                {t(lang, 'pagarDiferenca')} ({BRL(reserva.diferencaPendente)})
+              </button>
+            )}
+            {reserva.status === 'PAGA' && reserva.checkinFeito && !reserva.checkoutFeito && (
+              <p className="muted" style={{ fontSize: '.85rem' }}>{t(lang, 'cancelarAposCheckin')}</p>
+            )}
+          </div>
+          {alterando && (
+            <div style={{ marginTop: '.8rem', borderTop: '1px solid var(--borda, #e5e5e5)', paddingTop: '.8rem' }}>
+              <div className="campo-row">
+                <Campo label={t(lang, 'checkin')}>
+                  <input type="date" value={novaCi} onChange={(e) => setNovaCi(e.target.value)} />
+                </Campo>
+                <Campo label={t(lang, 'checkout')}>
+                  <input type="date" value={novaCo} onChange={(e) => setNovaCo(e.target.value)} />
+                </Campo>
+              </div>
+              <button className="btn btn-gold btn-sm" onClick={() => void mudarDatas()}>
+                {t(lang, 'aplicarNovasDatas')}
+              </button>{' '}
+              <button className="btn btn-outline btn-sm" onClick={() => setAlterando(false)}>
+                {t(lang, 'cancelar')}
+              </button>
+            </div>
+          )}
+          {msg && <p className="msg" style={{ marginTop: '.6rem' }}>{msg}</p>}
+        </div>
+      )}
+    </Modal>
+  );
+}

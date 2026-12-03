@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
-  BRL, cancelarReserva, ficarMaisDias, getClube, getConta, getExtrato, listarCartoes,
+  BRL, alterarDatas, cancelarReserva, ficarMaisDias, getClube, getConta, getExtrato, listarCartoes,
   listarFrigobar, minhasReservas, pedirNoQuarto, removerCartao, removerConsumo, salvarCartao,
   salvarPreferencias, trocarPlano,
   type CartaoSalvo, type Clube, type Conta, type Extrato, type Reserva, type Sessao,
 } from './api';
+import { PagamentoModal } from './Booking';
 import { Modal, Campo, PREFS_OPCOES, jsonParaPrefs, prefsParaJson } from './components';
 import { FRIGOBAR_FALLBACK, PLANOS } from './data';
 import type { Lang } from './i18n';
@@ -38,6 +39,8 @@ export function StayModal({
   const [reservaSel, setReservaSel] = useState<string>('');
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  /** Reserva com diferença pendente (alteração de datas) — abre o pagamento da diferença. */
+  const [pagamentoDiferenca, setPagamentoDiferenca] = useState<Reserva | null>(null);
 
   const recarregar = () => {
     setCarregando(true);
@@ -85,6 +88,7 @@ export function StayModal({
         <ReservasTab
           lang={lang} reservas={reservas} onCheckin={onCheckin} onCheckout={onCheckout}
           onRecarregar={recarregar} notify={notify}
+          onPagarDiferenca={(r) => setPagamentoDiferenca(r)}
         />
       )}
       {aba === 'extrato' && reserva && (
@@ -100,13 +104,23 @@ export function StayModal({
       {aba !== 'reservas' && !reserva && !carregando && (
         <p className="muted">{t(lang, 'semReserva')}</p>
       )}
+      {pagamentoDiferenca && (
+        <PagamentoModal
+          lang={lang} sessao={sessao} reserva={pagamentoDiferenca} modoDiferenca
+          onFechar={() => setPagamentoDiferenca(null)}
+          notify={notify}
+          onPago={() => { setPagamentoDiferenca(null); notify('Diferença paga.'); recarregar(); }}
+          onCancelar={() => setPagamentoDiferenca(null)}
+          onAbrirLogin={onAbrirLogin}
+        />
+      )}
     </Modal>
   );
 }
 
 // ---------------- Reservas ----------------
 function ReservasTab({
-  lang, reservas, onCheckin, onCheckout, onRecarregar, notify,
+  lang, reservas, onCheckin, onCheckout, onRecarregar, notify, onPagarDiferenca,
 }: {
   lang: Lang;
   reservas: Reserva[];
@@ -114,8 +128,12 @@ function ReservasTab({
   onCheckout: (r: Reserva) => void;
   onRecarregar: () => void;
   notify: (m: string) => void;
+  onPagarDiferenca: (r: Reserva) => void;
 }) {
   const [msg, setMsg] = useState('');
+  const [alterandoId, setAlterandoId] = useState<string | null>(null);
+  const [novaCi, setNovaCi] = useState('');
+  const [novaCo, setNovaCo] = useState('');
   if (reservas.length === 0) return <p className="muted">{t(lang, 'semReserva')}</p>;
   const statusBadge = (s: string) =>
     s === 'PAGA' ? 'pago' : s === 'CHECKIN_BLOQUEADO' ? 'devendo' : s === 'CANCELADA' ? 'devendo' : 'aguardando';
@@ -145,6 +163,41 @@ function ReservasTab({
       setMsg(e instanceof Error ? e.message : 'Não consegui estender a estadia.');
     }
   }
+  async function mudarDatas(r: Reserva, aceitarTrocaPara?: number | null) {
+    setMsg('');
+    try {
+      const res = await alterarDatas(r.id, novaCi, novaCo, aceitarTrocaPara ?? null);
+      if (res.conflito) {
+        const aceitar = res.quartoSugerido
+          ? window.confirm(`${res.mensagem} ${t(lang, 'aceitarTrocaQuarto').replace('{n}', String(res.quartoSugerido))}`)
+          : false;
+        if (aceitar && res.quartoSugerido) {
+          const r2 = await alterarDatas(r.id, novaCi, novaCo, res.quartoSugerido);
+          setMsg(r2.mensagem);
+          setAlterandoId(null);
+          onRecarregar();
+        } else {
+          setMsg(res.mensagem);
+        }
+        return;
+      }
+      setMsg(res.mensagem);
+      setAlterandoId(null);
+      onRecarregar();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'Não consegui alterar as datas.');
+    }
+  }
+  async function cancelar(r: Reserva) {
+    if (!window.confirm(t(lang, 'cancelarReservaConfirmar'))) return;
+    try {
+      await cancelarReserva(r.id);
+      notify('Reserva cancelada — o quarto ficou livre na hora.');
+      onRecarregar();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'Não consegui cancelar a reserva.');
+    }
+  }
   return (
     <div>
       {reservas.map((r) => (
@@ -160,10 +213,29 @@ function ReservasTab({
                 {r.chaveDigital ? <span className="badge info">Chave {r.chaveDigital}</span> : null}{' '}
                 {r.checkinFeito ? <span className="badge pago">Check-in feito</span> : null}
               </p>
+              {(r.adicionais ?? []).length > 0 && (
+                <p style={{ marginTop: '.4rem' }}>
+                  {r.adicionais.map((a) => (
+                    <span key={a.codigo} style={{ display: 'block' }}>
+                      {a.descricao} — <strong>{BRL(a.valor)}</strong>
+                    </span>
+                  ))}
+                </p>
+              )}
               <p style={{ marginTop: '.4rem' }}>
                 Total: <strong>{BRL(r.totalGeral)}</strong> · Saldo: <strong>{BRL(r.saldoRestante)}</strong>
                 {r.motivoBloqueio ? <span className="msg erro"> · {r.motivoBloqueio}</span> : null}
               </p>
+              {r.diferencaPendente > 0 && (
+                <p style={{ marginTop: '.3rem' }}>
+                  {t(lang, 'diferencaPagar')}: <strong>{BRL(r.diferencaPendente)}</strong>
+                </p>
+              )}
+              {r.creditoAlteracao > 0 && (
+                <p style={{ marginTop: '.3rem' }}>
+                  {t(lang, 'creditoAlteracao')}: <strong>− {BRL(r.creditoAlteracao)}</strong>
+                </p>
+              )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '.45rem', minWidth: 190 }}>
               {r.status === 'PAGA' && !r.checkinFeito && (
@@ -181,20 +253,57 @@ function ReservasTab({
                   {t(lang, 'ficarMaisDias')} (+2)
                 </button>
               )}
-              {(r.status === 'TRAVADA' || r.status === 'AGUARDANDO_PIX') && (
+              {r.status === 'PAGA' && !r.checkinFeito && (
                 <button
                   className="btn btn-outline btn-sm"
-                  onClick={async () => {
-                    await cancelarReserva(r.id);
-                    notify('Reserva cancelada.');
-                    onRecarregar();
+                  onClick={() => {
+                    setAlterandoId(alterandoId === r.id ? null : r.id);
+                    setNovaCi(r.checkin);
+                    setNovaCo(r.checkout);
+                    setMsg('');
                   }}
                 >
+                  {t(lang, 'alterarDatas')}
+                </button>
+              )}
+              {r.status === 'PAGA' && (r.diferencaPendente ?? 0) > 0 && (
+                <button className="btn btn-gold btn-sm" onClick={() => onPagarDiferenca(r)}>
+                  {t(lang, 'pagarDiferenca')} ({BRL(r.diferencaPendente)})
+                </button>
+              )}
+              {(r.status === 'TRAVADA' || r.status === 'AGUARDANDO_PIX') && (
+                <button className="btn btn-outline btn-sm" onClick={() => void cancelar(r)}>
                   {t(lang, 'cancelar')} reserva
                 </button>
               )}
+              {r.status === 'PAGA' && !r.checkinFeito && (
+                <button className="btn btn-outline btn-sm" onClick={() => void cancelar(r)}>
+                  {t(lang, 'cancelar')} reserva
+                </button>
+              )}
+              {r.status === 'PAGA' && r.checkinFeito && !r.checkoutFeito && (
+                <p className="muted" style={{ fontSize: '.85rem' }}>{t(lang, 'cancelarAposCheckin')}</p>
+              )}
             </div>
           </div>
+          {alterandoId === r.id && (
+            <div style={{ marginTop: '.8rem', borderTop: '1px solid var(--borda, #e5e5e5)', paddingTop: '.8rem' }}>
+              <div className="campo-row">
+                <Campo label={t(lang, 'checkin')}>
+                  <input type="date" value={novaCi} onChange={(e) => setNovaCi(e.target.value)} />
+                </Campo>
+                <Campo label={t(lang, 'checkout')}>
+                  <input type="date" value={novaCo} onChange={(e) => setNovaCo(e.target.value)} />
+                </Campo>
+              </div>
+              <button className="btn btn-gold btn-sm" onClick={() => void mudarDatas(r)}>
+                {t(lang, 'aplicarNovasDatas')}
+              </button>{' '}
+              <button className="btn btn-outline btn-sm" onClick={() => setAlterandoId(null)}>
+                {t(lang, 'cancelar')}
+              </button>
+            </div>
+          )}
         </div>
       ))}
       {msg && <p className="msg">{msg}</p>}
@@ -258,8 +367,23 @@ function ExtratoTab({
         <strong>{extrato.hospede}</strong> · Quarto {extrato.quarto} ·{' '}
         {extrato.chaveLiberada && extrato.chaveDigital ? `Chave digital: ${extrato.chaveDigital}` : 'Chave liberada às 11h'}
       </p>
+      {(extrato.adicionais ?? []).length > 0 && (
+        <div style={{ marginTop: '.6rem' }}>
+          {extrato.adicionais.map((a) => (
+            <div className="extrato-linha" key={a.codigo}>
+              <div className="desc">
+                {a.descricao}
+                <small>
+                  {BRL(a.precoUnitario)} / un. × {a.quantidade}
+                </small>
+              </div>
+              <span className="total-linha">{BRL(a.valor)}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div style={{ marginTop: '.6rem' }}>
-        {extrato.consumos.length === 0 && <p className="muted">Nenhum consumo ainda.</p>}
+        {extrato.consumos.length === 0 && (extrato.adicionais ?? []).length === 0 && <p className="muted">Nenhum consumo ainda.</p>}
         {extrato.consumos.map((c, i) => (
           <div className="extrato-linha" key={i}>
             <div className="desc">
@@ -286,8 +410,11 @@ function ExtratoTab({
           <tr><td>{t(lang, 'diarias')}</td><td>{BRL(extrato.totalDiarias)}</td></tr>
           {extrato.descontoPlano > 0 && <tr><td>{t(lang, 'descontoPlano')}</td><td>− {BRL(extrato.descontoPlano)}</td></tr>}
           {extrato.descontoPontos > 0 && <tr><td>{t(lang, 'descontoPontos')}</td><td>− {BRL(extrato.descontoPontos)}</td></tr>}
+          {(extrato.totalAdicionais ?? 0) > 0 && <tr><td>{t(lang, 'adicionais')}</td><td>{BRL(extrato.totalAdicionais)}</td></tr>}
           <tr><td>Consumos</td><td>{BRL(extrato.totalConsumos)}</td></tr>
           <tr><td>{t(lang, 'taxaServico')}</td><td>{BRL(extrato.taxaServico)}</td></tr>
+          {(extrato.creditoAlteracao ?? 0) > 0 && <tr><td>{t(lang, 'creditoAlteracao')}</td><td>− {BRL(extrato.creditoAlteracao)}</td></tr>}
+          {(extrato.diferencaPendente ?? 0) > 0 && <tr><td>{t(lang, 'diferencaPagar')}</td><td>{BRL(extrato.diferencaPendente)}</td></tr>}
           <tr><td>{t(lang, 'valorPago')}</td><td>{BRL(extrato.valorPago)}</td></tr>
           <tr><td>{t(lang, 'saldoRestante')}</td><td>{BRL(extrato.saldoRestante)}</td></tr>
           <tr><td><strong>{t(lang, 'totalEstadia')}</strong></td><td><strong>{BRL(extrato.totalGeral)}</strong></td></tr>

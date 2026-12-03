@@ -1111,6 +1111,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
             f.quarto as number, f.nome.trim(), f.checkin, f.checkout,
             sessao?.plano || null, 0,
             f.documento || null, f.documento ? f.documentoTipo : null,
+            { hospedes: f.pessoas ?? 2 },
           );
           const pontos = r.previaPontos && r.previaPontos > 0 ? r.previaPontos : f.pontos;
           const nf = { ...f, etapa: 'aguardandoPagamento' as const, reserva: r, pontos };

@@ -11,7 +11,7 @@ import { t } from './i18n';
 
 // ============================ RESERVA + PAGAMENTO ============================
 export function BookingModal({
-  lang, sessao, mapa, quartoInicial, checkin, checkout, nomeInicial, reservaPronta, abaPagamentoInicial, onFechar, onAbrirMapa, notify, onReservaPaga, onAbrirLogin,
+  lang, sessao, mapa, quartoInicial, checkin, checkout, nomeInicial, hospedesInicial, reservaPronta, abaPagamentoInicial, onFechar, onAbrirMapa, notify, onReservaPaga, onAbrirLogin,
 }: {
   lang: Lang;
   sessao: Sessao | null;
@@ -21,6 +21,8 @@ export function BookingModal({
   checkout: string;
   /** Nome já informado (ex.: na conversa com a assistente). */
   nomeInicial?: string;
+  /** Hóspedes da barra de busca (padrão 2); o café é por pessoa, por diária. */
+  hospedesInicial?: number;
   /** Reserva já travada (ex.: pela assistente): abre direto no pagamento. */
   reservaPronta?: Reserva | null;
   abaPagamentoInicial?: 'resumo' | 'cartao' | 'pix';
@@ -36,6 +38,11 @@ export function BookingModal({
   const [ci, setCi] = useState(checkin);
   const [co, setCo] = useState(checkout);
   const [nome, setNome] = useState(nomeInicial ?? sessao?.nome ?? '');
+  const [hospedes, setHospedes] = useState(Math.max(1, hospedesInicial ?? 2));
+  // Adicionais (história 2): só os 3 itens do quadro, preço no servidor.
+  const [addSpa, setAddSpa] = useState(false);
+  const [addTransfer, setAddTransfer] = useState(false);
+  const [addCafe, setAddCafe] = useState(false);
   const [pontosUsar, setPontosUsar] = useState(0);
   const [pontosDisp, setPontosDisp] = useState(0);
   const [erro, setErro] = useState('');
@@ -51,11 +58,15 @@ export function BookingModal({
 
   // Totais da estadia (mesma conta do cartão de detalhe do mapa: diárias
   // + 10% de taxa de serviço; desconto de plano/pontos é aplicado pelo
-  // servidor ao travar e aparece no pagamento).
+  // servidor ao travar e aparece no pagamento). A taxa NÃO incide sobre
+  // os adicionais; o café é R$ 45 por pessoa, por diária.
   const noites = Math.max(1, Math.round((new Date(co).getTime() - new Date(ci).getTime()) / 86400000));
   const totalDiarias = quarto ? quarto.diaria * noites : 0;
   const taxa = totalDiarias * 0.1;
-  const total = totalDiarias + taxa;
+  const hosp = Math.min(Math.max(1, hospedes), quarto?.capacidade ?? hospedes);
+  const valorCafe = addCafe ? 45 * hosp * noites : 0;
+  const valorAdicionais = (addSpa ? 150 : 0) + (addTransfer ? 180 : 0) + valorCafe;
+  const total = totalDiarias + taxa + valorAdicionais;
 
   function irParaMapa() {
     if (onAbrirMapa) onAbrirMapa();
@@ -75,6 +86,8 @@ export function BookingModal({
         quartoSel, nome.trim(), ci, co,
         sessao?.plano || null,
         pontosUsar > 0 ? pontosUsar : 0,
+        null, null,
+        { hospedes: hosp, adicionalSpa: addSpa, adicionalTransfer: addTransfer, adicionalCafe: addCafe },
       );
       setReserva(r);
       setEtapa('pagamento');
@@ -175,9 +188,36 @@ export function BookingModal({
           />
         </Campo>
       ) : null}
+      <Campo label={t(lang, 'hospedes')}>
+        <select value={hosp} onChange={(e) => setHospedes(+e.target.value)}>
+          {Array.from({ length: quarto.capacidade }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={n}>{n} {n === 1 ? t(lang, 'adulto') : t(lang, 'adultos')}</option>
+          ))}
+        </select>
+      </Campo>
+      <div>
+        <h3 style={{ fontSize: '1.15rem', margin: '.6rem 0 .3rem' }}>{t(lang, 'adicionais')}</h3>
+        <div className="check-list">
+          <label>
+            <input type="checkbox" checked={addSpa} onChange={(e) => setAddSpa(e.target.checked)} />
+            {t(lang, 'adicionalSpa')} — {BRL(150)} {t(lang, 'porEstadia')}
+          </label>
+          <label>
+            <input type="checkbox" checked={addTransfer} onChange={(e) => setAddTransfer(e.target.checked)} />
+            {t(lang, 'adicionalTransfer')} — {BRL(180)} {t(lang, 'porEstadia')}
+          </label>
+          <label>
+            <input type="checkbox" checked={addCafe} onChange={(e) => setAddCafe(e.target.checked)} />
+            {t(lang, 'adicionalCafe')} — {BRL(45)} {t(lang, 'porPessoaNoite')}
+          </label>
+        </div>
+      </div>
       <div className="totais">
         <div><span>{t(lang, 'diariaX').replace('{n}', String(noites)).replace('(s)', noites === 1 ? '' : 's')}</span><b>{BRL(totalDiarias)}</b></div>
         <div><span>{t(lang, 'taxaServico')} (10%)</span><b>{BRL(taxa)}</b></div>
+        {addSpa && <div><span>{t(lang, 'adicionalSpa')}</span><b>{BRL(150)}</b></div>}
+        {addTransfer && <div><span>{t(lang, 'adicionalTransfer')}</span><b>{BRL(180)}</b></div>}
+        {addCafe && <div><span>{t(lang, 'adicionalCafe')} × {hosp} {hosp === 1 ? t(lang, 'adulto') : t(lang, 'adultos')} × {noites} {noites === 1 ? 'noite' : 'noites'}</span><b>{BRL(valorCafe)}</b></div>}
         <div className="total"><span>{t(lang, 'totalEstadiaMapa')}</span><b>{BRL(total)}</b></div>
       </div>
       <p className="muted">
@@ -317,13 +357,18 @@ function CartaoPreview({
 }
 
 // ============================ PAGAMENTO (3 abas) ============================
-function PagamentoModal({
-  lang, sessao, reserva, abaInicial, onFechar, notify, onPago, onCancelar, onAbrirLogin,
+/** Pagamento da reserva — ou só da diferença (modoDiferenca), quando a
+ *  alteração de datas deixou a estadia mais cara. Nesse modo o "Cancelar
+ *  reserva" não aparece: a reserva continua paga. */
+export function PagamentoModal({
+  lang, sessao, reserva, abaInicial, modoDiferenca, onFechar, notify, onPago, onCancelar, onAbrirLogin,
 }: {
   lang: Lang;
   sessao: Sessao | null;
   reserva: Reserva;
   abaInicial?: 'resumo' | 'cartao' | 'pix';
+  /** Cobra só a diferença pendente (reserva já PAGA), não o total. */
+  modoDiferenca?: boolean;
   onFechar: () => void;
   notify: (m: string) => void;
   onPago: (r: Reserva) => void;
@@ -352,15 +397,20 @@ function PagamentoModal({
     if (sessao) listarCartoes().then(setCartoes).catch(() => undefined);
   }, [sessao]);
 
+  // QR do PIX: no modo diferença, o código é o do PIX da diferença.
+  const codigoPix = modoDiferenca ? (pix?.pixDiferencaCopiaCola ?? '') : (pix?.pixCopiaCola ?? '');
+  const expiraPix = modoDiferenca ? (pix?.pixDiferencaExpiraEm ?? '') : (pix?.pixExpiraEm ?? '');
   useEffect(() => {
-    if (pix?.pixCopiaCola) {
-      QRCode.toDataURL(pix.pixCopiaCola, { width: 360, margin: 1 })
+    if (codigoPix) {
+      QRCode.toDataURL(codigoPix, { width: 360, margin: 1 })
         .then(setQr)
         .catch(() => setQr(''));
     }
-  }, [pix]);
+  }, [codigoPix]);
 
-  const total = reserva.totalAPagar;
+  // No modo diferença, cobra-se só a diferença pendente (a reserva já
+  // está paga); o servidor roteia para o pagamento da diferença.
+  const total = modoDiferenca ? (reserva.diferencaPendente || 0) : reserva.totalAPagar;
 
   async function pagarComCartao() {
     setErro('');
@@ -437,9 +487,9 @@ function PagamentoModal({
   }
 
   const copiarPix = async () => {
-    if (!pix?.pixCopiaCola) return;
+    if (!codigoPix) return;
     try {
-      await navigator.clipboard.writeText(pix.pixCopiaCola);
+      await navigator.clipboard.writeText(codigoPix);
       setCopiado(true);
       setTimeout(() => setCopiado(false), 2000);
     } catch {
@@ -474,11 +524,24 @@ function PagamentoModal({
         <div>
           <table className="tabela">
             <tbody>
-              <tr><td>{t(lang, 'diarias')} ({reserva.diarias} × {BRL(reserva.diaria)})</td><td>{BRL(reserva.totalDiarias)}</td></tr>
-              {reserva.descontoPlano > 0 && <tr><td>{t(lang, 'descontoPlano')}</td><td>− {BRL(reserva.descontoPlano)}</td></tr>}
-              {reserva.descontoPontos > 0 && <tr><td>{t(lang, 'descontoPontos')}</td><td>− {BRL(reserva.descontoPontos)}</td></tr>}
-              <tr><td>{t(lang, 'taxaServico')}</td><td>{BRL(reserva.taxaServico)}</td></tr>
-              <tr><td><strong>{t(lang, 'totalGeral')}</strong></td><td><strong>{BRL(total)}</strong></td></tr>
+              {modoDiferenca ? (
+                <>
+                  <tr><td>{t(lang, 'totalEstadia')}</td><td>{BRL(reserva.totalAPagar)}</td></tr>
+                  <tr><td>{t(lang, 'valorPago')}</td><td>{BRL(reserva.valorPago)}</td></tr>
+                  <tr><td><strong>{t(lang, 'diferencaPagar')}</strong></td><td><strong>{BRL(total)}</strong></td></tr>
+                </>
+              ) : (
+                <>
+                  <tr><td>{t(lang, 'diarias')} ({reserva.diarias} × {BRL(reserva.diaria)})</td><td>{BRL(reserva.totalDiarias)}</td></tr>
+                  {reserva.descontoPlano > 0 && <tr><td>{t(lang, 'descontoPlano')}</td><td>− {BRL(reserva.descontoPlano)}</td></tr>}
+                  {reserva.descontoPontos > 0 && <tr><td>{t(lang, 'descontoPontos')}</td><td>− {BRL(reserva.descontoPontos)}</td></tr>}
+                  <tr><td>{t(lang, 'taxaServico')}</td><td>{BRL(reserva.taxaServico)}</td></tr>
+                  {(reserva.adicionais ?? []).map((a) => (
+                    <tr key={a.codigo}><td>{a.descricao}</td><td>{BRL(a.valor)}</td></tr>
+                  ))}
+                  <tr><td><strong>{t(lang, 'totalGeral')}</strong></td><td><strong>{BRL(total)}</strong></td></tr>
+                </>
+              )}
               {parcelas > 1 && <tr><td>{t(lang, 'resumoParcelamento')}</td><td>{parcelas}x de {BRL(total / parcelas)} {t(lang, 'parcelaSemJuros')}</td></tr>}
               {reserva.previaPontos ? (
                 <tr><td>Clube Imperial</td><td>Você vai ganhar {reserva.previaPontos} pontos no check-in</td></tr>
@@ -619,12 +682,12 @@ function PagamentoModal({
           ) : (
             <div>
               <p style={{ marginTop: '1rem' }}>
-                {t(lang, 'expiraEm')} <Timer fimIso={pix.pixExpiraEm} />
+                {t(lang, 'expiraEm')} <Timer fimIso={expiraPix} />
               </p>
               <div className="pix-qr">
                 {qr ? <img src={qr} alt="QR Code PIX" /> : <p className="muted">Gerando QR Code…</p>}
                 <div style={{ flex: 1, minWidth: 220 }}>
-                  <div className="pix-box">{pix.pixCopiaCola}</div>
+                  <div className="pix-box">{codigoPix}</div>
                   <div className="linha">
                     <button className="btn btn-outline btn-sm" onClick={copiarPix}>
                       {copiado ? t(lang, 'copiado') : `${t(lang, 'copiar')} código`}
@@ -634,7 +697,7 @@ function PagamentoModal({
                     </button>
                   </div>
                   <p className="muted" style={{ marginTop: '.5rem' }}>
-                    Valor: {BRL(pix.totalAPagar)} · QR de demonstração — nenhum app de banco vai reconhecer este código.
+                    Valor: {BRL(modoDiferenca ? total : pix.totalAPagar)} · QR de demonstração — nenhum app de banco vai reconhecer este código.
                   </p>
                 </div>
               </div>
@@ -645,7 +708,11 @@ function PagamentoModal({
 
       {erro && <p className="msg erro">{erro}</p>}
       <p style={{ marginTop: '1rem' }}>
-        <a href="#" onClick={(e) => { e.preventDefault(); onCancelar(); }}>Cancelar reserva</a>
+        {modoDiferenca ? (
+          <a href="#" onClick={(e) => { e.preventDefault(); onFechar(); }}>{t(lang, 'fechar')}</a>
+        ) : (
+          <a href="#" onClick={(e) => { e.preventDefault(); onCancelar(); }}>Cancelar reserva</a>
+        )}
       </p>
     </Modal>
   );

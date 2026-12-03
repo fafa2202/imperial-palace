@@ -17,8 +17,11 @@ public class Alerta {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** Para quem: camareira, mensageiro, recepcao, governanta... */
+    /** Para quem: camareira, mensageiro, recepcao, spa, concierge... */
     private String para;
+
+    /** Reserva que gerou o alerta (ex.: adicional pago) — nulo nos demais. */
+    private String reservaId;
 
     private String mensagem;
 
@@ -36,6 +39,8 @@ public class Alerta {
     public void setId(Long id) { this.id = id; }
     public String getPara() { return para; }
     public void setPara(String para) { this.para = para; }
+    public String getReservaId() { return reservaId; }
+    public void setReservaId(String reservaId) { this.reservaId = reservaId; }
     public String getMensagem() { return mensagem; }
     public void setMensagem(String mensagem) { this.mensagem = mensagem; }
     public Instant getQuando() { return quando; }

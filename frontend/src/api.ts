@@ -47,6 +47,15 @@ export interface Consumo {
   quando: string;
 }
 
+/** Adicional da reserva (história 2): preço calculado no servidor. */
+export interface Adicional {
+  codigo: 'SPA' | 'TRANSFER' | 'CAFE' | string;
+  descricao: string;
+  precoUnitario: number;
+  quantidade: number;
+  valor: number;
+}
+
 export interface Reserva {
   id: string;
   hospedeId?: string;
@@ -58,6 +67,13 @@ export interface Reserva {
   diarias: number;
   diaria: number;
   totalDiarias: number;
+  hospedes: number;
+  adicionais: Adicional[];
+  totalAdicionais: number;
+  diferencaPendente: number;
+  creditoAlteracao: number;
+  pixDiferencaCopiaCola: string;
+  pixDiferencaExpiraEm: string;
   plano?: string | null;
   descontoPlano: number;
   descontoPontos: number;
@@ -98,6 +114,11 @@ export interface Extrato {
   hospede: string;
   quarto: number;
   totalDiarias: number;
+  hospedes: number;
+  adicionais: Adicional[];
+  totalAdicionais: number;
+  diferencaPendente: number;
+  creditoAlteracao: number;
   descontoPlano: number;
   descontoPontos: number;
   taxaServico: number;
@@ -300,14 +321,44 @@ export const consultarDisponibilidade = (quartoNumero: number, checkin: string, 
   api<{ quarto: number; disponivel: boolean; quartoSugerido: number }>(
     `/api/reservas/disponibilidade?quarto=${quartoNumero}&checkin=${checkin}&checkout=${checkout}`,
   );
-export const criarReserva = (quartoNumero: number, hospedeNome: string, checkin: string, checkout: string, plano?: string | null, pontosUsados?: number, documento?: string | null, documentoTipo?: string | null) =>
+export interface AdicionaisReserva {
+  hospedes?: number;
+  adicionalSpa?: boolean;
+  adicionalTransfer?: boolean;
+  adicionalCafe?: boolean;
+}
+export const criarReserva = (quartoNumero: number, hospedeNome: string, checkin: string, checkout: string, plano?: string | null, pontosUsados?: number, documento?: string | null, documentoTipo?: string | null, adicionais?: AdicionaisReserva) =>
   api<Reserva>('/api/reservas', {
     method: 'POST',
-    body: JSON.stringify({ quartoNumero, hospedeNome, checkin, checkout, plano: plano || null, pontosUsados: pontosUsados || 0, documento: documento || null, documentoTipo: documentoTipo || null }),
+    body: JSON.stringify({ quartoNumero, hospedeNome, checkin, checkout, plano: plano || null, pontosUsados: pontosUsados || 0, documento: documento || null, documentoTipo: documentoTipo || null, hospedes: adicionais?.hospedes ?? 2, adicionalSpa: !!adicionais?.adicionalSpa, adicionalTransfer: !!adicionais?.adicionalTransfer, adicionalCafe: !!adicionais?.adicionalCafe }),
   });
 export const buscarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}`);
 export const cancelarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}/cancelar`, { method: 'POST', body: '{}' });
 export const minhasReservas = () => api<Reserva[]>('/api/minhas-reservas');
+
+// ---- consulta pública por código + e-mail (história 3a, sem login) ----
+export const consultarReserva = (codigo: string, email: string) =>
+  api<Reserva>(`/api/reservas/consultar?codigo=${encodeURIComponent(codigo)}&email=${encodeURIComponent(email)}`);
+export const cancelarConsulta = (codigo: string, email: string) =>
+  api<Reserva>('/api/reservas/consultar/cancelar', { method: 'POST', body: JSON.stringify({ codigo, email }) });
+export interface AlteracaoDatas {
+  conflito: boolean;
+  mensagem: string;
+  quartoSugerido: number | null;
+  novoTotal: number;
+  diferenca: number;
+  reserva: Reserva;
+}
+export const alterarDatas = (id: string, checkin: string, checkout: string, aceitarTrocaPara?: number | null) =>
+  api<AlteracaoDatas>(`/api/reservas/${id}/alterar-datas`, {
+    method: 'POST',
+    body: JSON.stringify({ checkin, checkout, aceitarTrocaPara: aceitarTrocaPara ?? null }),
+  });
+export const alterarDatasConsulta = (codigo: string, email: string, checkin: string, checkout: string, aceitarTrocaPara?: number | null) =>
+  api<AlteracaoDatas>('/api/reservas/consultar/alterar-datas', {
+    method: 'POST',
+    body: JSON.stringify({ codigo, email, checkin, checkout, aceitarTrocaPara: aceitarTrocaPara ?? null }),
+  });
 export const pagarCartao = (id: string, numeroCartao: string | null, parcelas: number, salvar?: boolean, cartaoSalvoId?: number | null) =>
   api<Reserva>(`/api/reservas/${id}/pagamento-cartao`, {
     method: 'POST',
