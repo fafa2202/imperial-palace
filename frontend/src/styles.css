@@ -214,6 +214,48 @@ img{display:block;max-width:100%}
 .pag-tabs{display:flex;gap:.5rem;margin:.8rem 0}
 .pag-tab{flex:1;border:1.5px solid #cfd8d2;background:#fff;border-radius:12px;padding:.7rem;cursor:pointer;font-weight:600}
 .pag-tab.ativo{border-color:var(--navy);background:#e7f0e8}
+
+/* ---------- pagamento: cartão visual ---------- */
+.pag-cartao-grid{display:grid;grid-template-columns:minmax(0,350px) minmax(0,1fr);gap:1.2rem;align-items:start}
+.cartao-wrap{perspective:1200px;width:100%;max-width:360px;margin:.2rem auto .8rem}
+.cartao{position:relative;width:100%;aspect-ratio:1.586;transform-style:preserve-3d;transition:transform .6s ease}
+.cartao.virado{transform:rotateY(180deg)}
+.cartao-face{position:absolute;inset:0;border-radius:16px;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;box-shadow:0 14px 30px rgba(12,42,63,.28);padding:1.05rem 1.2rem;display:flex;flex-direction:column;color:#fff}
+.cartao-frente{background:linear-gradient(135deg,#0b3d2a 0%,#11573a 55%,#082a1d 100%);justify-content:space-between}
+.cartao-frente::before{content:"";position:absolute;right:-46px;top:-46px;width:190px;height:190px;border-radius:50%;background:radial-gradient(circle,rgba(233,161,59,.32),transparent 68%);pointer-events:none}
+.cartao-frente::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--gold)}
+.cartao.bandeira-visa .cartao-frente::after{background:#7aa0ff}
+.cartao.bandeira-mastercard .cartao-frente::after{background:linear-gradient(90deg,#eb001b,#f79e1b)}
+.cartao.bandeira-elo .cartao-frente::after{background:#ffcb05}
+.cartao.bandeira-amex .cartao-frente::after{background:#2e77bc}
+.cartao-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:.6rem;position:relative;z-index:1}
+.cartao-hotel{font-size:.68rem;letter-spacing:.28em;font-weight:600;color:#e9c886}
+.cartao-chip{width:46px;height:34px;border-radius:7px;background:linear-gradient(135deg,#f6d789,#c9962e 60%,#e9c886);position:relative;z-index:1;margin:.2rem 0 .4rem;box-shadow:inset 0 0 0 1px rgba(120,72,0,.35)}
+.cartao-chip::before{content:"";position:absolute;inset:6px 8px;border:1px solid rgba(120,72,0,.45);border-radius:4px}
+.cartao-numero{font-size:clamp(1.02rem,4.4vw,1.32rem);letter-spacing:.07em;font-weight:500;position:relative;z-index:1;text-shadow:0 1px 2px rgba(0,0,0,.35);white-space:nowrap}
+.cartao-rodape{display:flex;justify-content:space-between;gap:.8rem;position:relative;z-index:1}
+.cartao-campo span{display:block;font-size:.6rem;letter-spacing:.22em;color:#cfe3d4}
+.cartao-campo strong{display:block;font-size:.86rem;font-weight:600;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px}
+.cartao-campo strong.num{font-size:.92rem}
+.marca{font-weight:800;letter-spacing:.02em;white-space:nowrap}
+.marca-visa{font-style:italic;color:#fff;font-size:1.05rem}
+.marca-mastercard{display:inline-flex;align-items:center;gap:.3rem;color:#fff;font-size:.82rem}
+.marca-mastercard i{display:inline-block;width:17px;height:17px;border-radius:50%;flex-shrink:0}
+.marca-mastercard .mc-vermelho{background:#eb001b}
+.marca-mastercard .mc-laranja{background:#f79e1b;margin-left:-8px;opacity:.92}
+.marca-elo{color:#ffcb05;font-size:1.15rem}
+.marca-amex{color:#8fb8dd;font-size:.95rem;letter-spacing:.08em}
+.marca-outra{color:#e9c886;font-size:.72rem;letter-spacing:.22em}
+.cartao-verso{background:linear-gradient(135deg,#082a1d,#0b3d2a);transform:rotateY(180deg);padding:1.1rem 0;justify-content:flex-start;gap:.9rem}
+.cartao-faixa{height:42px;background:#111;flex-shrink:0}
+.cartao-assinatura{display:flex;align-items:center;gap:.6rem;padding:0 1.2rem}
+.cartao-assinatura>span:first-child{font-size:.6rem;letter-spacing:.22em;color:#cfe3d4}
+.cartao-cvv-exibido{margin-left:auto;background:#fff;color:#1f2f3c;border-radius:6px;padding:.35rem .7rem;font-weight:700;min-width:64px;text-align:center}
+.cartao-verso-texto{padding:0 1.2rem;font-size:.78rem;color:#cfe3d4;line-height:1.4}
+.btn-teste{display:block;margin:0 auto;background:none;border:none;color:var(--accent);text-decoration:underline;cursor:pointer;font-size:.88rem;padding:.2rem .4rem}
+.selo-seguro{display:flex;gap:.45rem;align-items:flex-start;justify-content:center;color:var(--muted);font-size:.86rem;margin-top:.7rem;text-align:left;line-height:1.4}
+.selo-seguro svg{flex-shrink:0;margin-top:.15rem}
+.campo-erro{color:var(--red);font-size:.85rem;margin-top:.25rem}
 .timer{font-size:1.5rem;font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums}
 .timer.urgente{color:var(--red);animation:pulsar 1s infinite}
 @keyframes pulsar{50%{opacity:.5}}
@@ -305,6 +347,7 @@ footer a{color:#cfe0d8;text-decoration:none}
   .mapa-grade{grid-template-columns:repeat(2,1fr)}
   .tabela{display:block;overflow-x:auto}
   .campo-row{grid-template-columns:1fr}
+  .pag-cartao-grid{grid-template-columns:1fr}
   .admin{flex-direction:column;padding:8px;gap:8px}
   .admin-menu{width:100%;min-width:0;flex-direction:row;flex-wrap:nowrap;align-items:center;padding:.6rem .7rem;overflow-x:auto;border-radius:16px}
   .admin-menu .logo{margin-bottom:0;margin-right:.6rem;flex-shrink:0}

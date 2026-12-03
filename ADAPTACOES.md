@@ -902,7 +902,24 @@ Arquivos: `src/main/java/com/imperialpalace/service/HotelService.java`
 
 Arquivos: `src/main/java/com/imperialpalace/service/HotelService.java` (`mapaQuartos()`, `quartoOcupadoHoje()`), `src/test/java/com/imperialpalace/service/HotelServiceTest.java`, `frontend/src/Assistant.tsx` (`verificarDisponibilidade()`).
 
-## 24. Como rodar
+## 24. Pagamento profissional — cartão visual, validação e parcelamento em 12x (03/12/2026)
+
+**O que mudou.** A aba Cartão do pagamento era só inputs soltos (o CVV nem tinha estado nem validação, e o parcelamento ia só até 6x). Agora o pagamento mostra o cartão na tela, como os sites profissionais:
+1. **Prévia visual do cartão ao vivo.** Um cartão desenhado na identidade do hotel (verde escuro + dourado, chip, "IMPERIAL PALACE") que se preenche enquanto o hóspede digita: número em grupos de 4 (Amex 4-6-5), nome do titular, validade MM/AA — os dígitos ainda não digitados aparecem como •. Ao tocar no campo CVV, o cartão vira e mostra o verso (faixa magnética, assinatura e o CVV digitado).
+2. **Bandeira detectada na hora.** Visa, Mastercard, Elo e Amex pelo prefixo do número, com marca e cor de cada bandeira no cartão (VISA em itálico, círculos vermelho/laranja da Mastercard, "elo" amarelo, AMEX azul). Cartão salvo também aparece na prévia (•••• •••• •••• 1234, titular e validade do cartão guardado).
+3. **Validação profissional.** Luhn no número, validade com mês 01–12 e sem data no passado, CVV de 3 dígitos (4 na Amex), nome do titular obrigatório — com o erro escrito embaixo de cada campo, sem travar a tela. O CVV passou a ser campo controlado (antes era um input solto, sem valor).
+4. **Parcelamento em 12x.** De 1x à vista até 12x sem juros, mostrando o valor de cada parcela (total dividido); a parcela escolhida aparece também no Resumo e no botão de pagar ("Pagar 3x de R$ 572,00"). O backend não mudou: o parcelamento é só exibição do total dividido, e o `pagarCartao` já aceitava qualquer nº de parcelas.
+5. **Confiança.** Selo "Pagamento seguro" com cadeado embaixo do cartão, e o aviso de demonstração continua ("Só os 4 últimos dígitos vão para o servidor"). Botão discreto "Preencher cartão de teste" (4111 1111 1111 1111, 12/28, 123) para testar sem digitar. Aba Resumo (quarto, datas, diárias, taxa de 10%, descontos, pontos) e aba PIX (QR + copia-e-cola, 30 min) não mudaram.
+6. **5 idiomas.** 26 chaves novas (`cartaoNumero`, `cartaoTitular`, `cartaoValidade`, `cartaoCvv`, `parcelas`, `parcelaSemJuros`, `pagamentoSeguro`, `erroCartaoNumero` etc.) em PT/EN/ES/FR/DE — nenhum texto em português vaza nos outros idiomas (o `t()` já cai para PT se faltar chave).
+7. **Mobile.** No celular o cartão fica em cima e o formulário embaixo (grade de 1 coluna), o cartão ocupa a largura toda com proporção 1,586 e fonte que encolhe (`clamp`), sem rolagem lateral.
+
+**Testes.** 58/58 passando (backend não mudou). Frontend compila (`tsc + vite`, 54 módulos). Lógica do cartão verificada em Node com as funções extraídas do código enviado (23 asserções): bandeiras Visa/Mastercard/Amex/Elo, formatação 4-4-4-4 e 4-6-5, prévia "4111 •••• •••• ••••", validade 12/28 e 12/26 válidas, 11/26 e 01/20 inválidas, Luhn, 3x de R$ 1.716 = R$ 572,00 e 12x = R$ 143,00.
+
+**Verificação (ao vivo, 03/12/2026, porta 8081, dados de teste depois cancelados).** Login como hóspede demo → reserva do 402 (03–05/12, R$ 1.716,00) → pagamento com o cartão 4111 em 3x: status PAGA, "Cartão •••• 1111 em 3x", chave digital IP-402-4C98DC, ocupação 1 de 24 (4%); PIX do 403: código copia-e-cola gerado (145 caracteres) com expiração de 30 min, status AGUARDANDO_PIX. Depois as 2 reservas foram canceladas — ocupação final 0 de 24, 0 reservas ativas. **Limite honesto:** a prévia do cartão, a virada no CVV e o layout no celular foram verificados por código + lógica executada, não por clique no botão dentro do navegador — falta a conferência visual na tela do celular.
+
+Arquivos: `frontend/src/Booking.tsx` (`CartaoPreview`, `MarcaBandeira`, `detectarBandeira`, `formatarNumeroCartao`, `formatarValidade`, `validadeValida`, `numeroCartaoExibido`, aba Cartão, validação em `pagarComCartao`), `frontend/src/i18n.ts` (26 chaves × 5 idiomas), `frontend/src/styles.css` (`.cartao`, `.cartao-frente`, `.cartao-verso`, `.pag-cartao-grid`, `.campo-erro`, `.selo-seguro`).
+
+## 25. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

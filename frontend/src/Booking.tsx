@@ -186,6 +186,130 @@ export function BookingModal({
   );
 }
 
+// ============================ CARTÃO VISUAL ============================
+// Prévia do cartão que se preenche enquanto o hóspede digita (frente +
+// verso, com virada no CVV), detecção de bandeira e formatação.
+type Bandeira = 'visa' | 'mastercard' | 'elo' | 'amex' | 'outra';
+
+function detectarBandeira(digitos: string): Bandeira {
+  const d = digitos.replace(/\D/g, '');
+  if (/^4/.test(d)) return 'visa';
+  if (/^(5[1-5]|2[2-7])/.test(d)) return 'mastercard';
+  if (/^3[47]/.test(d)) return 'amex';
+  if (/^(4011|4312|4389|4514|4573|4576|5041|5066|5067|509\d|6277|6362|6363|650[0-5]|6516|6550)/.test(d)) return 'elo';
+  return 'outra';
+}
+
+function bandeiraDeNome(nome: string): Bandeira {
+  const n = (nome || '').toLowerCase();
+  if (n.includes('visa')) return 'visa';
+  if (n.includes('master')) return 'mastercard';
+  if (n.includes('elo')) return 'elo';
+  if (n.includes('amex') || n.includes('american')) return 'amex';
+  return 'outra';
+}
+
+function formatarNumeroCartao(digitos: string): string {
+  const d = digitos.replace(/\D/g, '');
+  if (detectarBandeira(d) === 'amex') {
+    return [d.slice(0, 4), d.slice(4, 10), d.slice(10, 15)].filter(Boolean).join(' ');
+  }
+  return d.replace(/(\d{4})(?=\d)/g, '$1 ');
+}
+
+function formatarValidade(v: string): string {
+  const d = v.replace(/\D/g, '').slice(0, 4);
+  if (d.length <= 2) return d;
+  return d.slice(0, 2) + '/' + d.slice(2);
+}
+
+function validadeValida(v: string): boolean {
+  const m = /^(\d{2})\/(\d{2})$/.exec(v);
+  if (!m) return false;
+  const mes = +m[1];
+  if (mes < 1 || mes > 12) return false;
+  const fim = new Date(2000 + +m[2], mes, 0, 23, 59, 59); // último dia do mês
+  return fim.getTime() >= Date.now();
+}
+
+/** Número exibido no cartão: dígitos digitados + • no resto. */
+function numeroCartaoExibido(digitos: string): string {
+  const d = digitos.replace(/\D/g, '');
+  const grupos = detectarBandeira(d) === 'amex' ? [4, 6, 5] : [4, 4, 4, 4];
+  let i = 0;
+  return grupos.map((tam) => {
+    const pedaco = d.slice(i, i + tam);
+    i += tam;
+    return pedaco + '•'.repeat(Math.max(0, tam - pedaco.length));
+  }).join(' ');
+}
+
+function MarcaBandeira({ bandeira }: { bandeira: Bandeira }) {
+  if (bandeira === 'visa') return <span className="marca marca-visa">VISA</span>;
+  if (bandeira === 'mastercard') {
+    return (
+      <span className="marca marca-mastercard">
+        <i className="mc-vermelho" />
+        <i className="mc-laranja" />
+        Mastercard
+      </span>
+    );
+  }
+  if (bandeira === 'elo') return <span className="marca marca-elo">elo</span>;
+  if (bandeira === 'amex') return <span className="marca marca-amex">AMEX</span>;
+  return <span className="marca marca-outra">CARTÃO</span>;
+}
+
+function CartaoPreview({
+  lang, numero, titular, validade, cvv, virado, salvo,
+}: {
+  lang: Lang;
+  numero: string;
+  titular: string;
+  validade: string;
+  cvv: string;
+  virado: boolean;
+  salvo?: CartaoSalvo | null;
+}) {
+  const digitos = numero.replace(/\D/g, '');
+  const bandeira = salvo ? bandeiraDeNome(salvo.bandeira) : detectarBandeira(digitos);
+  const numExibido = salvo ? `•••• •••• •••• ${salvo.ultimos4}` : numeroCartaoExibido(digitos);
+  const nomeExibido = (salvo ? salvo.nomeTitular : titular).trim().toUpperCase() || 'NOME DO TITULAR';
+  const valExibida = salvo ? salvo.validade : (validade || 'MM/AA');
+  return (
+    <div className="cartao-wrap" aria-hidden="true">
+      <div className={`cartao bandeira-${bandeira}${virado ? ' virado' : ''}`}>
+        <div className="cartao-face cartao-frente">
+          <div className="cartao-topo">
+            <span className="cartao-hotel">IMPERIAL PALACE</span>
+            <MarcaBandeira bandeira={bandeira} />
+          </div>
+          <div className="cartao-chip" />
+          <div className="cartao-numero num">{numExibido}</div>
+          <div className="cartao-rodape">
+            <div className="cartao-campo">
+              <span>{t(lang, 'cartaoRotuloTitular')}</span>
+              <strong>{nomeExibido}</strong>
+            </div>
+            <div className="cartao-campo">
+              <span>{t(lang, 'cartaoRotuloValidade')}</span>
+              <strong className="num">{valExibida}</strong>
+            </div>
+          </div>
+        </div>
+        <div className="cartao-face cartao-verso">
+          <div className="cartao-faixa" />
+          <div className="cartao-assinatura">
+            <span>{t(lang, 'cartaoAssinatura')}</span>
+            <span className="cartao-cvv-exibido num">{cvv || '•••'}</span>
+          </div>
+          <p className="cartao-verso-texto">{t(lang, 'cartaoDemoVerso')}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ============================ PAGAMENTO (3 abas) ============================
 function PagamentoModal({
   lang, sessao, reserva, abaInicial, onFechar, notify, onPago, onCancelar,
@@ -203,6 +327,9 @@ function PagamentoModal({
   const [num, setNum] = useState('');
   const [titular, setTitular] = useState(sessao?.nome ?? '');
   const [validade, setValidade] = useState('');
+  const [cvv, setCvv] = useState('');
+  const [virado, setVirado] = useState(false);
+  const [erros, setErros] = useState<{ numero?: string; titular?: string; validade?: string; cvv?: string }>({});
   const [parcelas, setParcelas] = useState(1);
   const [salvar, setSalvar] = useState(false);
   const [cartoes, setCartoes] = useState<CartaoSalvo[]>([]);
@@ -229,13 +356,20 @@ function PagamentoModal({
 
   async function pagarComCartao() {
     setErro('');
+    const novosErros: typeof erros = {};
+    const bandeira = detectarBandeira(num);
     if (cartaoSalvoId == null) {
       const digitos = num.replace(/\D/g, '');
-      if (!luhnValido(digitos)) {
-        setErro('Número do cartão inválido. Use um cartão de teste válido (ex.: 4111 1111 1111 1111); cartões terminados em 0002 são recusados.');
-        return;
+      if (digitos.length < 13 || !luhnValido(digitos)) {
+        novosErros.numero = t(lang, 'erroCartaoNumero');
       }
+      if (titular.trim().length < 3) novosErros.titular = t(lang, 'erroCartaoTitular');
+      if (!validadeValida(validade)) novosErros.validade = t(lang, 'erroCartaoValidade');
     }
+    const cvvEsperado = bandeira === 'amex' ? 4 : 3;
+    if (cvv.replace(/\D/g, '').length !== cvvEsperado) novosErros.cvv = t(lang, 'erroCartaoCvv');
+    setErros(novosErros);
+    if (Object.keys(novosErros).length > 0) return;
     setCarregando(true);
     try {
       const r = await pagarCartao(
@@ -330,6 +464,7 @@ function PagamentoModal({
               {reserva.descontoPontos > 0 && <tr><td>{t(lang, 'descontoPontos')}</td><td>− {BRL(reserva.descontoPontos)}</td></tr>}
               <tr><td>{t(lang, 'taxaServico')}</td><td>{BRL(reserva.taxaServico)}</td></tr>
               <tr><td><strong>{t(lang, 'totalGeral')}</strong></td><td><strong>{BRL(total)}</strong></td></tr>
+              {parcelas > 1 && <tr><td>{t(lang, 'resumoParcelamento')}</td><td>{parcelas}x de {BRL(total / parcelas)} {t(lang, 'parcelaSemJuros')}</td></tr>}
               {reserva.previaPontos ? (
                 <tr><td>Clube Imperial</td><td>Você vai ganhar {reserva.previaPontos} pontos no check-in</td></tr>
               ) : null}
@@ -343,60 +478,117 @@ function PagamentoModal({
       )}
 
       {aba === 'cartao' && (
-        <div>
-          {cartoes.length > 0 && (
-            <Campo label="Cartão salvo">
-              <select value={cartaoSalvoId ?? ''} onChange={(e) => setCartaoSalvoId(e.target.value ? +e.target.value : null)}>
-                <option value="">Usar um novo cartão…</option>
-                {cartoes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.bandeira} •••• {c.ultimos4} ({c.nomeTitular})
+        <div className="pag-cartao-grid">
+          <div>
+            <CartaoPreview
+              lang={lang}
+              numero={num}
+              titular={titular}
+              validade={validade}
+              cvv={cvv}
+              virado={virado}
+              salvo={cartaoSalvoId != null ? cartoes.find((c) => c.id === cartaoSalvoId) ?? null : null}
+            />
+            <button
+              type="button"
+              className="btn-teste"
+              onClick={() => {
+                setNum('4111111111111111');
+                setTitular(sessao?.nome ?? 'HÓSPEDE TESTE');
+                setValidade('12/28');
+                setCvv('123');
+                setCartaoSalvoId(null);
+                setErros({});
+              }}
+            >
+              {t(lang, 'preencherTeste')}
+            </button>
+            <p className="selo-seguro">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+              <span><strong>{t(lang, 'pagamentoSeguro')}</strong> · {t(lang, 'pagamentoSeguroSub')}</span>
+            </p>
+          </div>
+          <div>
+            {cartoes.length > 0 && (
+              <Campo label={t(lang, 'cartaoSalvo')}>
+                <select value={cartaoSalvoId ?? ''} onChange={(e) => { setCartaoSalvoId(e.target.value ? +e.target.value : null); setErros({}); }}>
+                  <option value="">{t(lang, 'cartaoNovo')}</option>
+                  {cartoes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.bandeira} •••• {c.ultimos4} ({c.nomeTitular})
+                    </option>
+                  ))}
+                </select>
+              </Campo>
+            )}
+            {cartaoSalvoId == null ? (
+              <>
+                <Campo label={t(lang, 'cartaoNumero')}>
+                  <input
+                    inputMode="numeric" placeholder="4111 1111 1111 1111"
+                    maxLength={detectarBandeira(num) === 'amex' ? 17 : 19}
+                    value={formatarNumeroCartao(num)}
+                    onChange={(e) => setNum(e.target.value.replace(/\D/g, '').slice(0, detectarBandeira(e.target.value) === 'amex' ? 15 : 16))}
+                    autoComplete="cc-number"
+                  />
+                  {erros.numero && <p className="campo-erro">{erros.numero}</p>}
+                </Campo>
+                <Campo label={t(lang, 'cartaoTitular')}>
+                  <input value={titular} onChange={(e) => setTitular(e.target.value)} placeholder={t(lang, 'cartaoTitularPlaceholder')} autoComplete="cc-name" />
+                  {erros.titular && <p className="campo-erro">{erros.titular}</p>}
+                </Campo>
+                <div className="campo-row">
+                  <Campo label={t(lang, 'cartaoValidade')}>
+                    <input value={formatarValidade(validade)} onChange={(e) => setValidade(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="12/28" maxLength={5} inputMode="numeric" autoComplete="cc-exp" />
+                    {erros.validade && <p className="campo-erro">{erros.validade}</p>}
+                  </Campo>
+                  <Campo label={t(lang, 'cartaoCvv')}>
+                    <input
+                      value={cvv}
+                      onChange={(e) => setCvv(e.target.value.replace(/\D/g, '').slice(0, detectarBandeira(num) === 'amex' ? 4 : 3))}
+                      onFocus={() => setVirado(true)}
+                      onBlur={() => setVirado(false)}
+                      placeholder="123" maxLength={4} inputMode="numeric" autoComplete="cc-csc"
+                    />
+                    {erros.cvv && <p className="campo-erro">{erros.cvv}</p>}
+                  </Campo>
+                </div>
+                <p className="muted" style={{ fontSize: '.85rem' }}>{t(lang, 'cartaoCvvDica')}</p>
+                {sessao && (
+                  <label style={{ display: 'flex', gap: '.5rem', alignItems: 'center', margin: '.5rem 0' }}>
+                    <input type="checkbox" checked={salvar} onChange={(e) => setSalvar(e.target.checked)} />
+                    {t(lang, 'cartaoSalvar')}
+                  </label>
+                )}
+              </>
+            ) : (
+              <Campo label={t(lang, 'cartaoCvv')}>
+                <input
+                  value={cvv}
+                  onChange={(e) => setCvv(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                  onFocus={() => setVirado(true)}
+                  onBlur={() => setVirado(false)}
+                  placeholder="123" maxLength={3} inputMode="numeric" autoComplete="cc-csc"
+                />
+                {erros.cvv && <p className="campo-erro">{erros.cvv}</p>}
+              </Campo>
+            )}
+            <Campo label={t(lang, 'parcelas')}>
+              <select value={parcelas} onChange={(e) => setParcelas(+e.target.value)}>
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((i) => (
+                  <option key={i} value={i}>
+                    {i}x de {BRL(total / i)}{i === 1 ? ` ${t(lang, 'parcelaAvista')}` : ` ${t(lang, 'parcelaSemJuros')}`}
                   </option>
                 ))}
               </select>
             </Campo>
-          )}
-          {cartaoSalvoId == null && (
-            <>
-              <Campo label="Número do cartão (teste)">
-                <input
-                  inputMode="numeric" placeholder="4111 1111 1111 1111" maxLength={19}
-                  value={num}
-                  onChange={(e) => setNum(e.target.value.replace(/\D/g, '').slice(0, 16).replace(/(\d{4})(?=\d)/g, '$1 '))}
-                />
-              </Campo>
-              <Campo label="Nome do titular">
-                <input value={titular} onChange={(e) => setTitular(e.target.value)} placeholder="Como está no cartão" />
-              </Campo>
-              <div className="campo-row">
-                <Campo label="Validade (MM/AA)">
-                  <input value={validade} onChange={(e) => setValidade(e.target.value)} placeholder="12/28" maxLength={5} />
-                </Campo>
-                <Campo label="CVV">
-                  <input placeholder="123" maxLength={4} inputMode="numeric" />
-                </Campo>
-              </div>
-              {sessao && (
-                <label style={{ display: 'flex', gap: '.5rem', alignItems: 'center', margin: '.5rem 0' }}>
-                  <input type="checkbox" checked={salvar} onChange={(e) => setSalvar(e.target.checked)} />
-                  Salvar este cartão (só bandeira e últimos 4 dígitos)
-                </label>
-              )}
-            </>
-          )}
-          <Campo label="Parcelas">
-            <select value={parcelas} onChange={(e) => setParcelas(+e.target.value)}>
-              {Array.from({ length: 6 }, (_, i) => i + 1).map((i) => (
-                <option key={i} value={i}>
-                  {i}x de {BRL(total / i)}{i === 1 ? ' à vista' : ''}
-                </option>
-              ))}
-            </select>
-          </Campo>
-          <button className="btn btn-gold btn-block" onClick={pagarComCartao} disabled={carregando}>
-            Pagar {BRL(total)} (demonstração)
-          </button>
-          <p className="muted" style={{ marginTop: '.6rem' }}>{t(lang, 'testeAprova')} Só os 4 últimos dígitos vão para o servidor.</p>
+            <button className="btn btn-gold btn-block" onClick={pagarComCartao} disabled={carregando}>
+              {parcelas > 1
+                ? `${t(lang, 'pagar')} ${parcelas}x de ${BRL(total / parcelas)} (demonstração)`
+                : `${t(lang, 'pagar')} ${BRL(total)} (demonstração)`}
+            </button>
+            <p className="muted" style={{ marginTop: '.6rem' }}>{t(lang, 'testeAprova')} {t(lang, 'cartaoDadosNaoSalvos')}</p>
+          </div>
         </div>
       )}
 
