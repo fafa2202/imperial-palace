@@ -13,6 +13,7 @@ import com.imperialpalace.model.Reserva;
 import com.imperialpalace.payment.PaymentProvider;
 import com.imperialpalace.service.CpfValidator;
 import com.imperialpalace.service.HotelService;
+import com.imperialpalace.service.PresencaService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -50,11 +51,14 @@ public class HotelController {
     private final HotelService hotel;
     private final PaymentProvider pagamento;
     private final AuthService auth;
+    private final PresencaService presenca;
 
-    public HotelController(HotelService hotel, PaymentProvider pagamento, AuthService auth) {
+    public HotelController(HotelService hotel, PaymentProvider pagamento, AuthService auth,
+                           PresencaService presenca) {
         this.hotel = hotel;
         this.pagamento = pagamento;
         this.auth = auth;
+        this.presenca = presenca;
     }
 
     private Usuario exigirLogin(String token) {
@@ -366,6 +370,31 @@ public class HotelController {
     @GetMapping("/ocupacao")
     public Map<String, Object> ocupacao() {
         return hotel.ocupacao();
+    }
+
+    // ---- presença: quantas sessões estão com o site aberto (dados reais) ----
+
+    public record HeartbeatReq(String sessaoId, Integer quarto) {
+    }
+
+    /**
+     * Heartbeat de presença: cada aba aberta manda o seu id de sessão e o
+     * quarto que está vendo (ou null). Público — presença não é dado de
+     * conta. Devolve a contagem atual, igual ao GET /presenca/online.
+     */
+    @PostMapping("/presenca/heartbeat")
+    public Map<String, Object> heartbeat(@RequestBody HeartbeatReq req) {
+        presenca.heartbeat(req.sessaoId(), req.quarto());
+        return presenca.online();
+    }
+
+    /**
+     * Quem está on-line agora: {"online": N, "porQuarto": {"402": 2}}.
+     * Sessões sem heartbeat há mais de 90 s já saíram da contagem.
+     */
+    @GetMapping("/presenca/online")
+    public Map<String, Object> presencaOnline() {
+        return presenca.online();
     }
 
     /** Quando o quarto fica livre (ou "livre agora"), com a diária. */

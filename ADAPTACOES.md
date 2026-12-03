@@ -951,7 +951,21 @@ Arquivos: `src/main/java/com/imperialpalace/model/Reserva.java` (hóspedes, adic
 
 **Migração do banco ao vivo.** O H2 em `data/` já tinha linhas de reservas canceladas de sessões anteriores, e o `ddl-auto=update` não consegue criar coluna `NOT NULL` com linhas antigas — os 3 booleanos e `hospedes` viraram anuláveis (`Boolean`/`Integer`) com getters à prova de nulo (padrão 2 hóspedes, adicional ausente = falso). Nada foi apagado do banco.
 
-## 28. Como rodar
+## 28. Presença em tempo real — quantas pessoas estão on-line e vendo cada quarto (03/12/2026)
+
+**O que mudou.** Dois contadores de sessões REAIS com o site aberto — nada de número sorteado ou fixo; sozinho no site, mostra 1, e isso é o certo:
+
+1. **Backend.** `PresencaService` (só em memória, nada no banco — presença é efêmera): cada aba aberta manda `POST /api/presenca/heartbeat` com `{sessaoId, quarto}` (quarto = o quarto que ela está vendo, ou null); cada heartbeat renova o "visto por último" da sessão. `GET /api/presenca/online` devolve `{"online": N, "porQuarto": {"402": 2, ...}}` — `online` é o nº de sessões ativas, `porQuarto[X]` o nº de sessões vendo o quarto X (só entram quartos com alguém vendo). Sessões sem heartbeat há mais de **90 s** somem da contagem na próxima leitura (TTL). Rotas públicas — presença não é dado de conta — e sem login.
+2. **Frontend.** Hook de presença no `App.tsx`: id de sessão por aba (só na memória da aba, `crypto.randomUUID()`), heartbeat a cada 30 s e sempre que o quarto selecionado no mapa muda, e `GET /api/presenca/online` a cada 30 s. **Selo no cabeçalho**, antes do sino: bolinha verde + "N on-line" (no celular, compacto: bolinha + número). **No mapa:** cada cartão de quarto mostra o contador com ícone de olho (SVG) quando alguém está vendo aquele quarto — só aparece quando é maior que 0, nunca "0 pessoas vendo". **No cartão de detalhe** do quarto selecionado: "N pessoa(s) vendo este quarto agora" com o olho.
+3. **5 idiomas.** 3 chaves novas (`presencaOnline`, `vendoQuarto1`, `vendoQuartoN`) em PT/EN/ES/FR/DE.
+
+**Testes.** 95/95 passando (89 antigos + 6 novos em `PresencaTest`: contagem de sessões e por quarto, troca de quarto movendo a sessão, expiração depois de 90 s com relógio mutável, heartbeat inválido rejeitado, endpoints via MockMvc com duas sessões no 402, heartbeat sem id de sessão → 400). Frontend compila (`tsc + vite`, 55 módulos, bundle novo `index-D7WQsSD-.js`).
+
+**Verificação (ao vivo, 03/12/2026, porta 8081).** Sessão A vendo o 402 → `{"online":1,"porQuarto":{"402":1}}`; sessão B vendo o 402 → online 2, 402:2; sessão C vendo o 405 → online 3, 402:2, 405:1; A muda para o 405 → online 3, 405:2, 402:1. B e C parados: depois de ~95 s sem heartbeat, online cai para 1, porQuarto 405:1 (só a A, que seguia com heartbeat a cada 30 s). Banco limpo depois do teste: 0 reservas ativas, 0 de 24 ocupados. **Limite honesto:** o selo e os contadores na tela foram verificados por código + bundle servido (as rotas e a contagem foram testadas ao vivo via API com sessões reais), não por clique/abertura de duas abas no navegador — falta a conferência visual no celular do Fabiano.
+
+Arquivos: `src/main/java/com/imperialpalace/service/PresencaService.java` (novo), `src/main/java/com/imperialpalace/web/HotelController.java` (`/presenca/heartbeat`, `/presenca/online`), `src/test/java/com/imperialpalace/web/PresencaTest.java` (novo), `frontend/src/api.ts` (`Presenca`, `heartbeatPresenca`, `getPresenca`), `frontend/src/App.tsx` (hook, selo no cabeçalho, contadores no mapa e no detalhe, ícone `Olho`), `frontend/src/i18n.ts` (3 chaves × 5 idiomas), `frontend/src/styles.css` (`.presenca-selo`, `.presenca-bolinha`, `.presenca-quarto`, `.presenca-detalhe`, compacto no celular).
+
+## 29. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

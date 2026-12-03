@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BRL, ehHospede, getNotificacoes, guardarSessao, hojeMais, lerSessao, listarQuartos,
+  BRL, ehHospede, getNotificacoes, getPresenca, guardarSessao, heartbeatPresenca, hojeMais, lerSessao, listarQuartos,
   logout, mapaQuartos, marcarNotificacoesLidas, trocarPlano,
-  type Notificacao, type Quarto, type QuartoMapa, type Reserva, type Sessao,
+  type Notificacao, type Presenca, type Quarto, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
 import { AuthModal } from './Auth';
 import { Assistente } from './Assistant';
@@ -37,6 +37,16 @@ function Coroa() {
     <svg width="36" height="26" viewBox="0 0 36 26" fill="none" aria-hidden="true">
       <path d="M1 22 L10 6 L15 14 L18 3 L21 14 L26 6 L35 22 Z" stroke="#ffffff" strokeWidth="1.7" fill="none" strokeLinejoin="round" />
       <path d="M1 24.5 H35" stroke="#ffffff" strokeWidth="1.7" />
+    </svg>
+  );
+}
+
+/** Ícone de olho (presença: quantas pessoas estão vendo o quarto). */
+function Olho({ tamanho = 14 }: { tamanho?: number }) {
+  return (
+    <svg width={tamanho} height={tamanho} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
     </svg>
   );
 }
@@ -152,6 +162,24 @@ export default function App() {
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [andarMapa, setAndarMapa] = useState(4);
   const [quartoSelMapa, setQuartoSelMapa] = useState(402);
+
+  /** Presença em tempo real: id de sessão por aba (só na memória da aba, sem login). */
+  const presencaSessaoRef = useRef('');
+  if (!presencaSessaoRef.current) {
+    presencaSessaoRef.current = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `sessao-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+  const [presenca, setPresenca] = useState<Presenca>({ online: 0, porQuarto: {} });
+  useEffect(() => {
+    const atualizar = () => {
+      heartbeatPresenca(presencaSessaoRef.current, quartoSelMapa).then(setPresenca).catch(() => undefined);
+      getPresenca().then(setPresenca).catch(() => undefined);
+    };
+    atualizar();
+    const timer = window.setInterval(atualizar, 30000);
+    return () => window.clearInterval(timer);
+  }, [quartoSelMapa]);
 
   useEffect(() => {
     const f = () => setSolido(window.scrollY > 40);
@@ -302,6 +330,13 @@ export default function App() {
           <select className="lang-sel" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Idioma">
             {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
+          {presenca.online > 0 && (
+            <span className="presenca-selo" aria-label={`${presenca.online} ${t(lang, 'presencaOnline')}`}>
+              <i className="presenca-bolinha" />
+              <b>{presenca.online}</b>
+              <span>{t(lang, 'presencaOnline')}</span>
+            </span>
+          )}
           <button
             className="sino"
             aria-label={naoLidas > 0 ? `${t(lang, 'notificacoes')} — ${naoLidas}` : t(lang, 'notificacoes')}
@@ -518,6 +553,9 @@ export default function App() {
                         <strong>{q.numero}</strong>
                         <small>{q.tipo}</small>
                         <small>{BRL(q.diaria)}/noite</small>
+                        {(presenca.porQuarto[q.numero] ?? 0) > 0 && (
+                          <small className="presenca-quarto"><Olho tamanho={13} /> {presenca.porQuarto[q.numero]}</small>
+                        )}
                         {q.ocupado
                           ? <small><span className="pill-ocupado">{t(lang, 'legendaOcupado')}</span></small>
                           : q.reservaChega
@@ -551,6 +589,11 @@ export default function App() {
                   <div className="detail-corpo">
                     <p className="kicker">{Math.floor(detalhe.numero / 100)}º {t(lang, 'andar')} · {detalhe.vista === 'Piscina' ? 'Vista piscina' : detalhe.vista}</p>
                     <h3>Quarto {detalhe.numero} — {detalhe.nome}</h3>
+                    {(presenca.porQuarto[detalhe.numero] ?? 0) > 0 && (
+                      <p className="presenca-detalhe">
+                        <Olho /> {t(lang, presenca.porQuarto[detalhe.numero] === 1 ? 'vendoQuarto1' : 'vendoQuartoN').replace('{n}', String(presenca.porQuarto[detalhe.numero]))}
+                      </p>
+                    )}
                     <p className="muted">{CAMA_TIPO[detalhe.tipo] ?? ''} · {detalhe.capacidade} hóspedes · {detalhe.metragemM2} m² · {detalhe.descricao}</p>
                     <div className="detail-datas">
                       <label>

@@ -315,6 +315,18 @@ export const getInfo = () =>
     '/api/info',
   );
 
+// ---- presença: sessões reais com o site aberto (sem login) ----
+export interface Presenca {
+  online: number;
+  porQuarto: Record<string, number>;
+}
+export const heartbeatPresenca = (sessaoId: string, quarto: number | null) =>
+  api<Presenca>('/api/presenca/heartbeat', {
+    method: 'POST',
+    body: JSON.stringify({ sessaoId, quarto }),
+  });
+export const getPresenca = () => api<Presenca>('/api/presenca/online');
+
 // ---- reservas ----
 /** Disponibilidade de verdade para um período (mesma regra da criação). */
 export const consultarDisponibilidade = (quartoNumero: number, checkin: string, checkout: string) =>
