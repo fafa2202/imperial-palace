@@ -8,6 +8,7 @@ import {
 } from './api';
 import { EXPERIENCIAS, FRIGOBAR_FALLBACK, GALERIA, PLANOS } from './data';
 import { t, type Lang } from './i18n';
+import { detectarIdioma, detectarIntencao, detectarItemMenu, detectarPlano, ehPedidoReserva, extrairQuarto, norm } from './assistenteIntencao';
 
 type AcaoTipo = 'mapa' | 'estadia' | 'planos' | 'admin' | 'galeria' | 'pagamento' | 'login';
 type AbaEstadia = 'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano';
@@ -71,26 +72,6 @@ function IconeDourado({ nome }: { nome: string }) {
     case 'calendario': return (<svg {...comum}><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4M16 3v4M3 10h18" /><path d="M7 15l2 2 4-4" /></svg>);
     default: return (<svg {...comum}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="M3 17l5-4 4 3 4-3 5 4" /></svg>);
   }
-}
-
-function norm(s: string): string {
-  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-}
-
-/** O hóspede está pedindo para a assistente FAZER a hospedagem/reserva
- *  (não só perguntar sobre ela): "reserva o 402 pra mim", "quero que você
- *  faça a hospedagem do quarto 402", "book room 402", "ich möchte das
- *  Zimmer 402 buchen". "Minha reserva" / "my booking" NÃO entram aqui —
- *  isso é ver a estadia (intenção 'estadia'). */
-function ehPedidoReserva(texto: string): boolean {
-  const n = ` ${norm(texto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ')} `;
-  const tem = (...ps: string[]) => ps.some((p) => n.includes(p));
-  const quarto = /\b\d{3}\b/.test(n);
-  if (tem(' reservar ', ' reserve ', ' book ', ' buchen ', ' reserver ')) return true;
-  if (tem(' hospedagem ', ' hospedar ', ' hospedaje ', ' hebergement ', ' unterkunft ')) return true;
-  if (tem(' reserva ') && (quarto || tem(' pra mim ', ' para mim ', ' for me ', ' pour moi ', ' fur mich '))) return true;
-  if (quarto && tem(' quero ', ' want ', ' quiero ', ' veux ', ' mochte ', ' gostaria ', ' preciso ', ' need ', ' necesito ', ' ich will ')) return true;
-  return false;
 }
 
 // ---------- Leitura de datas, quarto e pessoas (5 idiomas) ----------
@@ -189,11 +170,6 @@ function extrairDatas(texto: string): { checkin?: string; checkout?: string } {
   return { checkin: unicas[0].iso, checkout: unicas[1].iso };
 }
 
-function extrairQuarto(texto: string): number | null {
-  const m = norm(texto).match(/\b(\d{3})\b/);
-  return m ? +m[1] : null;
-}
-
 const NUMERO_PALAVRA: Record<string, number> = {
   um: 1, uma: 1, one: 1, uno: 1, un: 1, eins: 1,
   dois: 2, duas: 2, two: 2, dos: 2, deux: 2, zwei: 2,
@@ -260,28 +236,9 @@ function extrairEmail(texto: string): string | null {
 }
 
 /** Idioma pedido na conversa ("fala em inglês", "en español", "speak english"). */
-function detectarIdioma(texto: string): Lang | null {
-  const n = ` ${norm(texto)} `;
-  if (/\b(ingles|english|inglaterra)\b/.test(n)) return 'en';
-  if (/\b(espanhol|spanish|espanol|castelhano)\b/.test(n)) return 'es';
-  if (/\b(frances|french|franca)\b/.test(n)) return 'fr';
-  if (/\b(alemao|german|deutsch|alemanha)\b/.test(n)) return 'de';
-  if (/\b(portugues|portuguese|portugal|brasil)\b/.test(n)) return 'pt';
-  return null;
-}
-
 const NOME_IDIOMA: Record<Lang, string> = {
   pt: 'Português', en: 'English', es: 'Español', fr: 'Français', de: 'Deutsch',
 };
-
-/** Plano citado na conversa ("quero o Plus", "muda para o Premium"). */
-function detectarPlano(texto: string): 'ESSENCIAL' | 'PLUS' | 'PREMIUM' | null {
-  const n = ` ${norm(texto)} `;
-  if (/\bpremium\b/.test(n)) return 'PREMIUM';
-  if (/\bplus\b/.test(n)) return 'PLUS';
-  if (/\bessencial\b/.test(n)) return 'ESSENCIAL';
-  return null;
-}
 
 /** Quantidade de um pedido ("2 águas", "quero 3"). */
 function extrairQuantidade(texto: string): number | null {
@@ -290,29 +247,6 @@ function extrairQuantidade(texto: string): number | null {
   if (m) return Math.min(20, Math.max(1, +m[1]));
   for (const [palavra, valor] of Object.entries(NUMERO_PALAVRA)) {
     if (n.includes(` ${palavra} `)) return valor;
-  }
-  return null;
-}
-
-// Palavras do hóspede -> item exato do cardápio/serviço de quarto.
-const ITEM_MENU: [RegExp, string][] = [
-  [/cafe da manha|café da manhã|breakfast|desayuno|fruhstuck/, 'Café da manhã no quarto'],
-  [/massagem|massage|masaje|spa/, 'Spa — massagem 50 min'],
-  [/refrigerante|soda|refresco/, 'Refrigerante — frigobar'],
-  [/cerveja|beer|birra|cerveza/, 'Cerveja — frigobar'],
-  [/vinho|wine|vino/, 'Vinho — frigobar'],
-  [/suco|jus|juice|zumo/, 'Suco — frigobar'],
-  [/snack|snacks|salgadinho|petisco/, 'Snacks — frigobar'],
-  [/chocolate/, 'Chocolate — frigobar'],
-  [/fruta/, 'Frutas — frigobar'],
-  [/agua|água|water/, 'Água — frigobar'],
-];
-
-/** Item do cardápio citado na conversa; null quando não há item nenhum. */
-function detectarItemMenu(texto: string, itens: { item: string }[]): string | null {
-  const n = norm(texto);
-  for (const [re, item] of ITEM_MENU) {
-    if (re.test(n) && itens.some((i) => i.item === item)) return item;
   }
   return null;
 }
@@ -456,55 +390,13 @@ interface FluxoReserva {
 
 type RespostaIA = { texto: string; acao?: AcaoTipo; abaEstadia?: AbaEstadia; opcoes?: string[]; abrirPagamento?: { reserva: Reserva; aba: 'cartao' | 'pix' } };
 
-/** Entendimento simples por palavras-chave (pt/en/es/fr/de). */
-function detectarIntencao(texto: string): string {
-  const n = ` ${norm(texto).replace(/[^a-z0-9 ]/g, ' ')} `;
-  const tem = (...ps: string[]) => ps.some((p) => n.includes(p));
-  if (tem('cancelar', 'cancel', 'annuler', 'stornieren')) return 'cancelar';
-  // Ações (fazer, não só perguntar) — antes das perguntas sobre o mesmo tema.
-  const acaoCheck = (...frases: string[]) => frases.some((f) => n.includes(f));
-  if (acaoCheck(' faz o check in ', ' faca o check in ', ' fazer o check in ', ' fazer check in ', ' check in pra mim ', ' checkin pra mim ', ' check in para mim ')) return 'fazerCheckin';
-  if (acaoCheck(' faz o check out ', ' faca o check out ', ' fazer o check out ', ' fazer check out ', ' check out pra mim ', ' checkout pra mim ', ' check out para mim ')) return 'fazerCheckout';
-  if (tem(' login ', ' logar ', ' entra como ', ' entrar como ', ' faz login ', ' faca login ', ' fazer login ', ' login como ', ' sign in ', ' me loga ', ' quero entrar ')) return 'login';
-  if (tem(' criar conta ', ' criar uma conta ', ' cadastrar ', ' cadastro ', ' sign up ', ' quero uma conta ', ' nova conta ')) return 'criarConta';
-  if ((tem(' trocar ', ' mudar ', ' assinar ', ' upgrade ') && tem(' plano ')) || tem(' quero o plano ', ' quero mudar de plano ', ' troca meu plano ', ' muda meu plano ') || (tem(' quero ') && detectarPlano(texto))) return 'trocarPlano';
-  const itemMenu = detectarItemMenu(texto, FRIGOBAR_FALLBACK);
-  if (tem(' room service ', ' servico de quarto ', ' pedir no quarto ', ' pede no quarto ') || (itemMenu && tem(' pedir ', ' quero ', ' traz ', ' me da ', ' me traz '))) return 'pedirQuarto';
-  const idioma = detectarIdioma(texto);
-  if (idioma && (n.trim().split(' ').length <= 3 || tem(' idioma ', ' lingua ', ' language ', ' fala ', ' speak ', ' parle ', ' sprich ', ' muda ', ' troca ', ' switch '))) return 'idioma';
-  if (tem(' ocupacao ', ' lotado ', ' lotacao ', ' quantos hospedes ', ' quantas pessoas ', ' hospedes tem ', ' pessoas hospedadas ', ' hotel cheio ', ' quantos hospedes tem ', ' quantas pessoas tem ', ' hospedados ', ' ocupados ')) return 'ocupacao';
-  if (tem(' fica livre ', ' ficar livre ', ' livre quando ', ' quando fica livre ', ' disponivel a partir ', ' a partir de quando ', ' proxima data livre ', ' quando fica disponivel ')) return 'quartoLivre';
-  if (tem(' receita ', ' despesa ', ' lucro ', ' faturamento ', ' financeiro ', ' quanto o hotel ', ' caixa ')) return 'financeiro';
-  if (tem(' funcionario ', ' equipe ', ' cargos ', ' papeis ', ' quem trabalha ', ' quantos funcionarios ', ' funcionarios ')) return 'equipe';
-  if (tem(' cardapio ', ' menu ', ' frigobar ', ' room service ', ' servico de quarto ')) return 'servicos';
-  if (tem(' experiencia ', ' atividades ', ' lazer ', ' o que fazer ', ' passeio ', ' atracoes ', ' diversao ')) return 'experiencias';
-  if (tem(' painel ', ' admin ', ' administrativo ', ' relatorio de vendas ', ' area administrativa ', ' gestao ')) return 'admin';
-  if (tem(' me ajuda ', ' o que voce faz ', ' o que voce pode fazer ', ' ajuda ', ' help ', ' socorro ')) return 'ajuda';
-  if (ehPedidoReserva(texto)) return 'reservar';
-  if (tem('preco', 'diaria', 'price', 'rates', 'rate', 'daily', 'precio', 'prix', 'preis', 'nacht', 'nuit', 'barato', 'luxuoso', 'mais caro', 'cheapest', 'most expensive', 'most luxurious', 'mas barato', 'mas caro', 'moins cher', 'plus cher', 'billigst', 'gunstigst', 'teuerst', 'luxueuse')) return 'precos';
-  if (tem('plano', 'plan', 'forfait', 'tarif', 'tarife')) return 'planos';
-  if (tem('ponto', 'clube', 'club', 'fidelidade', 'punkte')) return 'clube';
-  if (tem('check in', 'checkin', 'chave', 'key', 'schlussel', 'llave', 'cle')) return 'checkin';
-  if (tem('pagamento', 'pagar', 'pix', 'cartao', 'payment', 'pay', 'tarjeta', 'payer', 'carte', 'zahlung', 'bezahlen')) return 'pagamento';
-  if (tem('quarto', 'livre', 'disponivel', 'vago', 'room', 'free', 'available', 'habitacion', 'chambre', 'zimmer', 'frei')) return 'quartos';
-  if (tem('galeria', 'gallery', 'galerie', 'foto', 'photo', 'fotos')) return 'galeria';
-  if (tem('cafe', 'breakfast', 'desayuno', 'petit dejeuner', 'fruhstuck', 'manha')) return 'cafe';
-  if (tem('spa', 'massagem', 'massage', 'masaje')) return 'spa';
-  if (tem('restaurante', 'restaurant')) return 'restaurante';
-  if (tem('check out', 'checkout', 'horario', 'saida', 'abreise', 'depart', 'heure', 'uhrzeit', ' abre ', ' fecha ', ' que horas ')) return 'horarios';
-  if (tem('estadia', 'extrato', 'reserva', 'minha', 'stay', 'folio', 'buchung', 'sejour')) return 'estadia';
-  if (tem('movimento', 'chegada', 'saidas', 'hoje', 'today', 'hoy', "aujourd'hui", 'heute', 'ankunft')) return 'movimento';
-  if (tem(' ola ', ' oi ', 'bom dia', 'boa tarde', 'boa noite', 'hello', ' hi ', 'hola', 'bonjour', 'hallo')) return 'ola';
-  return 'naoEntendi';
-}
-
 /** Monta a resposta com dados reais do site (nunca inventa números). */
 async function construirResposta(
   lang: Lang,
   sessao: Sessao | null,
   pergunta: string,
 ): Promise<RespostaIA> {
-  const intencao = detectarIntencao(pergunta);
+  const intencao = detectarIntencao(pergunta, FRIGOBAR_FALLBACK);
   const hospede = !!sessao && ehHospede(sessao);
   const equipe = !!sessao && !hospede;
   try {
@@ -726,6 +618,23 @@ async function construirResposta(
         if (!mapa.some((q) => q.numero === quarto)) {
           return { texto: t(lang, 'iaResQuartoNaoExiste').replace('{quarto}', String(quarto)) };
         }
+        // Reserva do próprio hóspede: responder com a reserva dele, não com
+        // a data de liberação — foi o bug de "quando o quarto 404 vai ser
+        // liberado?" logo depois de ele mesmo reservar o 404.
+        if (hospede) {
+          const reservas = await minhasReservas().catch(() => [] as Reserva[]);
+          const minha = reservasAtivas(reservas).find((r) => r.quartoNumero === quarto);
+          if (minha) {
+            return {
+              texto: t(lang, 'iaRespQuartoLivreProprio')
+                .replace('{quarto}', String(quarto))
+                .replace('{ci}', fmtData(minha.checkin))
+                .replace('{co}', fmtData(minha.checkout))
+                .replace('{codigo}', minha.id),
+              acao: 'estadia',
+            };
+          }
+        }
         const p = await proximaLivre(quarto);
         if (p.livreAgora) {
           return {
@@ -888,6 +797,22 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         f.etapa = 'quarto';
         setFluxo(f);
         return { texto: t(lang, 'iaResQuartoNaoExiste').replace('{quarto}', String(quarto)) };
+      }
+      // Reserva duplicada: o hóspede já tem uma reserva ativa nesse quarto —
+      // avisa e não inicia o fluxo (o caso "ocupado nas datas pedidas" de
+      // outro hóspede continua sendo tratado por verificarDisponibilidade
+      // com sugestão de outro quarto, abaixo).
+      const reservas = await minhasReservas().catch(() => [] as Reserva[]);
+      const minha = reservasAtivas(reservas).find((r) => r.quartoNumero === quarto);
+      if (minha) {
+        return {
+          texto: t(lang, 'iaResJaReservado')
+            .replace('{quarto}', String(quarto))
+            .replace('{ci}', fmtData(minha.checkin))
+            .replace('{co}', fmtData(minha.checkout))
+            .replace('{codigo}', minha.id),
+          acao: 'estadia',
+        };
       }
       f.etapa = 'datas';
     } else {
@@ -1808,7 +1733,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
     setDigitando(true);
     const fluxoAtivo = fluxoRef.current && fluxoRef.current.etapa !== 'concluido';
     const acaoAtiva = acaoRef.current != null;
-    const intencao = acaoAtiva || fluxoAtivo ? '' : detectarIntencao(pergunta);
+    const intencao = acaoAtiva || fluxoAtivo ? '' : detectarIntencao(pergunta, FRIGOBAR_FALLBACK);
     const acaoIntencao = ['login', 'criarConta', 'fazerCheckin', 'fazerCheckout', 'cancelar', 'trocarPlano', 'pedirQuarto', 'idioma'].includes(intencao);
     const [resp] = await Promise.all([
       fluxoAtivo
