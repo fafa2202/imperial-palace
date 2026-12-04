@@ -331,6 +331,20 @@ html.reduzir-animacoes *,html.reduzir-animacoes *::before,html.reduzir-animacoes
 .login-grid{display:grid;grid-template-columns:1fr 1fr;gap:1.4rem}
 .check-list label{display:flex;align-items:center;gap:.55rem;padding:.45rem 0;cursor:pointer;font-size:.95rem}
 .check-list input{width:18px;height:18px;accent-color:var(--gold)}
+/* Assistente de preferências em 6 etapas */
+.prefs-passos{display:flex;gap:.4rem;flex-wrap:wrap;margin:.2rem 0 .8rem}
+.prefs-passo{border:1px solid var(--line);background:#fff;border-radius:999px;padding:.35rem .8rem;font-size:.85rem;cursor:pointer;color:var(--muted)}
+.prefs-passo.ativo{background:var(--navy);color:#fff;border-color:var(--navy);font-weight:700}
+.prefs-passo.feito{border-color:var(--gold);color:var(--gold2)}
+.prefs-progresso{font-size:.85rem;color:var(--muted);margin-bottom:.2rem}
+.prefs-grupo{font-weight:700;margin:.9rem 0 .3rem;font-size:.92rem}
+.prefs-radio label{display:flex;align-items:center;gap:.55rem;padding:.4rem 0;cursor:pointer;font-size:.95rem}
+.prefs-radio input{width:18px;height:18px;accent-color:var(--gold)}
+.prefs-chip{display:inline-block;border:1px solid var(--line);background:#fff;border-radius:999px;padding:.15rem .6rem;margin:.15rem .25rem .15rem 0;font-size:.85rem}
+.prefs-detalhe{background:var(--sky);border-radius:10px;padding:.7rem .9rem}
+.prefs-detalhe p{margin:.15rem 0}
+.prefs-linhas{display:flex;flex-wrap:wrap;gap:.3rem 1.2rem}
+.prefs-alergia{border:1px solid var(--red);background:#fdeceb;color:#7b1f16;border-radius:10px;padding:.6rem .8rem;margin:.2rem 0 .5rem;font-weight:600}
 
 /* admin */
 .admin{position:fixed;inset:0;background:#eceff1;z-index:200;display:flex;overflow:hidden;padding:14px;gap:14px}

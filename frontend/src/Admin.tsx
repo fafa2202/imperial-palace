@@ -6,6 +6,7 @@ import {
 } from './api';
 import type { Lang } from './i18n';
 import { t } from './i18n';
+import { PrefsResumo } from './components';
 
 type AbaAdmin = 'visao' | 'reservas' | 'alertas' | 'equipe' | 'financeiro' | 'relatorios';
 
@@ -987,6 +988,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   const [limpezas, setLimpezas] = useState<LimpezaPendente[]>([]);
   const [chegadas, setChegadas] = useState<Movimento[]>([]);
   const [saidas, setSaidas] = useState<Movimento[]>([]);
+  const [expandido, setExpandido] = useState<string | null>(null);
   const [erro, setErro] = useState('');
   const [msg, setMsg] = useState('');
 
@@ -1060,19 +1062,40 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       {msg && <p className="msg ok">{msg}</p>}
       <table className="tabela">
         <thead>
-          <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{mostrarTotal && <th>Total</th>}</tr>
+          <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{mostrarTotal && <th>Total</th>}<th>{t(lang, 'preferencias')}</th></tr>
         </thead>
         <tbody>
           {linhas.map((r) => (
-            <tr key={r.reservaId}>
-              <td>{r.hospede}</td>
-              <td>{r.quarto}</td>
-              <td>{r.checkin} → {r.checkout}</td>
-              <td><span className={`badge ${badge(r)}`}>{label(r)}</span></td>
-              {mostrarTotal && <td>{r.total != null ? BRL(r.total) : '—'}</td>}
-            </tr>
+            <>
+              <tr key={r.reservaId}>
+                <td>{r.hospede}</td>
+                <td>{r.quarto}</td>
+                <td>{r.checkin} → {r.checkout}</td>
+                <td><span className={`badge ${badge(r)}`}>{label(r)}</span></td>
+                {mostrarTotal && <td>{r.total != null ? BRL(r.total) : '—'}</td>}
+                <td>
+                  {r.preferencias ? (
+                    <button
+                      className="btn btn-sm btn-outline"
+                      onClick={() => setExpandido(expandido === r.reservaId ? null : r.reservaId)}
+                    >
+                      {expandido === r.reservaId ? t(lang, 'prefsOcultar') : t(lang, 'prefsVer')}
+                    </button>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
+              </tr>
+              {expandido === r.reservaId && r.preferencias && (
+                <tr key={`${r.reservaId}-prefs`}>
+                  <td colSpan={mostrarTotal ? 6 : 5}>
+                    <PrefsResumo prefs={r.preferencias} lang={lang} />
+                  </td>
+                </tr>
+              )}
+            </>
           ))}
-          {linhas.length === 0 && <tr><td colSpan={5} className="muted">Nenhuma reserva.</td></tr>}
+          {linhas.length === 0 && <tr><td colSpan={6} className="muted">Nenhuma reserva.</td></tr>}
         </tbody>
       </table>
       <p className="muted" style={{ marginTop: '.5rem' }}>

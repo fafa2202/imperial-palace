@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import type { PreferenciasEquipe } from './api';
+import { t, type Lang } from './i18n';
 
 // ---------- Modal genérico (janela grande centralizada) ----------
 export function Modal({
@@ -72,27 +74,236 @@ export function Campo({
   );
 }
 
-// ---------- Preferências do hóspede (modal "O que você quer na sua estadia?") ----------
+// ---------- Preferências do hóspede (assistente em 6 etapas) ----------
+// Etapa 1 (a original, sem mudar os itens nem os textos): massagens,
+// descontos, frigobar, café da manhã no quarto, alergias (+ o texto
+// das alergias). Etapas 2–6: bebidas, comidas, quarto, rotina, lazer.
+// O JSON fica guardado na conta (preferenciasJson), no mesmo campo de
+// antes — as etapas novas só acrescentam chaves.
 export const PREFS_OPCOES = [
-  { id: 'massagens', label: 'Massagens' },
-  { id: 'descontos', label: 'Descontos' },
-  { id: 'frigobar', label: 'Frigobar' },
-  { id: 'cafe-quarto', label: 'Café da manhã no quarto' },
-  { id: 'alergias', label: 'Alergias ou restrições' },
+  { id: 'massagens', chave: 'prefMassagens' },
+  { id: 'descontos', chave: 'prefDescontos' },
+  { id: 'frigobar', chave: 'prefFrigobar' },
+  { id: 'cafe-quarto', chave: 'cafeQuarto' },
+  { id: 'alergias', chave: 'alergias' },
 ];
 
+export const PREFS_BEBIDAS = [
+  { id: 'agua-gas', chave: 'bebAguaGas' },
+  { id: 'agua', chave: 'bebAgua' },
+  { id: 'cafe', chave: 'bebCafe' },
+  { id: 'cha', chave: 'bebCha' },
+  { id: 'suco', chave: 'bebSuco' },
+  { id: 'refrigerante', chave: 'bebRefri' },
+  { id: 'cerveja', chave: 'bebCerveja' },
+  { id: 'vinho', chave: 'bebVinho' },
+  { id: 'espumante', chave: 'bebEspumante' },
+  { id: 'drinks', chave: 'bebDrinks' },
+  { id: 'leite', chave: 'bebLeite' },
+];
+export const PREFS_BEBIDAS_ALCOOL = ['cerveja', 'vinho', 'espumante', 'drinks'];
+
+export const PREFS_CAFE_MANHA = [
+  { id: 'frutas', chave: 'comFrutas' },
+  { id: 'paes', chave: 'comPaes' },
+  { id: 'ovos', chave: 'comOvos' },
+  { id: 'tapioca', chave: 'comTapioca' },
+  { id: 'bolo', chave: 'comBolo' },
+  { id: 'iogurte', chave: 'comIogurte' },
+];
+export const PREFS_DIETA = [
+  { id: 'vegetariano', chave: 'dietaVegetariano' },
+  { id: 'vegano', chave: 'dietaVegano' },
+  { id: 'sem-gluten', chave: 'dietaSemGluten' },
+  { id: 'sem-lactose', chave: 'dietaSemLactose' },
+];
+export const PREFS_TRAVESSEIRO = [
+  { id: 'macio', chave: 'travMacio' },
+  { id: 'firme', chave: 'travFirme' },
+];
+export const PREFS_TEMPERATURA = [
+  { id: 'frio', chave: 'tempFrio' },
+  { id: 'agradavel', chave: 'tempAgradavel' },
+  { id: 'quente', chave: 'tempQuente' },
+];
+export const PREFS_ANDAR = [
+  { id: 'alto', chave: 'andarAlto' },
+  { id: 'baixo', chave: 'andarBaixo' },
+  { id: 'tanto-faz', chave: 'andarTantoFaz' },
+];
+export const PREFS_CAMA = [
+  { id: 'king', chave: 'camaKing' },
+  { id: 'queen', chave: 'camaQueen' },
+  { id: 'solteiro', chave: 'camaSolteiro' },
+];
+export const PREFS_LAZER = [
+  { id: 'spa', chave: 'lazerSpa' },
+  { id: 'piscina', chave: 'lazerPiscina' },
+  { id: 'academia', chave: 'lazerAcademia' },
+  { id: 'restaurante', chave: 'lazerRestaurante' },
+  { id: 'transfer', chave: 'lazerTransfer' },
+  { id: 'passeios', chave: 'lazerPasseios' },
+  { id: 'trabalho', chave: 'lazerTrabalho' },
+];
+
+export interface PrefsCompletas {
+  preferencias: string[];
+  alergias: string;
+  bebidas: string[];
+  semAlcool: boolean;
+  bebidasObs: string;
+  cafeManha: string[];
+  dieta: string[];
+  comidasObs: string;
+  travesseiro: string;
+  temperatura: string;
+  andar: string;
+  silencioso: boolean;
+  cama: string;
+  toalhasExtras: boolean;
+  blackout: boolean;
+  acordar: string;
+  limpezaHora: string;
+  naoPerturbe: boolean;
+  earlyCheckin: boolean;
+  lateCheckout: boolean;
+  lazer: string[];
+}
+
+export const PREFS_COMPLETAS_VAZIAS: PrefsCompletas = {
+  preferencias: [], alergias: '',
+  bebidas: [], semAlcool: false, bebidasObs: '',
+  cafeManha: [], dieta: [], comidasObs: '',
+  travesseiro: '', temperatura: '', andar: '',
+  silencioso: false, cama: '', toalhasExtras: false, blackout: false,
+  acordar: '', limpezaHora: '', naoPerturbe: false, earlyCheckin: false, lateCheckout: false,
+  lazer: [],
+};
+
+export function jsonParaPrefsCompletas(json: string): PrefsCompletas {
+  try {
+    const o = JSON.parse(json || '{}') as Partial<PrefsCompletas>;
+    const lista = (v: unknown) =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    const texto = (v: unknown) => (typeof v === 'string' ? v : '');
+    return {
+      preferencias: lista(o.preferencias),
+      alergias: texto(o.alergias),
+      bebidas: lista(o.bebidas),
+      semAlcool: o.semAlcool === true,
+      bebidasObs: texto(o.bebidasObs),
+      cafeManha: lista(o.cafeManha),
+      dieta: lista(o.dieta),
+      comidasObs: texto(o.comidasObs),
+      travesseiro: texto(o.travesseiro),
+      temperatura: texto(o.temperatura),
+      andar: texto(o.andar),
+      silencioso: o.silencioso === true,
+      cama: texto(o.cama),
+      toalhasExtras: o.toalhasExtras === true,
+      blackout: o.blackout === true,
+      acordar: texto(o.acordar),
+      limpezaHora: texto(o.limpezaHora),
+      naoPerturbe: o.naoPerturbe === true,
+      earlyCheckin: o.earlyCheckin === true,
+      lateCheckout: o.lateCheckout === true,
+      lazer: lista(o.lazer),
+    };
+  } catch {
+    return { ...PREFS_COMPLETAS_VAZIAS };
+  }
+}
+
+export function prefsCompletasParaJson(p: PrefsCompletas): string {
+  return JSON.stringify(p);
+}
+
+// Compat: a etapa 1 sozinha (o formato antigo continua válido).
 export function prefsParaJson(marcadas: string[], alergiasTexto: string): string {
   return JSON.stringify({ preferencias: marcadas, alergias: alergiasTexto });
 }
 
 export function jsonParaPrefs(json: string): { marcadas: string[]; alergias: string } {
-  try {
-    const o = JSON.parse(json || '{}');
-    return {
-      marcadas: Array.isArray(o.preferencias) ? o.preferencias : [],
-      alergias: typeof o.alergias === 'string' ? o.alergias : '',
-    };
-  } catch {
-    return { marcadas: [], alergias: '' };
-  }
+  const p = jsonParaPrefsCompletas(json);
+  return { marcadas: p.preferencias, alergias: p.alergias };
+}
+
+// ---------- Resumo das preferências para a equipe ----------
+// Só mostra o que o hóspede respondeu — o servidor já filtra as seções
+// por cargo (o filtro vive no backend; aqui é só a apresentação).
+export function PrefsResumo({ prefs, lang }: { prefs: PreferenciasEquipe; lang: Lang }) {
+  const rotulo = (lista: { id: string; chave: string }[], id: string) =>
+    t(lang, lista.find((o) => o.id === id)?.chave ?? id);
+  const chips = (lista: { id: string; chave: string }[], ids?: string[]) =>
+    (ids ?? []).map((id) => (
+      <span key={id} className="prefs-chip">{rotulo(lista, id)}</span>
+    ));
+  const temAlgo =
+    (prefs.alergias ?? '') !== '' ||
+    (prefs.bebidas ?? []).length > 0 || prefs.semAlcool || (prefs.bebidasObs ?? '') !== '' ||
+    (prefs.cafeManha ?? []).length > 0 || (prefs.dieta ?? []).length > 0 || (prefs.comidasObs ?? '') !== '' ||
+    prefs.travesseiro || prefs.temperatura || prefs.andar || prefs.silencioso ||
+    prefs.cama || prefs.toalhasExtras || prefs.blackout ||
+    prefs.acordar || prefs.limpezaHora || prefs.naoPerturbe || prefs.earlyCheckin || prefs.lateCheckout ||
+    (prefs.lazer ?? []).length > 0;
+  if (!temAlgo) return <p className="muted">{t(lang, 'prefsSemPreferencias')}</p>;
+  return (
+    <div className="prefs-detalhe">
+      {(prefs.alergias ?? '') !== '' && (
+        <div className="prefs-alergia">
+          <strong>⚠ {t(lang, 'prefsAlergia')}:</strong> {prefs.alergias}
+        </div>
+      )}
+      {((prefs.bebidas ?? []).length > 0 || prefs.semAlcool || (prefs.bebidasObs ?? '') !== '') && (
+        <div>
+          <p className="prefs-grupo">{t(lang, 'prefsSecBebidas')}</p>
+          <p>{chips(PREFS_BEBIDAS, prefs.bebidas)}{prefs.semAlcool && <span className="prefs-chip">{t(lang, 'bebSemAlcool')}</span>}</p>
+          {(prefs.bebidasObs ?? '') !== '' && <p className="muted">“{prefs.bebidasObs}”</p>}
+        </div>
+      )}
+      {((prefs.cafeManha ?? []).length > 0 || (prefs.dieta ?? []).length > 0 || (prefs.comidasObs ?? '') !== '') && (
+        <div>
+          <p className="prefs-grupo">{t(lang, 'prefsSecComidas')}</p>
+          <p>{chips(PREFS_CAFE_MANHA, prefs.cafeManha)}{chips(PREFS_DIETA, prefs.dieta)}</p>
+          {(prefs.comidasObs ?? '') !== '' && <p className="muted">“{prefs.comidasObs}”</p>}
+        </div>
+      )}
+      {(prefs.travesseiro || prefs.temperatura || prefs.andar || prefs.silencioso || prefs.cama || prefs.toalhasExtras || prefs.blackout) && (
+        <div>
+          <p className="prefs-grupo">{t(lang, 'prefsSecQuarto')}</p>
+          <p className="prefs-linhas">
+            {prefs.travesseiro && <span>{t(lang, 'prefsTravesseiro')}: <strong>{rotulo(PREFS_TRAVESSEIRO, prefs.travesseiro)}</strong></span>}
+            {prefs.temperatura && <span>{t(lang, 'prefsTemperatura')}: <strong>{rotulo(PREFS_TEMPERATURA, prefs.temperatura)}</strong></span>}
+            {prefs.andar && <span>{t(lang, 'prefsAndar')}: <strong>{rotulo(PREFS_ANDAR, prefs.andar)}</strong></span>}
+            {prefs.cama && <span>{t(lang, 'prefsCama')}: <strong>{rotulo(PREFS_CAMA, prefs.cama)}</strong></span>}
+          </p>
+          <p>
+            {prefs.silencioso && <span className="prefs-chip">{t(lang, 'quartoSilencioso')}</span>}
+            {prefs.toalhasExtras && <span className="prefs-chip">{t(lang, 'toalhasExtras')}</span>}
+            {prefs.blackout && <span className="prefs-chip">{t(lang, 'blackout')}</span>}
+          </p>
+        </div>
+      )}
+      {(prefs.acordar || prefs.limpezaHora || prefs.naoPerturbe || prefs.earlyCheckin || prefs.lateCheckout) && (
+        <div>
+          <p className="prefs-grupo">{t(lang, 'prefsSecRotina')}</p>
+          <p className="prefs-linhas">
+            {prefs.acordar && <span>{t(lang, 'rotinaAcordar')}: <strong>{prefs.acordar}</strong></span>}
+            {prefs.limpezaHora && <span>{t(lang, 'rotinaLimpeza')}: <strong>{prefs.limpezaHora}</strong></span>}
+          </p>
+          <p>
+            {prefs.naoPerturbe && <span className="prefs-chip">{t(lang, 'naoPerturbe')}</span>}
+            {prefs.earlyCheckin && <span className="prefs-chip">{t(lang, 'earlyCheckin')}</span>}
+            {prefs.lateCheckout && <span className="prefs-chip">{t(lang, 'lateCheckout')}</span>}
+          </p>
+        </div>
+      )}
+      {(prefs.lazer ?? []).length > 0 && (
+        <div>
+          <p className="prefs-grupo">{t(lang, 'prefsSecLazer')}</p>
+          <p>{chips(PREFS_LAZER, prefs.lazer)}</p>
+        </div>
+      )}
+    </div>
+  );
 }

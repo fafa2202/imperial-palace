@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { cadastroCliente, guardarSessao, login, salvarPreferencias, type Sessao } from './api';
-import { Modal, Campo, PREFS_OPCOES, prefsParaJson } from './components';
+import { Modal, Campo, PREFS_COMPLETAS_VAZIAS } from './components';
 import type { Lang } from './i18n';
 import { t } from './i18n';
+import { PrefsWizard } from './PrefsWizard';
 
 export function AuthModal({
   lang,
@@ -187,34 +188,22 @@ export function PrefsModal({
   onSalvar: (json: string) => void;
   onPular: () => void;
 }) {
-  const [marcadas, setMarcadas] = useState<string[]>([]);
-  const [alergias, setAlergias] = useState('');
-  const toggle = (id: string) =>
-    setMarcadas((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
+  // Assistente em 6 etapas. Cada etapa salva ao avançar (o cadastro já
+  // criou a sessão, então o salvar funciona); "Pular" avança sem salvar.
   return (
-    <Modal onFechar={onPular} titulo={t(lang, 'oQueQuer')}>
-      <p className="muted" style={{ marginBottom: '.6rem' }}>
-        Conte o que você quer na sua estadia — você pode mudar depois em «Minhas preferências».
-      </p>
-      <div className="check-list">
-        {PREFS_OPCOES.map((o) => (
-          <label key={o.id}>
-            <input type="checkbox" checked={marcadas.includes(o.id)} onChange={() => toggle(o.id)} />
-            {o.label}
-          </label>
-        ))}
-      </div>
-      <Campo label={t(lang, 'alergias')}>
-        <textarea value={alergias} onChange={(e) => setAlergias(e.target.value)} placeholder="Ex.: sem glúten, sem amendoim…" />
-      </Campo>
-      <div className="linha">
-        <button className="btn btn-gold" onClick={() => onSalvar(prefsParaJson(marcadas, alergias))}>
-          {t(lang, 'salvar')}
-        </button>
-        <button className="btn btn-outline" onClick={onPular}>
-          {t(lang, 'pular')}
-        </button>
-      </div>
-    </Modal>
+    <PrefsWizard
+      lang={lang}
+      initial={PREFS_COMPLETAS_VAZIAS}
+      modo="modal"
+      onSalvarEtapa={async (json) => {
+        try {
+          await salvarPreferencias(json, null);
+        } catch {
+          /* preferências são opcionais: não bloqueiam a entrada */
+        }
+      }}
+      onConcluir={async (json) => onSalvar(json)}
+      onPularTudo={onPular}
+    />
   );
 }

@@ -7,7 +7,8 @@ import {
 } from './api';
 import { ComprovanteQr, PagamentoModal } from './Booking';
 import { Configuracoes } from './Config';
-import { Modal, Campo, PREFS_OPCOES, jsonParaPrefs, prefsParaJson } from './components';
+import { Modal, Campo, jsonParaPrefsCompletas, type PrefsCompletas } from './components';
+import { PrefsWizard } from './PrefsWizard';
 import { FRIGOBAR_FALLBACK, PLANOS } from './data';
 import type { Lang } from './i18n';
 import { t } from './i18n';
@@ -670,55 +671,43 @@ export function CartoesTab({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
 }
 
 // ---------------- Preferências ----------------
+// O mesmo assistente em 6 etapas do cadastro — aqui dá para voltar e
+// mudar todas as respostas depois. A data de nascimento fica em
+// Configurações → Perfil (já existia lá); aqui ficam só as preferências.
 function PrefsTab({ lang, notify }: { lang: Lang; notify: (m: string) => void }) {
   const [conta, setConta] = useState<Conta | null>(null);
-  const [marcadas, setMarcadas] = useState<string[]>([]);
-  const [alergias, setAlergias] = useState('');
-  const [nasc, setNasc] = useState('');
+  const [initial, setInitial] = useState<PrefsCompletas | null>(null);
   const [erro, setErro] = useState('');
   useEffect(() => {
     getConta()
       .then((c) => {
         setConta(c);
-        const p = jsonParaPrefs(c.preferenciasJson || '');
-        setMarcadas(p.marcadas);
-        setAlergias(p.alergias);
-        setNasc(c.dataNascimento || '');
+        setInitial(jsonParaPrefsCompletas(c.preferenciasJson || ''));
       })
       .catch((e) => setErro(e instanceof Error ? e.message : ''));
   }, []);
-  const toggle = (id: string) =>
-    setMarcadas((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
-  async function salvar() {
+  async function salvarEtapa(json: string) {
     setErro('');
     try {
-      await salvarPreferencias(prefsParaJson(marcadas, alergias), nasc || null);
-      notify('Preferências salvas.');
+      await salvarPreferencias(json, null);
+      notify(t(lang, 'prefsSalvas'));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui salvar.');
     }
   }
-  if (!conta) return <p className="muted">{erro || t(lang, 'carregando')}</p>;
+  if (!conta || !initial) return <p className="muted">{erro || t(lang, 'carregando')}</p>;
   return (
     <div>
       <p className="muted" style={{ marginBottom: '.6rem' }}>
         {conta.nome} · {conta.usuario}
       </p>
-      <div className="check-list">
-        {PREFS_OPCOES.map((o) => (
-          <label key={o.id}>
-            <input type="checkbox" checked={marcadas.includes(o.id)} onChange={() => toggle(o.id)} />
-            {o.label}
-          </label>
-        ))}
-      </div>
-      <Campo label={t(lang, 'alergias')}>
-        <textarea value={alergias} onChange={(e) => setAlergias(e.target.value)} placeholder="Ex.: sem glúten, sem amendoim…" />
-      </Campo>
-      <Campo label="Data de nascimento (pontos em dobro no mês do aniversário)">
-        <input type="date" value={nasc} onChange={(e) => setNasc(e.target.value)} />
-      </Campo>
-      <button className="btn btn-gold" onClick={salvar}>{t(lang, 'salvar')}</button>
+      <PrefsWizard
+        lang={lang}
+        initial={initial}
+        modo="aba"
+        onSalvarEtapa={salvarEtapa}
+        onConcluir={salvarEtapa}
+      />
       {erro && <p className="msg erro">{erro}</p>}
     </div>
   );

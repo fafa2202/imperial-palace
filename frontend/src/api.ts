@@ -508,6 +508,37 @@ export const ficarMaisDias = (id: string, dias: number, aceitarTrocaPara?: numbe
   );
 
 // ---- equipe / admin ----
+/**
+ * Preferências do hóspede vistas no painel da equipe — o servidor já
+ * filtra as seções por cargo (o filtro vive no backend): alergias para
+ * todos os perfis (segurança); bebidas/comidas para Concierge,
+ * Restaurante e Recepção; quarto/rotina para Governança, Camareira e
+ * Recepção; lazer para Spa, Concierge e Recepção. Campos ausentes =
+ * seção não visível para aquele cargo.
+ */
+export interface PreferenciasEquipe {
+  alergias?: string;
+  bebidas?: string[];
+  semAlcool?: boolean;
+  bebidasObs?: string;
+  cafeManha?: string[];
+  dieta?: string[];
+  comidasObs?: string;
+  travesseiro?: string;
+  temperatura?: string;
+  andar?: string;
+  cama?: string;
+  silencioso?: boolean;
+  toalhasExtras?: boolean;
+  blackout?: boolean;
+  acordar?: string;
+  limpezaHora?: string;
+  naoPerturbe?: boolean;
+  earlyCheckin?: boolean;
+  lateCheckout?: boolean;
+  lazer?: string[];
+}
+
 export interface PainelEquipeLinha {
   reservaId: string;
   hospede: string;
@@ -518,6 +549,7 @@ export interface PainelEquipeLinha {
   pago: boolean;
   total?: number;
   pagoCom?: string;
+  preferencias?: PreferenciasEquipe;
 }
 /**
  * Painel da equipe: o perfil vem DO CARGO de quem chamou (o backend

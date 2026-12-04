@@ -836,6 +836,9 @@ public class HotelController {
                 linha.put("total", r.totalGeral());
                 linha.put("pagoCom", r.getPagoCom() == null ? "" : r.getPagoCom());
             }
+            Map<String, Object> prefs = preferenciasParaPerfil(
+                    hotel.preferenciasJsonDe(r.getContaEmail()), perfilReal);
+            if (prefs != null) linha.put("preferencias", prefs);
             return linha;
         }).toList();
         Map<String, Object> corpo = new LinkedHashMap<>();
@@ -850,6 +853,66 @@ public class HotelController {
             corpo.put("limpezasPendentes", hotel.listarLimpezasPendentes());
         }
         return corpo;
+    }
+
+    /**
+     * Preferências do hóspede filtradas pelo cargo de quem chamou (o
+     * filtro vive no backend, nunca no cliente): alergias para todos os
+     * perfis (segurança — quem atende o hóspede precisa saber);
+     * bebidas/comidas para Concierge, Restaurante e Recepção;
+     * quarto/rotina para Governança, Camareira e Recepção; lazer para
+     * Spa, Concierge e Recepção. A Recepção vê tudo. Devolve null quando
+     * não há conta, não há JSON ou ele não abre (o campo some da linha).
+     */
+    private Map<String, Object> preferenciasParaPerfil(String json, String perfil) {
+        if (json == null || json.isBlank()) return null;
+        Map<String, Object> o;
+        try {
+            o = JSON.readValue(json, Map.class);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (o.get("alergias") instanceof String a && !a.isBlank()) out.put("alergias", a);
+        boolean comidas = "concierge".equals(perfil) || "restaurante".equals(perfil) || "recepcao".equals(perfil);
+        boolean quarto = "governanca".equals(perfil) || "camareira".equals(perfil) || "recepcao".equals(perfil);
+        boolean lazer = "spa".equals(perfil) || "concierge".equals(perfil) || "recepcao".equals(perfil);
+        if (comidas) {
+            copiarLista(o, out, "bebidas");
+            copiar(o, out, "semAlcool");
+            copiar(o, out, "bebidasObs");
+            copiarLista(o, out, "cafeManha");
+            copiarLista(o, out, "dieta");
+            copiar(o, out, "comidasObs");
+        }
+        if (quarto) {
+            copiar(o, out, "travesseiro");
+            copiar(o, out, "temperatura");
+            copiar(o, out, "andar");
+            copiar(o, out, "silencioso");
+            copiar(o, out, "cama");
+            copiar(o, out, "toalhasExtras");
+            copiar(o, out, "blackout");
+            copiar(o, out, "acordar");
+            copiar(o, out, "limpezaHora");
+            copiar(o, out, "naoPerturbe");
+            copiar(o, out, "earlyCheckin");
+            copiar(o, out, "lateCheckout");
+        }
+        if (lazer) copiarLista(o, out, "lazer");
+        return out;
+    }
+
+    private void copiar(Map<String, Object> origem, Map<String, Object> destino, String chave) {
+        Object v = origem.get(chave);
+        if (v == null) return;
+        if (v instanceof String s && s.isBlank()) return;
+        destino.put(chave, v);
+    }
+
+    private void copiarLista(Map<String, Object> origem, Map<String, Object> destino, String chave) {
+        Object v = origem.get(chave);
+        if (v instanceof List<?> lista && !lista.isEmpty()) destino.put(chave, lista);
     }
 
     /** Alerta pertence ao perfil de quem chamou? (Recepção vê todos.) */

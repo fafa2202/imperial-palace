@@ -1740,6 +1740,13 @@ public class HotelService {
         return contasRepo.save(conta);
     }
 
+    /** JSON de preferências da conta do hóspede (null se não houver conta). */
+    public String preferenciasJsonDe(String contaEmail) {
+        if (contaEmail == null) return null;
+        return contasRepo.findById(contaEmail.trim().toLowerCase())
+                .map(Conta::getPreferenciasJson).orElse(null);
+    }
+
     public Conta salvarDataNascimento(String contaEmail, LocalDate dataNascimento) {
         Conta conta = contasRepo.findById(contaEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
