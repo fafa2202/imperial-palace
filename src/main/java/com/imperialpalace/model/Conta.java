@@ -89,6 +89,9 @@ public class Conta {
     @Column(length = 4000)
     private String preferenciasJson;
 
+    /** Id do cliente no Asaas ("cus_...") — evita criar um cliente novo a cada pagamento. */
+    private String asaasCustomerId;
+
     private Instant criadoEm;
 
     public Conta() {}
@@ -144,6 +147,8 @@ public class Conta {
     public void setConfigJson(String configJson) { this.configJson = configJson; }
     public String getPreferenciasJson() { return preferenciasJson; }
     public void setPreferenciasJson(String preferenciasJson) { this.preferenciasJson = preferenciasJson; }
+    public String getAsaasCustomerId() { return asaasCustomerId; }
+    public void setAsaasCustomerId(String asaasCustomerId) { this.asaasCustomerId = asaasCustomerId; }
     public String getFotoUrl() { return fotoUrl; }
     public void setFotoUrl(String fotoUrl) { this.fotoUrl = fotoUrl; }
     public String getBio() { return bio; }

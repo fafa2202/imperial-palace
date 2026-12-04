@@ -25,6 +25,12 @@ public class DemoPaymentProvider implements PaymentProvider {
         return "DEMO";
     }
 
+    /** Demonstração: o PIX confirma na hora (não há cobrança real). */
+    @Override
+    public boolean confirmacaoImediataPix() {
+        return true;
+    }
+
     @Override
     public PaymentResult cobrarCartao(String reservaId, BigDecimal valor,
                                       String ultimos4Digitos, int parcelas) {

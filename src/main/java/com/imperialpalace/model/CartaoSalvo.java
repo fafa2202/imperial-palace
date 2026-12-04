@@ -10,7 +10,9 @@ import java.time.Instant;
 
 /**
  * Cartão salvo do hóspede. Guarda SÓ bandeira, últimos 4 dígitos, nome do
- * titular e validade — nunca o número completo nem o CVV.
+ * titular e validade — nunca o número completo nem o CVV. No modo Asaas,
+ * guarda também o token do cartão (creditCardToken), que só vale junto com
+ * a chave da API do Asaas e serve para pagar sem digitar o número.
  */
 @Entity
 @Table(name = "cartoes_salvos")
@@ -31,6 +33,9 @@ public class CartaoSalvo {
 
     /** MM/AA. */
     private String validade;
+
+    /** Token do cartão no Asaas (creditCardToken) — null no modo demonstração. */
+    private String tokenAsaas;
 
     private Instant criadoEm;
 
@@ -58,6 +63,8 @@ public class CartaoSalvo {
     public void setNomeTitular(String nomeTitular) { this.nomeTitular = nomeTitular; }
     public String getValidade() { return validade; }
     public void setValidade(String validade) { this.validade = validade; }
+    public String getTokenAsaas() { return tokenAsaas; }
+    public void setTokenAsaas(String tokenAsaas) { this.tokenAsaas = tokenAsaas; }
     public Instant getCriadoEm() { return criadoEm; }
     public void setCriadoEm(Instant criadoEm) { this.criadoEm = criadoEm; }
 }

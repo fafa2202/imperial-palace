@@ -14,6 +14,8 @@ import com.imperialpalace.payment.PaymentProvider;
 import com.imperialpalace.service.CpfValidator;
 import com.imperialpalace.service.HotelService;
 import com.imperialpalace.service.PresencaService;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -52,13 +54,26 @@ public class HotelController {
     private final PaymentProvider pagamento;
     private final AuthService auth;
     private final PresencaService presenca;
+    private final Environment env;
 
     public HotelController(HotelService hotel, PaymentProvider pagamento, AuthService auth,
-                           PresencaService presenca) {
+                           PresencaService presenca, Environment env) {
         this.hotel = hotel;
         this.pagamento = pagamento;
         this.auth = auth;
         this.presenca = presenca;
+        this.env = env;
+    }
+
+    /**
+     * IP do dispositivo do pagador, para o Asaas (que exige o remoteIp na
+     * cobrança de cartão). Respeita o X-Forwarded-For quando há proxy.
+     */
+    private String ipDaRequisicao(HttpServletRequest req) {
+        if (req == null) return null;
+        String fwd = req.getHeader("X-Forwarded-For");
+        if (fwd != null && !fwd.isBlank()) return fwd.split(",")[0].trim();
+        return req.getRemoteAddr();
     }
 
     private Usuario exigirLogin(String token) {
@@ -431,6 +446,8 @@ public class HotelController {
                 "demonstracao", "DEMO".equals(pagamento.nome()),
                 "aviso", "DEMO".equals(pagamento.nome())
                         ? "Pagamento de DEMONSTRAÇÃO — nenhum valor será cobrado e nenhum dado de cartão é guardado."
+                        : "ASAAS".equals(pagamento.nome())
+                        ? "Pagamento real via Asaas (PIX + cartão). A confirmação do PIX é por polling, até o site ter endereço público para o webhook."
                         : "Pagamento real via Mercado Pago.",
                 "travaMinutos", 15,
                 "pixMinutos", 30,
@@ -638,19 +655,22 @@ public class HotelController {
         return ResponseEntity.ok(reservaView(reserva));
     }
 
-    public record PagamentoCartaoReq(String numeroCartao, int parcelas, Boolean salvarCartao, Long cartaoSalvoId) {}
+    public record PagamentoCartaoReq(String numeroCartao, int parcelas, Boolean salvarCartao, Long cartaoSalvoId,
+                                     String nomeTitular, String validade, String cvv) {}
 
     @PostMapping("/reservas/{id}/pagamento-cartao")
     public ResponseEntity<?> pagarCartao(@PathVariable String id,
                                          @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                         @RequestBody PagamentoCartaoReq req) {
+                                         @RequestBody PagamentoCartaoReq req,
+                                         HttpServletRequest httpReq) {
         Usuario u = exigirLogin(token);
         exigirReservaDono(id, u);
         Reserva reserva;
         if (req.cartaoSalvoId() != null) {
             reserva = hotel.pagarComCartaoSalvo(id, req.cartaoSalvoId(), req.parcelas());
         } else {
-            reserva = hotel.pagarCartao(id, req.numeroCartao(), req.parcelas(), req.salvarCartao());
+            reserva = hotel.pagarCartao(id, req.numeroCartao(), req.parcelas(), req.salvarCartao(),
+                    req.nomeTitular(), req.validade(), req.cvv(), ipDaRequisicao(httpReq));
         }
         if (reserva.getStatus() == Reserva.Status.CHECKIN_BLOQUEADO) {
             return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(reservaView(reserva));
@@ -672,6 +692,50 @@ public class HotelController {
         Usuario u = exigirLogin(token);
         exigirReservaDono(id, u);
         return reservaView(hotel.simularPixPago(id));
+    }
+
+    /**
+     * Polling do PIX real (Asaas): consulta o status da cobrança e confirma
+     * na hora se já foi pago (reserva, diferença ou saldo). A aba PIX chama
+     * este endpoint a cada 15 s até RECEIVED/CONFIRMED ou o cancelamento
+     * automático de 30 min. No modo demonstração, só devolve o estado atual.
+     */
+    @GetMapping("/reservas/{id}/status-pagamento")
+    public Map<String, Object> statusPagamento(@PathVariable String id,
+                                               @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLogin(token);
+        exigirReservaDonoOuEquipe(id, u);
+        return hotel.consultarStatusPagamento(id);
+    }
+
+    /**
+     * Webhook do Asaas (POST /api/asaas/webhook): confirma o pagamento
+     * quando o Asaas avisa (PAYMENT_RECEIVED / PAYMENT_CONFIRMED). Público,
+     * mas só aceita com o token certo no header `asaas-access-token`
+     * (configuração asaas.webhook-token / ASAAS_WEBHOOK_TOKEN). Sem o token
+     * configurado, recusa tudo (fail-closed). O site ainda não tem URL
+     * pública — a confirmação principal, por enquanto, é o polling.
+     */
+    @PostMapping("/asaas/webhook")
+    public ResponseEntity<?> webhookAsaas(
+            @RequestHeader(value = "asaas-access-token", required = false) String token,
+            @RequestBody Map<String, Object> corpo) {
+        String esperado = env.getProperty("asaas.webhook-token");
+        if (esperado == null || esperado.isBlank()) esperado = env.getProperty("ASAAS_WEBHOOK_TOKEN");
+        if (esperado == null || esperado.isBlank() || token == null || !token.equals(esperado)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("ok", false));
+        }
+        String evento = corpo == null ? "" : String.valueOf(corpo.getOrDefault("event", ""));
+        if (!"PAYMENT_RECEIVED".equals(evento) && !"PAYMENT_CONFIRMED".equals(evento)) {
+            return ResponseEntity.ok(Map.of("ok", true));
+        }
+        Object pay = corpo.get("payment");
+        String pagamentoId = "";
+        if (pay instanceof Map<?, ?> m && m.get("id") != null) {
+            pagamentoId = String.valueOf(m.get("id"));
+        }
+        hotel.confirmarPagamentoAsaas(pagamentoId);
+        return ResponseEntity.ok(Map.of("ok", true));
     }
 
     // ---- check-in online / chave digital / check-out digital ---------------
@@ -697,18 +761,21 @@ public class HotelController {
         return ResponseEntity.ok(view);
     }
 
-    public record QuitarSaldoReq(String meioPagamento, String numeroCartao, Long cartaoSalvoId) {}
+    public record QuitarSaldoReq(String meioPagamento, String numeroCartao, Long cartaoSalvoId,
+                                 String nomeTitular, String validade, String cvv) {}
 
     /** Quita o saldo restante de uma reserva PAGA (check-in: "pagar o saldo agora"). */
     @PostMapping("/reservas/{id}/quitar-saldo")
     public ResponseEntity<?> quitarSaldo(@PathVariable String id,
                                         @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                        @RequestBody QuitarSaldoReq req) {
+                                        @RequestBody QuitarSaldoReq req,
+                                        HttpServletRequest httpReq) {
         Usuario u = exigirLogin(token);
         exigirReservaDonoOuEquipe(id, u);
         return ResponseEntity.ok(reservaView(hotel.quitarSaldo(id,
                 req.meioPagamento() == null ? "CARTAO" : req.meioPagamento(),
-                req.numeroCartao(), req.cartaoSalvoId())));
+                req.numeroCartao(), req.cartaoSalvoId(),
+                req.nomeTitular(), req.validade(), req.cvv(), ipDaRequisicao(httpReq))));
     }
 
     @PostMapping("/reservas/{id}/liberar-chave")
@@ -729,22 +796,26 @@ public class HotelController {
 
     public record CheckoutDigitalReq(String meioPagamento, String numeroCartao, Long cartaoSalvoId,
                                      boolean lateCheckout, Integer avaliacaoNota,
-                                     String avaliacaoComentario) {}
+                                     String avaliacaoComentario,
+                                     String nomeTitular, String validade, String cvv) {}
 
     @PostMapping("/reservas/{id}/checkout-digital")
     public ResponseEntity<?> checkoutDigital(@PathVariable String id,
                                              @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                             @RequestBody CheckoutDigitalReq req) {
+                                             @RequestBody CheckoutDigitalReq req,
+                                             HttpServletRequest httpReq) {
         Usuario u = exigirLogin(token);
         exigirReservaDono(id, u);
         HotelService.CheckoutResult resultado = hotel.checkoutDigital(id,
                 req.meioPagamento() == null ? "CARTAO" : req.meioPagamento(),
                 req.numeroCartao(), req.cartaoSalvoId(), req.lateCheckout(),
-                req.avaliacaoNota(), req.avaliacaoComentario());
+                req.avaliacaoNota(), req.avaliacaoComentario(),
+                req.nomeTitular(), req.validade(), req.cvv(), ipDaRequisicao(httpReq));
         Map<String, Object> view = reservaView(resultado.reserva());
         view.put("recibo", resultado.recibo());
         view.put("saldoPago", resultado.saldoPago());
         view.put("pontosComplemento", resultado.pontosComplemento());
+        view.put("aguardandoPix", resultado.aguardandoPix());
         return ResponseEntity.ok(view);
     }
 
@@ -1081,7 +1152,10 @@ public class HotelController {
         view.put("diferencaPendente", r.getDiferencaPendente() == null ? BigDecimal.ZERO : r.getDiferencaPendente());
         view.put("creditoAlteracao", r.getCreditoAlteracao() == null ? BigDecimal.ZERO : r.getCreditoAlteracao());
         view.put("pixDiferencaCopiaCola", r.getPixDiferencaCopiaCola() == null ? "" : r.getPixDiferencaCopiaCola());
+        view.put("pixDiferencaQrCodeImagem", r.getPixDiferencaQrCodeImagem() == null ? "" : r.getPixDiferencaQrCodeImagem());
         view.put("pixDiferencaExpiraEm", r.getPixDiferencaExpiraEm() == null ? "" : r.getPixDiferencaExpiraEm().toString());
+        view.put("pixQrCodeImagem", r.getPixQrCodeImagem() == null ? "" : r.getPixQrCodeImagem());
+        view.put("pagamentoExternoId", r.getPagamentoExternoId() == null ? "" : r.getPagamentoExternoId());
         view.put("plano", r.getPlano());
         view.put("descontoPlano", r.getDescontoPlano());
         view.put("descontoPontos", r.getDescontoPontos());

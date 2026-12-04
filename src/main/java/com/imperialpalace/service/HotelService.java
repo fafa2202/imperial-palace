@@ -679,6 +679,7 @@ public class HotelService {
             }
             if (r.getStatus() == Reserva.Status.AGUARDANDO_PIX
                     && r.getPixExpiraEm() != null && agora.isAfter(r.getPixExpiraEm())) {
+                cancelarPagamentoExternoSeHouver(r);
                 r.setStatus(Reserva.Status.CANCELADA);
                 r.setMotivoBloqueio("PIX não pago em 30 minutos. Reserva cancelada e quarto liberado.");
                 reservasRepo.save(r);
@@ -696,6 +697,7 @@ public class HotelService {
             return reserva;
         }
         estornarPontos(reserva);
+        cancelarPagamentoExternoSeHouver(reserva);
         reserva.setStatus(Reserva.Status.CANCELADA);
         reserva.setMotivoBloqueio("Reserva cancelada pelo hóspede.");
         Reserva salva = reservasRepo.save(reserva);
@@ -846,8 +848,18 @@ public class HotelService {
         return pagarCartao(id, numeroCartao, parcelas, null);
     }
 
-    /** Paga com cartão de teste. Se salvarCartao=true, guarda o cartão (só bandeira + últimos 4). */
+    /** Paga com cartão. Se salvarCartao=true, guarda o cartão (só bandeira + últimos 4). */
     public Reserva pagarCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao) {
+        return pagarCartao(id, numeroCartao, parcelas, salvarCartao, null, null, null, null);
+    }
+
+    /**
+     * Paga com cartão, com os dados completos (nome, validade e CVV — só
+     * vivem na memória da requisição; o Asaas tokeniza no servidor).
+     * `remoteIp` é o IP do dispositivo do pagador (o Asaas exige).
+     */
+    public Reserva pagarCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao,
+                               String nomeTitular, String validade, String cvv, String remoteIp) {
         Reserva reserva = buscarReservaOuErro(id);
         if (reserva.getStatus() == Reserva.Status.CANCELADA
                 || reserva.getStatus() == Reserva.Status.CONCLUIDA) {
@@ -858,23 +870,30 @@ public class HotelService {
         if (reserva.getStatus() == Reserva.Status.PAGA
                 && reserva.getDiferencaPendente() != null
                 && reserva.getDiferencaPendente().signum() > 0) {
-            return pagarDiferencaCartao(id, numeroCartao, parcelas, salvarCartao);
+            return pagarDiferencaCartao(id, numeroCartao, parcelas, salvarCartao,
+                    nomeTitular, validade, cvv, remoteIp);
         }
         String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
         if (!DemoPaymentProvider.luhnValido(digitos)) {
-            throw new IllegalArgumentException("Número do cartão de teste inválido. Use 4111 1111 1111 1111.");
+            throw new IllegalArgumentException(erroCartaoInvalido());
         }
         String ultimos4 = digitos.substring(digitos.length() - 4);
+        PaymentProvider.CartaoDados dados = new PaymentProvider.CartaoDados(
+                numeroCartao, nomeTitular == null || nomeTitular.isBlank()
+                ? reserva.getHospedeNome() : nomeTitular, validade, cvv);
         PaymentProvider.PaymentResult resultado =
-                pagamento.cobrarCartao(id, reserva.totalAPagar(), ultimos4, Math.max(1, parcelas));
+                pagamento.cobrarCartaoDados(id, reserva.totalAPagar(), dados,
+                        pagadorDe(reserva, remoteIp), Math.max(1, parcelas));
         if (!resultado.aprovado()) {
             // Trava de calote: cartão recusado bloqueia check-in e chave digital.
             reserva.setStatus(Reserva.Status.CHECKIN_BLOQUEADO);
             reserva.setMotivoBloqueio(resultado.motivo());
             return reservasRepo.save(reserva);
         }
+        guardarClienteExterno(reserva, resultado);
         if (Boolean.TRUE.equals(salvarCartao) && reserva.getContaEmail() != null) {
-            salvarCartao(reserva.getContaEmail(), numeroCartao, reserva.getHospedeNome(), "");
+            salvarCartao(reserva.getContaEmail(), numeroCartao, dados.titular(),
+                    validade, resultado.cartaoToken());
         }
         liberarPagamento(reserva, "Cartão •••• " + ultimos4 + " em " + Math.max(1, parcelas) + "x");
         return reserva;
@@ -893,13 +912,25 @@ public class HotelService {
         if (reserva.getContaEmail() == null || !reserva.getContaEmail().equals(cartao.getContaEmail())) {
             throw new IllegalStateException("Este cartão não pertence a esta reserva.");
         }
-        PaymentProvider.PaymentResult resultado =
-                pagamento.cobrarCartao(id, reserva.totalAPagar(), cartao.getUltimos4(), Math.max(1, parcelas));
+        PaymentProvider.PaymentResult resultado;
+        if (cartao.getTokenAsaas() != null && !cartao.getTokenAsaas().isBlank()) {
+            // Asaas: cobra com o token guardado, sem os dados do cartão.
+            resultado = pagamento.cobrarCartaoToken(id, reserva.totalAPagar(), cartao.getTokenAsaas(),
+                    pagadorDe(reserva, null), Math.max(1, parcelas));
+        } else {
+            if ("ASAAS".equals(pagamento.nome())) {
+                throw new IllegalStateException(
+                        "Este cartão salvo não tem token Asaas — digite o número do cartão para pagar.");
+            }
+            resultado = pagamento.cobrarCartao(id, reserva.totalAPagar(),
+                    cartao.getUltimos4(), Math.max(1, parcelas));
+        }
         if (!resultado.aprovado()) {
             reserva.setStatus(Reserva.Status.CHECKIN_BLOQUEADO);
             reserva.setMotivoBloqueio(resultado.motivo());
             return reservasRepo.save(reserva);
         }
+        guardarClienteExterno(reserva, resultado);
         liberarPagamento(reserva, cartao.getBandeira() + " •••• " + cartao.getUltimos4()
                 + " em " + Math.max(1, parcelas) + "x");
         return reserva;
@@ -916,17 +947,29 @@ public class HotelService {
                 && reserva.getDiferencaPendente().signum() > 0) {
             return gerarPixDiferenca(id);
         }
-        PaymentProvider.PaymentResult resultado = pagamento.criarPix(id, reserva.totalAPagar());
+        PaymentProvider.PaymentResult resultado =
+                pagamento.criarPix(id, reserva.totalAPagar(), pagadorDe(reserva, null));
+        if (!resultado.aprovado()) {
+            throw new IllegalStateException("Não consegui gerar o PIX: " + resultado.motivo());
+        }
+        guardarClienteExterno(reserva, resultado);
         reserva.setStatus(Reserva.Status.AGUARDANDO_PIX);
         reserva.setPixCopiaCola(resultado.pixCopiaCola());
+        reserva.setPixQrCodeImagem(resultado.pixQrCodeImagem());
+        reserva.setPagamentoExternoId(resultado.pagamentoExternoId());
         reserva.setPixExpiraEm(agora().plus(PIX_MINUTOS));
         reserva.setPagoCom("PIX (aguardando pagamento)");
         return reservasRepo.save(reserva);
     }
 
-    /** Demonstração: simula a confirmação do PIX (no modo real, quem confirma é o webhook). */
+    /** Demonstração: simula a confirmação do PIX (no modo real, quem confirma é o polling/webhook). */
     public Reserva simularPixPago(String id) {
         Reserva reserva = buscarReservaOuErro(id);
+        if (reserva.getPagamentoExternoId() != null && !reserva.getPagamentoExternoId().isBlank()) {
+            throw new IllegalStateException(
+                    "PIX real via Asaas — a confirmação é automática após o pagamento. "
+                    + "Use o botão \"Já paguei\" para verificar.");
+        }
         // PIX da diferença (reserva continua PAGA): confirma só a diferença.
         if (reserva.getStatus() == Reserva.Status.PAGA
                 && reserva.getPixDiferencaCopiaCola() != null) {
@@ -947,6 +990,12 @@ public class HotelService {
 
     /** Paga só a diferença com cartão (reserva já PAGA: não gera nova chave). */
     public Reserva pagarDiferencaCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao) {
+        return pagarDiferencaCartao(id, numeroCartao, parcelas, salvarCartao, null, null, null, null);
+    }
+
+    /** Paga só a diferença com cartão, com os dados completos (Asaas tokeniza no servidor). */
+    public Reserva pagarDiferencaCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao,
+                                       String nomeTitular, String validade, String cvv, String remoteIp) {
         Reserva reserva = buscarReservaOuErro(id);
         BigDecimal diferenca = reserva.getDiferencaPendente() == null
                 ? BigDecimal.ZERO : reserva.getDiferencaPendente();
@@ -955,16 +1004,22 @@ public class HotelService {
         }
         String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
         if (!DemoPaymentProvider.luhnValido(digitos)) {
-            throw new IllegalArgumentException("Número do cartão de teste inválido. Use 4111 1111 1111 1111.");
+            throw new IllegalArgumentException(erroCartaoInvalido());
         }
         String ultimos4 = digitos.substring(digitos.length() - 4);
+        PaymentProvider.CartaoDados dados = new PaymentProvider.CartaoDados(
+                numeroCartao, nomeTitular == null || nomeTitular.isBlank()
+                ? reserva.getHospedeNome() : nomeTitular, validade, cvv);
         PaymentProvider.PaymentResult resultado =
-                pagamento.cobrarCartao(id, diferenca, ultimos4, Math.max(1, parcelas));
+                pagamento.cobrarCartaoDados(id, diferenca, dados,
+                        pagadorDe(reserva, remoteIp), Math.max(1, parcelas));
         if (!resultado.aprovado()) {
             throw new IllegalStateException("Pagamento da diferença recusado: " + resultado.motivo());
         }
+        guardarClienteExterno(reserva, resultado);
         if (Boolean.TRUE.equals(salvarCartao) && reserva.getContaEmail() != null) {
-            salvarCartao(reserva.getContaEmail(), numeroCartao, reserva.getHospedeNome(), "");
+            salvarCartao(reserva.getContaEmail(), numeroCartao, dados.titular(),
+                    validade, resultado.cartaoToken());
         }
         quitarDiferenca(reserva, "Cartão •••• " + ultimos4 + " em " + Math.max(1, parcelas) + "x");
         return reserva;
@@ -983,11 +1038,21 @@ public class HotelService {
         if (reserva.getContaEmail() == null || !reserva.getContaEmail().equals(cartao.getContaEmail())) {
             throw new IllegalStateException("Este cartão não pertence a esta reserva.");
         }
-        PaymentProvider.PaymentResult resultado =
-                pagamento.cobrarCartao(id, diferenca, cartao.getUltimos4(), Math.max(1, parcelas));
+        PaymentProvider.PaymentResult resultado;
+        if (cartao.getTokenAsaas() != null && !cartao.getTokenAsaas().isBlank()) {
+            resultado = pagamento.cobrarCartaoToken(id, diferenca, cartao.getTokenAsaas(),
+                    pagadorDe(reserva, null), Math.max(1, parcelas));
+        } else {
+            if ("ASAAS".equals(pagamento.nome())) {
+                throw new IllegalStateException(
+                        "Este cartão salvo não tem token Asaas — digite o número do cartão para pagar.");
+            }
+            resultado = pagamento.cobrarCartao(id, diferenca, cartao.getUltimos4(), Math.max(1, parcelas));
+        }
         if (!resultado.aprovado()) {
             throw new IllegalStateException("Pagamento da diferença recusado: " + resultado.motivo());
         }
+        guardarClienteExterno(reserva, resultado);
         quitarDiferenca(reserva, cartao.getBandeira() + " •••• " + cartao.getUltimos4()
                 + " em " + Math.max(1, parcelas) + "x");
         return reserva;
@@ -1001,15 +1066,27 @@ public class HotelService {
         if (diferenca.signum() <= 0) {
             throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
         }
-        PaymentProvider.PaymentResult resultado = pagamento.criarPix(id, diferenca);
+        PaymentProvider.PaymentResult resultado =
+                pagamento.criarPix(id, diferenca, pagadorDe(reserva, null));
+        if (!resultado.aprovado()) {
+            throw new IllegalStateException("Não consegui gerar o PIX: " + resultado.motivo());
+        }
+        guardarClienteExterno(reserva, resultado);
         reserva.setPixDiferencaCopiaCola(resultado.pixCopiaCola());
+        reserva.setPixDiferencaQrCodeImagem(resultado.pixQrCodeImagem());
+        reserva.setPixDiferencaExternoId(resultado.pagamentoExternoId());
         reserva.setPixDiferencaExpiraEm(agora().plus(PIX_MINUTOS));
         return reservasRepo.save(reserva);
     }
 
-    /** Demonstração: confirma o PIX da diferença (no modo real, pelo webhook). */
+    /** Demonstração: confirma o PIX da diferença (no modo real, pelo polling/webhook). */
     public Reserva simularPixDiferencaPago(String id) {
         Reserva reserva = buscarReservaOuErro(id);
+        if (reserva.getPixDiferencaExternoId() != null && !reserva.getPixDiferencaExternoId().isBlank()) {
+            throw new IllegalStateException(
+                    "PIX real via Asaas — a confirmação é automática após o pagamento. "
+                    + "Use o botão \"Já paguei\" para verificar.");
+        }
         if (reserva.getPixDiferencaCopiaCola() == null) {
             throw new IllegalStateException("Não há PIX de diferença aguardando pagamento para esta reserva.");
         }
@@ -1022,6 +1099,8 @@ public class HotelService {
         }
         reserva.setPixDiferencaCopiaCola(null);
         reserva.setPixDiferencaExpiraEm(null);
+        reserva.setPixDiferencaQrCodeImagem(null);
+        reserva.setPixDiferencaExternoId(null);
         quitarDiferenca(reserva, "PIX (demonstração)");
         return reserva;
     }
@@ -1051,6 +1130,153 @@ public class HotelService {
             liberarPagamento(reserva, "Mercado Pago (webhook)");
         }
         return reserva;
+    }
+
+    /**
+     * Consulta o status de um pagamento real (Asaas) e confirma na hora,
+     * se já foi pago. É o polling que o site usa enquanto não tem URL
+     * pública para o webhook: a aba PIX chama
+     * GET /api/reservas/{id}/status-pagamento a cada 15 s. No modo
+     * demonstração (sem cobrança externa) só devolve o estado atual.
+     */
+    public Map<String, Object> consultarStatusPagamento(String id) {
+        Reserva reserva = buscarReservaOuErro(id);
+        verificarExpiracoes();
+        reserva = buscarReservaOuErro(id);
+        boolean pago = false;
+        if (reserva.getStatus() == Reserva.Status.AGUARDANDO_PIX
+                && reserva.getPagamentoExternoId() != null) {
+            String st = pagamento.consultarStatusPagamento(reserva.getPagamentoExternoId());
+            if ("RECEIVED".equals(st) || "CONFIRMED".equals(st)) {
+                liberarPagamento(reserva, "PIX (Asaas)");
+                pago = true;
+            }
+        } else if (reserva.isPago() && reserva.getPixDiferencaExternoId() != null
+                && reserva.getDiferencaPendente() != null
+                && reserva.getDiferencaPendente().signum() > 0) {
+            String st = pagamento.consultarStatusPagamento(reserva.getPixDiferencaExternoId());
+            if ("RECEIVED".equals(st) || "CONFIRMED".equals(st)) {
+                reserva.setPixDiferencaCopiaCola(null);
+                reserva.setPixDiferencaExpiraEm(null);
+                reserva.setPixDiferencaQrCodeImagem(null);
+                reserva.setPixDiferencaExternoId(null);
+                quitarDiferenca(reserva, "PIX (Asaas)");
+                pago = true;
+            }
+        } else if (reserva.isPago() && reserva.getPagamentoSaldoExternoId() != null
+                && reserva.saldoRestante().signum() > 0) {
+            String st = pagamento.consultarStatusPagamento(reserva.getPagamentoSaldoExternoId());
+            if ("RECEIVED".equals(st) || "CONFIRMED".equals(st)) {
+                confirmarSaldoPix(reserva);
+                pago = true;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", reserva.getId());
+        out.put("status", reserva.getStatus().name());
+        out.put("pago", pago);
+        out.put("saldoRestante", reserva.saldoRestante());
+        out.put("pixExpiraEm", reserva.getPixExpiraEm() == null ? "" : reserva.getPixExpiraEm().toString());
+        return out;
+    }
+
+    /**
+     * Webhook do Asaas (POST /api/asaas/webhook): confirma o pagamento pelo
+     * id da cobrança ("pay_..."). Devolve true quando achou a reserva.
+     */
+    public boolean confirmarPagamentoAsaas(String pagamentoExternoId) {
+        if (pagamentoExternoId == null || pagamentoExternoId.isBlank()) return false;
+        Optional<Reserva> porPrincipal = reservasRepo.findByPagamentoExternoId(pagamentoExternoId);
+        if (porPrincipal.isPresent()) {
+            Reserva r = porPrincipal.get();
+            if (r.getStatus() == Reserva.Status.AGUARDANDO_PIX
+                    || r.getStatus() == Reserva.Status.TRAVADA) {
+                liberarPagamento(r, "PIX (Asaas)");
+            }
+            return true;
+        }
+        Optional<Reserva> porDiferenca = reservasRepo.findByPixDiferencaExternoId(pagamentoExternoId);
+        if (porDiferenca.isPresent()) {
+            Reserva r = porDiferenca.get();
+            if (r.getDiferencaPendente() != null && r.getDiferencaPendente().signum() > 0) {
+                r.setPixDiferencaCopiaCola(null);
+                r.setPixDiferencaExpiraEm(null);
+                r.setPixDiferencaQrCodeImagem(null);
+                r.setPixDiferencaExternoId(null);
+                quitarDiferenca(r, "PIX (Asaas)");
+            }
+            return true;
+        }
+        Optional<Reserva> porSaldo = reservasRepo.findByPagamentoSaldoExternoId(pagamentoExternoId);
+        if (porSaldo.isPresent()) {
+            Reserva r = porSaldo.get();
+            if (r.saldoRestante().signum() > 0) confirmarSaldoPix(r);
+            return true;
+        }
+        return false;
+    }
+
+    /** Confirma o PIX do saldo (quitar saldo / check-out): soma ao valor pago, sem nova chave. */
+    private void confirmarSaldoPix(Reserva reserva) {
+        BigDecimal saldo = reserva.saldoRestante();
+        reserva.setValorPago((reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago())
+                .add(saldo));
+        reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ") + "PIX (Asaas)");
+        reserva.setPixCopiaCola(null);
+        reserva.setPixQrCodeImagem(null);
+        reserva.setPixExpiraEm(null);
+        reserva.setPagamentoSaldoExternoId(null);
+        reservasRepo.save(reserva);
+        if (reserva.getContaEmail() != null) {
+            notificar(reserva.getContaEmail(), "Saldo pago",
+                    "O saldo de " + brl(saldo) + " da reserva do quarto "
+                            + reserva.getQuartoNumero() + " foi pago via PIX.", "estadia");
+        }
+    }
+
+    /** Dados do pagador para o provedor real (com o id do cliente Asaas já guardado, quando há). */
+    private PaymentProvider.Pagador pagadorDe(Reserva reserva, String remoteIp) {
+        String clienteExternoId = null;
+        if (reserva.getContaEmail() != null) {
+            clienteExternoId = contasRepo.findById(reserva.getContaEmail())
+                    .map(Conta::getAsaasCustomerId).orElse(null);
+        }
+        return new PaymentProvider.Pagador(
+                reserva.getHospedeNome(), reserva.getDocumento(), reserva.getDocumentoTipo(),
+                reserva.getContaEmail(), reserva.getTelefone(), clienteExternoId, remoteIp);
+    }
+
+    /** Guarda o id do cliente Asaas na conta, para reutilizar nos próximos pagamentos. */
+    private void guardarClienteExterno(Reserva reserva, PaymentProvider.PaymentResult resultado) {
+        if (resultado == null || resultado.clienteExternoId() == null
+                || resultado.clienteExternoId().isBlank() || reserva.getContaEmail() == null) return;
+        contasRepo.findById(reserva.getContaEmail()).ifPresent(conta -> {
+            if (!resultado.clienteExternoId().equals(conta.getAsaasCustomerId())) {
+                conta.setAsaasCustomerId(resultado.clienteExternoId());
+                contasRepo.save(conta);
+            }
+        });
+    }
+
+    /** Cancela no provedor as cobranças pendentes da reserva (best-effort, nunca quebra o cancelamento). */
+    private void cancelarPagamentoExternoSeHouver(Reserva reserva) {
+        for (String externoId : new String[]{reserva.getPagamentoExternoId(),
+                reserva.getPixDiferencaExternoId(), reserva.getPagamentoSaldoExternoId()}) {
+            if (externoId != null && !externoId.isBlank()) {
+                try {
+                    pagamento.cancelarPagamento(externoId);
+                } catch (Exception ignored) {
+                    // Best-effort: o cancelamento da reserva não pode falhar por isso.
+                }
+            }
+        }
+    }
+
+    /** Mensagem de cartão inválido (no modo demo, lembra o cartão de teste). */
+    private String erroCartaoInvalido() {
+        return "DEMO".equals(pagamento.nome())
+                ? "Número do cartão de teste inválido. Use 4111 1111 1111 1111."
+                : "Número do cartão inválido — confira os dígitos.";
     }
 
     private void liberarPagamento(Reserva reserva, String meio) {
@@ -1275,18 +1501,30 @@ public class HotelService {
 
     // ---- check-out digital ----------------------------------------------
 
-    public record CheckoutResult(Reserva reserva, String recibo, BigDecimal saldoPago, long pontosComplemento) {}
+    public record CheckoutResult(Reserva reserva, String recibo, BigDecimal saldoPago,
+                                 long pontosComplemento, boolean aguardandoPix) {}
 
     /**
      * Check-out digital: revisa o extrato, paga só o saldo restante
-     * (cartão de teste ou PIX de demonstração), gera recibo, aceita late
-     * check-out e avaliação. Ao fechar: quarto liberado, chave desativada,
-     * pontos do consumo creditados como complemento e alertas para
-     * governança, mensageiro e recepção.
+     * (cartão ou PIX), gera recibo, aceita late check-out e avaliação. Ao
+     * fechar: quarto liberado, chave desativada, pontos do consumo
+     * creditados como complemento e alertas para governança, mensageiro e
+     * recepção. No PIX real (Asaas), o saldo fica pendente e o check-out
+     * NÃO conclui — devolve aguardandoPix=true e o front faz polling até
+     * confirmar (o cliente então chama o check-out de novo).
      */
     public CheckoutResult checkoutDigital(String id, String meioPagamento, String numeroCartao,
                                           Long cartaoSalvoId, boolean lateCheckout,
                                           Integer avaliacaoNota, String avaliacaoComentario) {
+        return checkoutDigital(id, meioPagamento, numeroCartao, cartaoSalvoId, lateCheckout,
+                avaliacaoNota, avaliacaoComentario, null, null, null, null);
+    }
+
+    /** Check-out digital, com os dados completos do cartão (Asaas tokeniza no servidor). */
+    public CheckoutResult checkoutDigital(String id, String meioPagamento, String numeroCartao,
+                                          Long cartaoSalvoId, boolean lateCheckout,
+                                          Integer avaliacaoNota, String avaliacaoComentario,
+                                          String nomeTitular, String validade, String cvv, String remoteIp) {
         Reserva reserva = buscarReservaOuErro(id);
         if (!reserva.isPago()) {
             throw new IllegalStateException("Check-out só pode ser feito após o pagamento da reserva.");
@@ -1296,7 +1534,15 @@ public class HotelService {
         }
         BigDecimal saldo = reserva.saldoRestante();
         if (saldo.signum() > 0) {
-            pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId);
+            pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId,
+                    nomeTitular, validade, cvv, remoteIp);
+            if (reserva.getPagamentoSaldoExternoId() != null
+                    && reserva.saldoRestante().signum() > 0) {
+                // PIX real: o saldo ficou pendente — o check-out só conclui
+                // depois que o pagamento for confirmado (polling/webhook).
+                reservasRepo.save(reserva);
+                return new CheckoutResult(reserva, null, BigDecimal.ZERO, 0, true);
+            }
         }
         // Complemento de pontos: só o que ainda não foi creditado (consumo + extensão).
         // A base já creditada no check-in foi o valorPago da época do pagamento;
@@ -1349,7 +1595,7 @@ public class HotelService {
                             + (pontosComplemento > 0 ? " Você ganhou mais " + pontosComplemento + " pontos do Clube Imperial." : ""),
                     "checkout");
         }
-        return new CheckoutResult(reserva, reserva.getReciboNumero(), saldo, pontosComplemento);
+        return new CheckoutResult(reserva, reserva.getReciboNumero(), saldo, pontosComplemento, false);
     }
 
     /** Check-out simples (compatibilidade): avisa a camareira. */
@@ -1463,39 +1709,78 @@ public class HotelService {
 
     /**
      * Paga o saldo restante de uma reserva PAGA (consumos/pedidos lançados
-     * depois do pagamento): cartão de teste ou PIX de demonstração.
-     * No PIX, o código é gerado e confirmado na hora na demonstração
-     * (igual ao saldo do check-out digital). Devolve o saldo pago.
+     * depois do pagamento): cartão ou PIX. No PIX de demonstração, o código
+     * é gerado e confirmado na hora; no PIX real (Asaas), o código é gerado
+     * e fica pendente — a confirmação vem pelo polling/webhook e o método
+     * devolve ZERO (nada pago ainda). Devolve o saldo pago.
      */
     public BigDecimal pagarSaldoRestante(Reserva reserva, String meioPagamento,
                                          String numeroCartao, Long cartaoSalvoId) {
+        return pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId,
+                null, null, null, null);
+    }
+
+    /** Paga o saldo restante, com os dados completos do cartão (Asaas tokeniza no servidor). */
+    public BigDecimal pagarSaldoRestante(Reserva reserva, String meioPagamento,
+                                         String numeroCartao, Long cartaoSalvoId,
+                                         String nomeTitular, String validade, String cvv, String remoteIp) {
         BigDecimal saldo = reserva.saldoRestante();
         if (saldo.signum() <= 0) {
             throw new IllegalStateException("Não há saldo pendente nesta reserva.");
         }
         if ("PIX".equalsIgnoreCase(meioPagamento)) {
-            PaymentProvider.PaymentResult pix = pagamento.criarPix(reserva.getId(), saldo);
-            reserva.setPixCopiaCola(pix.pixCopiaCola());
-            // Demonstração: o PIX do saldo é confirmado na hora (no modo real, pelo webhook).
-            reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ") + "PIX (demonstração)");
+            if (pagamento.confirmacaoImediataPix()) {
+                PaymentProvider.PaymentResult pix = pagamento.criarPix(reserva.getId(), saldo);
+                reserva.setPixCopiaCola(pix.pixCopiaCola());
+                // Demonstração: o PIX do saldo é confirmado na hora.
+                reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ") + "PIX (demonstração)");
+            } else {
+                PaymentProvider.PaymentResult pix =
+                        pagamento.criarPix(reserva.getId(), saldo, pagadorDe(reserva, remoteIp));
+                if (!pix.aprovado()) {
+                    throw new IllegalStateException("Não consegui gerar o PIX: " + pix.motivo());
+                }
+                guardarClienteExterno(reserva, pix);
+                reserva.setPixCopiaCola(pix.pixCopiaCola());
+                reserva.setPixQrCodeImagem(pix.pixQrCodeImagem());
+                reserva.setPagamentoSaldoExternoId(pix.pagamentoExternoId());
+                reserva.setPixExpiraEm(agora().plus(PIX_MINUTOS));
+                reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ") + "PIX (aguardando pagamento)");
+                return BigDecimal.ZERO;
+            }
         } else {
             String digitos;
+            PaymentProvider.PaymentResult resultado;
             if (cartaoSalvoId != null) {
                 CartaoSalvo cartao = cartoesRepo.findById(cartaoSalvoId)
                         .orElseThrow(() -> new IllegalArgumentException("Cartão salvo não encontrado."));
+                if (cartao.getTokenAsaas() != null && !cartao.getTokenAsaas().isBlank()) {
+                    resultado = pagamento.cobrarCartaoToken(reserva.getId(), saldo, cartao.getTokenAsaas(),
+                            pagadorDe(reserva, remoteIp), 1);
+                } else {
+                    if ("ASAAS".equals(pagamento.nome())) {
+                        throw new IllegalStateException(
+                                "Este cartão salvo não tem token Asaas — digite o número do cartão para pagar.");
+                    }
+                    resultado = pagamento.cobrarCartao(reserva.getId(), saldo, cartao.getUltimos4(), 1);
+                }
                 digitos = cartao.getUltimos4();
             } else {
                 digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
                 if (!DemoPaymentProvider.luhnValido(digitos)) {
-                    throw new IllegalArgumentException("Número do cartão de teste inválido. Use 4111 1111 1111 1111.");
+                    throw new IllegalArgumentException(erroCartaoInvalido());
                 }
-                digitos = digitos.substring(digitos.length() - 4);
+                PaymentProvider.CartaoDados dados = new PaymentProvider.CartaoDados(
+                        numeroCartao, nomeTitular == null || nomeTitular.isBlank()
+                        ? reserva.getHospedeNome() : nomeTitular, validade, cvv);
+                resultado = pagamento.cobrarCartaoDados(reserva.getId(), saldo, dados,
+                        pagadorDe(reserva, remoteIp), 1);
+                digitos = dados.ultimos4();
             }
-            PaymentProvider.PaymentResult resultado =
-                    pagamento.cobrarCartao(reserva.getId(), saldo, digitos, 1);
             if (!resultado.aprovado()) {
                 throw new IllegalStateException("Pagamento do saldo recusado: " + resultado.motivo());
             }
+            guardarClienteExterno(reserva, resultado);
             reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ")
                     + "Cartão •••• " + digitos);
         }
@@ -1505,11 +1790,18 @@ public class HotelService {
 
     /** Quita o saldo restante de uma reserva PAGA (check-in: "pagar o saldo agora"). */
     public Reserva quitarSaldo(String id, String meioPagamento, String numeroCartao, Long cartaoSalvoId) {
+        return quitarSaldo(id, meioPagamento, numeroCartao, cartaoSalvoId, null, null, null, null);
+    }
+
+    /** Quita o saldo restante, com os dados completos do cartão (Asaas tokeniza no servidor). */
+    public Reserva quitarSaldo(String id, String meioPagamento, String numeroCartao, Long cartaoSalvoId,
+                              String nomeTitular, String validade, String cvv, String remoteIp) {
         Reserva reserva = buscarReservaOuErro(id);
         if (!reserva.isPago()) {
             throw new IllegalStateException("Só é possível quitar o saldo depois do pagamento da reserva.");
         }
-        pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId);
+        pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId,
+                nomeTitular, validade, cvv, remoteIp);
         return reservasRepo.save(reserva);
     }
 
@@ -1695,6 +1987,12 @@ public class HotelService {
 
     /** Guarda o cartão: só bandeira, últimos 4 dígitos, nome e validade. */
     public CartaoSalvo salvarCartao(String contaEmail, String numeroCartao, String nomeTitular, String validade) {
+        return salvarCartao(contaEmail, numeroCartao, nomeTitular, validade, null);
+    }
+
+    /** Salva o cartão (só bandeira + últimos 4; o token Asaas, quando há, permite pagar sem redigitar). */
+    public CartaoSalvo salvarCartao(String contaEmail, String numeroCartao, String nomeTitular,
+                                    String validade, String tokenAsaas) {
         String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
         if (!DemoPaymentProvider.luhnValido(digitos)) {
             throw new IllegalArgumentException("Número do cartão inválido.");
@@ -1706,6 +2004,7 @@ public class HotelService {
                 digitos.substring(digitos.length() - 4),
                 nomeTitular == null ? "" : nomeTitular.trim(),
                 validade == null ? "" : validade.trim(), agora());
+        cartao.setTokenAsaas(tokenAsaas);
         return cartoesRepo.save(cartao);
     }
 

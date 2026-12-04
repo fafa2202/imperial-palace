@@ -117,6 +117,12 @@ export interface Reserva {
   travaExpiraEm: string;
   pixExpiraEm: string;
   pixCopiaCola: string;
+  /** QR Code do PIX em base64 (PNG, sem prefixo) — Asaas; "" quando ausente. */
+  pixQrCodeImagem: string;
+  /** QR Code do PIX da diferença (base64, sem prefixo) — Asaas; "" quando ausente. */
+  pixDiferencaQrCodeImagem: string;
+  /** Id do pagamento no provedor externo (Asaas) — "" quando ausente. */
+  pagamentoExternoId: string;
   chaveDigital: string;
   chaveLiberada: boolean;
   chaveLiberadaEm: string;
@@ -453,13 +459,31 @@ export const alterarDatasConsulta = (codigo: string, email: string, checkin: str
     method: 'POST',
     body: JSON.stringify({ codigo, email, checkin, checkout, aceitarTrocaPara: aceitarTrocaPara ?? null }),
   });
-export const pagarCartao = (id: string, numeroCartao: string | null, parcelas: number, salvar?: boolean, cartaoSalvoId?: number | null) =>
+/** Dados do cartão digitado — enviados ao Asaas (opcionais; o demo ignora). */
+export interface DadosCartao {
+  nomeTitular?: string;
+  /** Validade "MM/AA". */
+  validade?: string;
+  cvv?: string;
+}
+
+export const pagarCartao = (id: string, numeroCartao: string | null, parcelas: number, salvar?: boolean, cartaoSalvoId?: number | null, dados?: DadosCartao) =>
   api<Reserva>(`/api/reservas/${id}/pagamento-cartao`, {
     method: 'POST',
-    body: JSON.stringify({ numeroCartao, parcelas, salvarCartao: !!salvar, cartaoSalvoId: cartaoSalvoId ?? null }),
+    body: JSON.stringify({ numeroCartao, parcelas, salvarCartao: !!salvar, cartaoSalvoId: cartaoSalvoId ?? null, nomeTitular: dados?.nomeTitular ?? null, validade: dados?.validade ?? null, cvv: dados?.cvv ?? null }),
   });
 export const gerarPix = (id: string) => api<Reserva>(`/api/reservas/${id}/pagamento-pix`, { method: 'POST', body: '{}' });
 export const simularPixPago = (id: string) => api<Reserva>(`/api/reservas/${id}/simular-pix-pago`, { method: 'POST', body: '{}' });
+/** Estado do pagamento no provedor real (Asaas): polling do PIX. */
+export interface StatusPagamento {
+  id: string;
+  status: string;
+  pago: boolean;
+  saldoRestante: number;
+  pixExpiraEm: string;
+}
+export const consultarStatusPagamento = (id: string) =>
+  api<StatusPagamento>(`/api/reservas/${id}/status-pagamento`);
 
 // ---- check-in / check-out ----
 export interface CheckinReq {
@@ -487,16 +511,16 @@ export const checkinRecepcao = (id: string) =>
 export const checkoutRecepcao = (id: string) =>
   api<Reserva>(`/api/reservas/${id}/checkout`, { method: 'POST', body: '{}' });
 /** Quita o saldo restante de uma reserva PAGA (check-in: "pagar o saldo agora"). */
-export const quitarSaldo = (id: string, meioPagamento: string, numeroCartao?: string | null, cartaoSalvoId?: number | null) =>
+export const quitarSaldo = (id: string, meioPagamento: string, numeroCartao?: string | null, cartaoSalvoId?: number | null, dados?: DadosCartao) =>
   api<Reserva>(`/api/reservas/${id}/quitar-saldo`, {
     method: 'POST',
-    body: JSON.stringify({ meioPagamento, numeroCartao: numeroCartao ?? null, cartaoSalvoId: cartaoSalvoId ?? null }),
+    body: JSON.stringify({ meioPagamento, numeroCartao: numeroCartao ?? null, cartaoSalvoId: cartaoSalvoId ?? null, nomeTitular: dados?.nomeTitular ?? null, validade: dados?.validade ?? null, cvv: dados?.cvv ?? null }),
   });
 export const checkoutDigital = (
   id: string,
-  req: { meioPagamento: string; numeroCartao?: string | null; cartaoSalvoId?: number | null; lateCheckout: boolean; avaliacaoNota?: number | null; avaliacaoComentario?: string },
+  req: { meioPagamento: string; numeroCartao?: string | null; cartaoSalvoId?: number | null; lateCheckout: boolean; avaliacaoNota?: number | null; avaliacaoComentario?: string; nomeTitular?: string | null; validade?: string | null; cvv?: string | null },
 ) =>
-  api<Reserva & { recibo: string; saldoPago: number; pontosComplemento: number }>(`/api/reservas/${id}/checkout-digital`, {
+  api<Reserva & { recibo: string; saldoPago: number; pontosComplemento: number; aguardandoPix?: boolean }>(`/api/reservas/${id}/checkout-digital`, {
     method: 'POST',
     body: JSON.stringify(req),
   });

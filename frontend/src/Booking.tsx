@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   BRL, buscarReserva, cancelarReserva, checkinOnline, checkoutDigital, comprovanteQrTexto,
-  cpfValido, criarReserva, gerarPix, getClube, getExtrato, hojeMais, listarCartoes, luhnValido,
+  consultarStatusPagamento, cpfValido, criarReserva, gerarPix, getClube, getExtrato, getInfo, hojeMais, listarCartoes, luhnValido,
   pagarCartao, quitarSaldo, simularPixPago,
   type CartaoSalvo, type Extrato, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
@@ -441,27 +441,98 @@ export function PagamentoModal({
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
   const [copiado, setCopiado] = useState(false);
+  /** Modo de pagamento real (Asaas) ou demonstração — vem de GET /api/info. */
+  const [info, setInfo] = useState<{ pagamento: string; demonstracao: boolean } | null>(null);
+  /** Verificação manual do PIX ("Já paguei"). */
+  const [verificando, setVerificando] = useState(false);
 
   useEffect(() => {
     if (sessao) listarCartoes().then(setCartoes).catch(() => undefined);
   }, [sessao]);
 
+  useEffect(() => {
+    getInfo()
+      .then((i) => {
+        setInfo({ pagamento: i.pagamento, demonstracao: i.demonstracao });
+        // Asaas não aceita cartão salvo (sem token): volta para cartão digitado.
+        if (i.pagamento === 'ASAAS') setCartaoSalvoId(null);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  // Até o /api/info responder, comporta-se como demonstração (o fluxo atual).
+  const demonstracao = info?.demonstracao ?? true;
+  const pagamento = info?.pagamento ?? 'DEMO';
+
   // QR do PIX: no modo diferença, o código é o do PIX da diferença.
   const codigoPix = modoDiferenca ? (pix?.pixDiferencaCopiaCola ?? '') : (pix?.pixCopiaCola ?? '');
   const expiraPix = modoDiferenca ? (pix?.pixDiferencaExpiraEm ?? '') : (pix?.pixExpiraEm ?? '');
+  // QR oficial do Asaas (imagem PNG em base64) — quando vem, usa ele;
+  // senão, renderiza no cliente a partir do copia-e-cola, como antes.
+  const imagemPix = modoDiferenca ? (pix?.pixDiferencaQrCodeImagem ?? '') : (pix?.pixQrCodeImagem ?? '');
   useEffect(() => {
-    if (codigoPix) {
+    if (codigoPix && !imagemPix) {
       QRCode.toDataURL(codigoPix, { width: 360, margin: 1 })
         .then(setQr)
         .catch(() => setQr(''));
     }
-  }, [codigoPix]);
+  }, [codigoPix, imagemPix]);
 
   // No modo diferença, cobra-se só a diferença pendente (a reserva já
   // está paga); no modo saldo, só o saldo restante (consumos/pedidos).
   // O servidor roteia para o pagamento da diferença ou do saldo.
   const total = modoDiferenca ? (reserva.diferencaPendente || 0)
     : modoSaldo ? (reserva.saldoRestante || 0) : reserva.totalAPagar;
+
+  /**
+   * Confere se o PIX real (Asaas) já foi pago: pergunta o status ao
+   * servidor e, confirmado, busca a reserva atualizada e conclui.
+   * Devolve true quando o polling pode parar (pago ou cancelado).
+   */
+  async function verificarPagamentoPix(manual: boolean): Promise<boolean> {
+    if (manual) setVerificando(true);
+    try {
+      const st = await consultarStatusPagamento(reserva.id);
+      const pagoPeloStatus = st.pago || st.status === 'PAGA';
+      // Na diferença, o saldoRestante da estadia já é 0 — só vale o `pago`.
+      const saldoZerado = !modoDiferenca && st.saldoRestante <= 0;
+      if (pagoPeloStatus || saldoZerado) {
+        const atual = await buscarReserva(reserva.id);
+        const confirmado = modoDiferenca
+          ? (atual.diferencaPendente || 0) <= 0
+          : modoSaldo
+            ? (atual.saldoRestante || 0) <= 0
+            : atual.status === 'PAGA';
+        if (confirmado) {
+          notify('PIX confirmado — chave digital liberada!');
+          onPago(atual);
+          return true;
+        }
+      }
+      if (st.status === 'CANCELADA' || st.status === 'CONCLUIDA') return true;
+      return false;
+    } catch {
+      return false;
+    } finally {
+      if (manual) setVerificando(false);
+    }
+  }
+
+  // Polling do PIX real: enquanto a aba PIX estiver aberta com um PIX
+  // pendente (modo Asaas), pergunta a cada 15s se o pagamento entrou.
+  // Para ao pagar, ao expirar, ao trocar de aba ou ao fechar o modal.
+  useEffect(() => {
+    if (!pix || aba !== 'pix' || demonstracao) return;
+    const id = window.setInterval(async () => {
+      if (expiraPix && new Date(expiraPix).getTime() < Date.now()) {
+        window.clearInterval(id);
+        return;
+      }
+      if (await verificarPagamentoPix(false)) window.clearInterval(id);
+    }, 15000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pix, aba, demonstracao, expiraPix]);
 
   async function pagarComCartao() {
     setErro('');
@@ -480,6 +551,10 @@ export function PagamentoModal({
     setErros(novosErros);
     if (Object.keys(novosErros).length > 0) return;
     setCarregando(true);
+    // O Asaas precisa de titular, validade e CVV (o demo ignora).
+    const dadosCartao = cartaoSalvoId != null
+      ? { cvv }
+      : { nomeTitular: titular.trim(), validade, cvv };
     try {
       // Quitar o saldo: a recusa não trava a reserva (o saldo continua
       // pendente e o hóspede pode tentar outro cartão ou o PIX).
@@ -488,6 +563,7 @@ export function PagamentoModal({
           reserva.id, 'CARTAO',
           cartaoSalvoId != null ? null : num.replace(/\D/g, ''),
           cartaoSalvoId,
+          dadosCartao,
         );
         notify('Saldo quitado — obrigado!');
         onPago(r);
@@ -496,7 +572,7 @@ export function PagamentoModal({
       const r = await pagarCartao(
         reserva.id,
         cartaoSalvoId != null ? null : num.replace(/\D/g, ''),
-        parcelas, salvar, cartaoSalvoId,
+        parcelas, salvar, cartaoSalvoId, dadosCartao,
       );
       if (r.status === 'CHECKIN_BLOQUEADO') {
         setErro('Pagamento recusado — tente outro cartão ou pague com PIX. A reserva continua aguardando pagamento; o check-in fica bloqueado até a confirmação.');
@@ -527,10 +603,15 @@ export function PagamentoModal({
     setErro('');
     setCarregando(true);
     try {
-      // Saldo com PIX: o servidor gera o código e confirma na hora na
-      // demonstração (igual ao saldo do check-out digital).
+      // Saldo com PIX: no modo real o servidor gera o PIX e ele fica
+      // pendente — mostra o QR e aguarda a confirmação (polling). Na
+      // demonstração ele confirma na hora, como antes.
       if (modoSaldo) {
         const r = await quitarSaldo(reserva.id, 'PIX');
+        if (r.pixCopiaCola) {
+          setPix(r);
+          return;
+        }
         notify('Saldo quitado com PIX (demonstração).');
         onPago(r);
         return;
@@ -580,7 +661,7 @@ export function PagamentoModal({
           <Timer fimIso={reserva.travaExpiraEm} onExpirar={() => notify('O prazo expirou e a reserva foi cancelada.')} />
         </p>
       )}
-      <p className="muted" style={{ marginTop: '.3rem' }}>{t(lang, 'pagamentoDemo')}</p>
+      {demonstracao && <p className="muted" style={{ marginTop: '.3rem' }}>{t(lang, 'pagamentoDemo')}</p>}
 
       <div className="pag-tabs">
         <button className={`pag-tab${aba === 'resumo' ? ' ativo' : ''}`} onClick={() => setAba('resumo')}>
@@ -647,27 +728,30 @@ export function PagamentoModal({
               virado={virado}
               salvo={cartaoSalvoId != null ? cartoes.find((c) => c.id === cartaoSalvoId) ?? null : null}
             />
-            <button
-              type="button"
-              className="btn-teste"
-              onClick={() => {
-                setNum('4111111111111111');
-                setTitular(sessao?.nome ?? 'HÓSPEDE TESTE');
-                setValidade('12/28');
-                setCvv('123');
-                setCartaoSalvoId(null);
-                setErros({});
-              }}
-            >
-              {t(lang, 'preencherTeste')}
-            </button>
+            {demonstracao && (
+              <button
+                type="button"
+                className="btn-teste"
+                onClick={() => {
+                  setNum('4111111111111111');
+                  setTitular(sessao?.nome ?? 'HÓSPEDE TESTE');
+                  setValidade('12/28');
+                  setCvv('123');
+                  setCartaoSalvoId(null);
+                  setErros({});
+                }}
+              >
+                {t(lang, 'preencherTeste')}
+              </button>
+            )}
             <p className="selo-seguro">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-              <span><strong>{t(lang, 'pagamentoSeguro')}</strong> · {t(lang, 'pagamentoSeguroSub')}</span>
+              <span><strong>{t(lang, 'pagamentoSeguro')}</strong>{demonstracao && <> · {t(lang, 'pagamentoSeguroSub')}</>}</span>
             </p>
           </div>
           <div>
-            {cartoes.length > 0 && (
+            {/* Cartão salvo: o Asaas não aceita pagar com ele (sem token) — só cartão digitado. */}
+            {cartoes.length > 0 && pagamento !== 'ASAAS' && (
               <Campo label={t(lang, 'cartaoSalvo')}>
                 <select value={cartaoSalvoId ?? ''} onChange={(e) => { setCartaoSalvoId(e.target.value ? +e.target.value : null); setErros({}); }}>
                   <option value="">{t(lang, 'cartaoNovo')}</option>
@@ -742,10 +826,10 @@ export function PagamentoModal({
             </Campo>
             <button className="btn btn-gold btn-block" onClick={pagarComCartao} disabled={carregando}>
               {parcelas > 1
-                ? `${t(lang, 'pagar')} ${parcelas}x de ${BRL(total / parcelas)} (demonstração)`
-                : `${t(lang, 'pagar')} ${BRL(total)} (demonstração)`}
+                ? `${t(lang, 'pagar')} ${parcelas}x de ${BRL(total / parcelas)}${demonstracao ? ' (demonstração)' : ''}`
+                : `${t(lang, 'pagar')} ${BRL(total)}${demonstracao ? ' (demonstração)' : ''}`}
             </button>
-            <p className="muted" style={{ marginTop: '.6rem' }}>{t(lang, 'testeAprova')} {t(lang, 'cartaoDadosNaoSalvos')}</p>
+            {demonstracao && <p className="muted" style={{ marginTop: '.6rem' }}>{t(lang, 'testeAprova')} {t(lang, 'cartaoDadosNaoSalvos')}</p>}
           </div>
         </div>
       )}
@@ -757,7 +841,7 @@ export function PagamentoModal({
           </p>
           {!pix ? (
             <button className="btn btn-dark btn-block" onClick={criarPix} disabled={carregando}>
-              Gerar PIX de demonstração
+              {demonstracao ? t(lang, 'gerarPixDemo') : t(lang, 'gerarPix')}
             </button>
           ) : (
             <div>
@@ -765,19 +849,34 @@ export function PagamentoModal({
                 {t(lang, 'expiraEm')} <Timer fimIso={expiraPix} />
               </p>
               <div className="pix-qr">
-                {qr ? <img src={qr} alt="QR Code PIX" /> : <p className="muted">Gerando QR Code…</p>}
+                {imagemPix ? (
+                  <img src={`data:image/png;base64,${imagemPix}`} alt="QR Code PIX" />
+                ) : qr ? (
+                  <img src={qr} alt="QR Code PIX" />
+                ) : (
+                  <p className="muted">Gerando QR Code…</p>
+                )}
                 <div style={{ flex: 1, minWidth: 220 }}>
                   <div className="pix-box">{codigoPix}</div>
                   <div className="linha">
                     <button className="btn btn-outline btn-sm" onClick={copiarPix}>
                       {copiado ? t(lang, 'copiado') : `${t(lang, 'copiar')} código`}
                     </button>
-                    <button className="btn btn-gold" onClick={simularPago}>
-                      {t(lang, 'simularPix')}
-                    </button>
+                    {demonstracao ? (
+                      <button className="btn btn-gold" onClick={simularPago}>
+                        {t(lang, 'simularPix')}
+                      </button>
+                    ) : (
+                      <button className="btn btn-gold" onClick={() => verificarPagamentoPix(true)} disabled={verificando}>
+                        {verificando ? t(lang, 'pixVerificando') : t(lang, 'pixJaPaguei')}
+                      </button>
+                    )}
                   </div>
                   <p className="muted" style={{ marginTop: '.5rem' }}>
-                    Valor: {BRL(modoDiferenca ? total : pix.totalAPagar)} · QR de demonstração — nenhum app de banco vai reconhecer este código.
+                    Valor: {BRL(total)} ·{' '}
+                    {demonstracao
+                      ? 'QR de demonstração — nenhum app de banco vai reconhecer este código.'
+                      : t(lang, 'pixNotaReal')}
                   </p>
                 </div>
               </div>
@@ -984,34 +1083,138 @@ export function CheckoutModal({
   const [extrato, setExtrato] = useState<Extrato | null>(null);
   const [meio, setMeio] = useState('CARTAO');
   const [num, setNum] = useState('');
+  const [titular, setTitular] = useState('');
+  const [validade, setValidade] = useState('');
+  const [cvv, setCvv] = useState('');
   const [late, setLate] = useState(false);
   const [nota, setNota] = useState(0);
   const [comentario, setComentario] = useState('');
   const [erro, setErro] = useState('');
   const [ok, setOk] = useState<{ recibo: string; saldo: number; pontos: number; quarto: number } | null>(null);
   const [carregando, setCarregando] = useState(false);
+  /** Modo de pagamento real (Asaas) ou demonstração — vem de GET /api/info. */
+  const [info, setInfo] = useState<{ pagamento: string; demonstracao: boolean } | null>(null);
+  /** Saldo PIX pendente no modo real: o check-out só conclui após a confirmação. */
+  const [pixPendente, setPixPendente] = useState<Reserva | null>(null);
+  const [qrCheckout, setQrCheckout] = useState('');
+  const [verificando, setVerificando] = useState(false);
+  const [copiado, setCopiado] = useState(false);
+
+  const demonstracao = info?.demonstracao ?? true;
+
+  useEffect(() => {
+    getInfo()
+      .then((i) => setInfo({ pagamento: i.pagamento, demonstracao: i.demonstracao }))
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     getExtrato(reserva.id).then(setExtrato).catch(() => setErro('Não consegui carregar o extrato.'));
   }, [reserva.id]);
 
+  // QR do PIX pendente: prefere a imagem oficial do Asaas; senão,
+  // renderiza no cliente a partir do copia-e-cola, como no pagamento.
+  const imagemPixCheckout = pixPendente?.pixQrCodeImagem ?? '';
+  const codigoPixCheckout = pixPendente?.pixCopiaCola ?? '';
+  useEffect(() => {
+    if (codigoPixCheckout && !imagemPixCheckout) {
+      QRCode.toDataURL(codigoPixCheckout, { width: 360, margin: 1 })
+        .then(setQrCheckout)
+        .catch(() => setQrCheckout(''));
+    }
+  }, [codigoPixCheckout, imagemPixCheckout]);
+
+  /** Os mesmos dados do formulário, para reenviar o check-out quando o PIX confirmar. */
+  function montarReq() {
+    return {
+      meioPagamento: meio,
+      numeroCartao: meio === 'CARTAO' ? num.replace(/\D/g, '') : null,
+      cartaoSalvoId: null,
+      nomeTitular: meio === 'CARTAO' ? titular.trim() || null : null,
+      validade: meio === 'CARTAO' ? validade || null : null,
+      cvv: meio === 'CARTAO' ? cvv || null : null,
+      lateCheckout: late,
+      avaliacaoNota: nota || null,
+      avaliacaoComentario: comentario.trim(),
+    };
+  }
+
+  /** Saldo zerou no servidor: reenvia o check-out com os mesmos dados e mostra o recibo. */
+  async function concluirAposPix() {
+    setCarregando(true);
+    try {
+      const r = await checkoutDigital(reserva.id, montarReq());
+      if (r.aguardandoPix) return false; // ainda pendente — continua o polling
+      setPixPendente(null);
+      setOk({ recibo: r.recibo ?? '', saldo: r.saldoPago ?? 0, pontos: r.pontosComplemento ?? 0, quarto: r.quartoNumero });
+      notify('Check-out feito — a camareira foi avisada para limpar o quarto.');
+      onFeito(r);
+      return true;
+    } catch (err) {
+      const e = err as Error & { status?: number };
+      if (e.status === 401) { onAbrirLogin?.(); return true; }
+      setErro(err instanceof Error ? err.message : 'Não consegui fechar o check-out.');
+      return false;
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  /** Confere se o PIX do check-out já foi pago (Asaas). */
+  async function verificarPixCheckout(manual: boolean): Promise<boolean> {
+    if (manual) setVerificando(true);
+    try {
+      const st = await consultarStatusPagamento(reserva.id);
+      if (st.pago || st.saldoRestante <= 0 || st.status === 'PAGA') {
+        return await concluirAposPix();
+      }
+      if (st.status === 'CANCELADA' || st.status === 'CONCLUIDA') return true;
+      return false;
+    } catch {
+      return false;
+    } finally {
+      if (manual) setVerificando(false);
+    }
+  }
+
+  // Polling do PIX real do check-out: a cada 15s, até confirmar ou expirar.
+  useEffect(() => {
+    if (!pixPendente) return;
+    const id = window.setInterval(async () => {
+      if (pixPendente.pixExpiraEm && new Date(pixPendente.pixExpiraEm).getTime() < Date.now()) {
+        window.clearInterval(id);
+        return;
+      }
+      if (await verificarPixCheckout(false)) window.clearInterval(id);
+    }, 15000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pixPendente]);
+
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
     setErro('');
-    if (meio === 'CARTAO' && (extrato?.saldoRestante ?? 0) > 0 && !luhnValido(num.replace(/\D/g, ''))) {
-      setErro('Número do cartão inválido. Use um cartão de teste válido (ex.: 4111 1111 1111 1111); cartões terminados em 0002 são recusados.');
-      return;
+    if (meio === 'CARTAO' && (extrato?.saldoRestante ?? 0) > 0) {
+      if (!luhnValido(num.replace(/\D/g, ''))) {
+        setErro(demonstracao
+          ? 'Número do cartão inválido. Use um cartão de teste válido (ex.: 4111 1111 1111 1111); cartões terminados em 0002 são recusados.'
+          : t(lang, 'erroCartaoNumero'));
+        return;
+      }
+      if (titular.trim().length < 3) { setErro(t(lang, 'erroCartaoTitular')); return; }
+      if (!validadeValida(validade)) { setErro(t(lang, 'erroCartaoValidade')); return; }
+      const cvvEsperado = detectarBandeira(num) === 'amex' ? 4 : 3;
+      if (cvv.replace(/\D/g, '').length !== cvvEsperado) { setErro(t(lang, 'erroCartaoCvv')); return; }
     }
     setCarregando(true);
     try {
-      const r = await checkoutDigital(reserva.id, {
-        meioPagamento: meio,
-        numeroCartao: meio === 'CARTAO' ? num.replace(/\D/g, '') : null,
-        cartaoSalvoId: null,
-        lateCheckout: late,
-        avaliacaoNota: nota || null,
-        avaliacaoComentario: comentario.trim(),
-      });
+      const r = await checkoutDigital(reserva.id, montarReq());
+      // Saldo PIX pendente no modo real: o check-out NÃO foi concluído —
+      // mostra o QR e aguarda a confirmação (polling + "Já paguei").
+      if (r.aguardandoPix) {
+        setPixPendente(r);
+        return;
+      }
       setOk({ recibo: r.recibo ?? '', saldo: r.saldoPago ?? 0, pontos: r.pontosComplemento ?? 0, quarto: r.quartoNumero });
       notify('Check-out feito — a camareira foi avisada para limpar o quarto.');
       onFeito(r);
@@ -1021,6 +1224,17 @@ export function CheckoutModal({
       setErro(err instanceof Error ? err.message : 'Não consegui fechar o check-out.');
     } finally {
       setCarregando(false);
+    }
+  }
+
+  async function copiarPixCheckout() {
+    if (!codigoPixCheckout) return;
+    try {
+      await navigator.clipboard.writeText(codigoPixCheckout);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      setErro('Não consegui copiar — selecione o código manualmente.');
     }
   }
 
@@ -1049,6 +1263,38 @@ export function CheckoutModal({
     <Modal onFechar={onFechar} titulo={t(lang, 'checkoutDigital')} grande>
       {!extrato ? (
         <p className="muted">{t(lang, 'carregando')}</p>
+      ) : pixPendente ? (
+        <div>
+          <p>
+            {t(lang, 'saldoRestante')}: <strong>{BRL(pixPendente.saldoRestante)}</strong> ·{' '}
+            {t(lang, 'expiraEm')} <Timer fimIso={pixPendente.pixExpiraEm} />
+          </p>
+          <div className="pix-qr">
+            {imagemPixCheckout ? (
+              <img src={`data:image/png;base64,${imagemPixCheckout}`} alt="QR Code PIX" />
+            ) : qrCheckout ? (
+              <img src={qrCheckout} alt="QR Code PIX" />
+            ) : (
+              <p className="muted">Gerando QR Code…</p>
+            )}
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <div className="pix-box">{codigoPixCheckout}</div>
+              <div className="linha">
+                <button type="button" className="btn btn-outline btn-sm" onClick={copiarPixCheckout}>
+                  {copiado ? t(lang, 'copiado') : `${t(lang, 'copiar')} código`}
+                </button>
+                <button type="button" className="btn btn-gold" onClick={() => verificarPixCheckout(true)} disabled={verificando || carregando}>
+                  {verificando ? t(lang, 'pixVerificando') : t(lang, 'pixJaPaguei')}
+                </button>
+              </div>
+              <p className="muted" style={{ marginTop: '.5rem' }}>{t(lang, 'pixNotaReal')}</p>
+            </div>
+          </div>
+          {erro && <p className="msg erro">{erro}</p>}
+          <p style={{ marginTop: '1rem' }}>
+            <a href="#" onClick={(e) => { e.preventDefault(); setPixPendente(null); }}>{t(lang, 'fechar')}</a>
+          </p>
+        </div>
       ) : (
         <form onSubmit={enviar}>
           <table className="tabela">
@@ -1077,18 +1323,45 @@ export function CheckoutModal({
           <div style={{ marginTop: '1rem' }}>
             <Campo label="Pagamento do saldo">
               <select value={meio} onChange={(e) => setMeio(e.target.value)}>
-                <option value="CARTAO">Cartão (demonstração)</option>
-                <option value="PIX">PIX (demonstração)</option>
+                <option value="CARTAO">{demonstracao ? 'Cartão (demonstração)' : 'Cartão'}</option>
+                <option value="PIX">{demonstracao ? 'PIX (demonstração)' : 'PIX'}</option>
               </select>
             </Campo>
             {meio === 'CARTAO' && extrato.saldoRestante > 0 && (
-              <Campo label="Número do cartão (teste)">
-                <input
-                  inputMode="numeric" placeholder="4111 1111 1111 1111" maxLength={19}
-                  value={num}
-                  onChange={(e) => setNum(e.target.value.replace(/\D/g, '').slice(0, 16).replace(/(\d{4})(?=\d)/g, '$1 '))}
-                />
-              </Campo>
+              <>
+                <Campo label={demonstracao ? 'Número do cartão (teste)' : t(lang, 'cartaoNumero')}>
+                  <input
+                    inputMode="numeric" placeholder="4111 1111 1111 1111" maxLength={19}
+                    value={formatarNumeroCartao(num)}
+                    onChange={(e) => setNum(e.target.value.replace(/\D/g, '').slice(0, detectarBandeira(e.target.value) === 'amex' ? 15 : 16))}
+                    autoComplete="cc-number"
+                  />
+                </Campo>
+                <Campo label={t(lang, 'cartaoTitular')}>
+                  <input
+                    value={titular}
+                    onChange={(e) => setTitular(e.target.value)}
+                    placeholder={t(lang, 'cartaoTitularPlaceholder')}
+                    autoComplete="cc-name"
+                  />
+                </Campo>
+                <div className="campo-row">
+                  <Campo label={t(lang, 'cartaoValidade')}>
+                    <input
+                      value={formatarValidade(validade)}
+                      onChange={(e) => setValidade(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="12/28" maxLength={5} inputMode="numeric" autoComplete="cc-exp"
+                    />
+                  </Campo>
+                  <Campo label={t(lang, 'cartaoCvv')}>
+                    <input
+                      value={cvv}
+                      onChange={(e) => setCvv(e.target.value.replace(/\D/g, '').slice(0, detectarBandeira(num) === 'amex' ? 4 : 3))}
+                      placeholder="123" maxLength={4} inputMode="numeric" autoComplete="cc-csc"
+                    />
+                  </Campo>
+                </div>
+              </>
             )}
             <label style={{ display: 'flex', gap: '.5rem', alignItems: 'center', margin: '.5rem 0' }}>
               <input type="checkbox" checked={late} onChange={(e) => setLate(e.target.checked)} />

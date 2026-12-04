@@ -17,14 +17,7 @@ Pré-requisitos: **Java 21** (e Node.js 18+ só se for mudar o frontend).
 unzip imperial-palace-original-v3.zip
 cd imperial-palace
 
-# 2. Compile o frontend (só na primeira vez — o frontend compilado não vai
-# para o repositório; sem este passo o site abre sem nenhuma tela)
-cd frontend
-npm install
-npm run build
-cd ..
-
-# 3. Rode o site (na primeira vez o Maven baixa as dependências — precisa de internet)
+# 2. Rode o site (na primeira vez o Maven baixa as dependências — precisa de internet)
 ./mvnw spring-boot:run
 # No Windows (PowerShell, dentro da pasta imperial-palace):
 .\mvnw.cmd spring-boot:run
@@ -102,6 +95,14 @@ cd ..
 - **Demonstração, não produção:** o pagamento é simulado (nenhum valor
   é cobrado) e o login da equipe é por cargo, com senha única
   compartilhada. Não use assim em produção.
+- **Pagamento real via Asaas (PIX + cartão):** rode com
+  `PAYMENT_PROVIDER=asaas ASAAS_API_KEY=<chave> ASAAS_SANDBOX=true`
+  (e `ASAAS_WEBHOOK_TOKEN=<token>` para o webhook). Teste SEMPRE no
+  sandbox primeiro (`ASAAS_SANDBOX=true`, chave `$aact_hmlg_...`); só
+  passe para produção (`ASAAS_SANDBOX=false`, chave `$aact_prod_...`)
+  depois que os documentos da conta forem aprovados. Sem `ASAAS_API_KEY`,
+  o site volta sozinho para a demonstração. Nunca cole nenhuma chave no
+  código nem neste arquivo.
 - Nunca coloque o token do Mercado Pago no código — use a variável de
   ambiente `MP_ACCESS_TOKEN` (ver o `README.md`, "Ativar o pagamento
   real").

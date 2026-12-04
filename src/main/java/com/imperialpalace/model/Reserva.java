@@ -8,6 +8,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Lob;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 
@@ -63,6 +64,23 @@ public class Reserva {
 
     @Column(length = 2000)
     private String pixCopiaCola;
+
+    /** Id da cobrança no provedor real (Asaas "pay_...") — para confirmar por polling/webhook. */
+    private String pagamentoExternoId;
+
+    /** Imagem do QR Code do PIX (base64, sem prefixo) devolvida pelo Asaas. */
+    @Lob
+    private String pixQrCodeImagem;
+
+    /** Id da cobrança da diferença no Asaas. */
+    private String pixDiferencaExternoId;
+
+    /** Imagem do QR Code do PIX da diferença (base64, sem prefixo). */
+    @Lob
+    private String pixDiferencaQrCodeImagem;
+
+    /** Id da cobrança do saldo (quitar saldo / check-out) no Asaas. */
+    private String pagamentoSaldoExternoId;
 
     /** Código da chave digital, gerado no pagamento aprovado. */
     private String chaveDigital;
@@ -313,6 +331,16 @@ public class Reserva {
     public void setPixExpiraEm(Instant pixExpiraEm) { this.pixExpiraEm = pixExpiraEm; }
     public String getPixCopiaCola() { return pixCopiaCola; }
     public void setPixCopiaCola(String pixCopiaCola) { this.pixCopiaCola = pixCopiaCola; }
+    public String getPagamentoExternoId() { return pagamentoExternoId; }
+    public void setPagamentoExternoId(String pagamentoExternoId) { this.pagamentoExternoId = pagamentoExternoId; }
+    public String getPixQrCodeImagem() { return pixQrCodeImagem; }
+    public void setPixQrCodeImagem(String pixQrCodeImagem) { this.pixQrCodeImagem = pixQrCodeImagem; }
+    public String getPixDiferencaExternoId() { return pixDiferencaExternoId; }
+    public void setPixDiferencaExternoId(String pixDiferencaExternoId) { this.pixDiferencaExternoId = pixDiferencaExternoId; }
+    public String getPixDiferencaQrCodeImagem() { return pixDiferencaQrCodeImagem; }
+    public void setPixDiferencaQrCodeImagem(String pixDiferencaQrCodeImagem) { this.pixDiferencaQrCodeImagem = pixDiferencaQrCodeImagem; }
+    public String getPagamentoSaldoExternoId() { return pagamentoSaldoExternoId; }
+    public void setPagamentoSaldoExternoId(String pagamentoSaldoExternoId) { this.pagamentoSaldoExternoId = pagamentoSaldoExternoId; }
     public String getChaveDigital() { return chaveDigital; }
     public void setChaveDigital(String chaveDigital) { this.chaveDigital = chaveDigital; }
     public Instant getChaveLiberadaEm() { return chaveLiberadaEm; }
