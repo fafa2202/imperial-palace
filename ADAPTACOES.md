@@ -1042,7 +1042,21 @@ Arquivos: `src/main/java/com/imperialpalace/auth/AuthService.java` (seed da cont
 
 Arquivos: `frontend/src/PrefsWizard.tsx` (novo), `frontend/src/components.tsx` (modelo `PrefsCompletas`, listas de opções, `PrefsResumo`), `frontend/src/i18n.ts`, `frontend/src/Auth.tsx` (`PrefsModal` usa o wizard), `frontend/src/Stay.tsx` (`PrefsTab` usa o wizard; data de nascimento removida), `frontend/src/api.ts` (`PreferenciasEquipe`), `frontend/src/Admin.tsx` (coluna Preferências + linha expandida), `frontend/src/styles.css`, `src/main/java/com/imperialpalace/service/HotelService.java`, `src/main/java/com/imperialpalace/web/HotelController.java`, `pom.xml` (encoding UTF-8), `src/test/java/com/imperialpalace/web/PreferenciasWizardTest.java` (novo).
 
-## 34. Como rodar
+## 34. Cabeçalho refeito (limpo e alinhado)
+
+**O que mudou.** A pedido do Fabiano (print do topo: "olha so como ficou poluido e torto"): o cabeçalho foi refeito por completo, desktop e celular. **Saiu do cabeçalho:** o botão "Consultar reserva" e o botão "Sair" solto — e o botão "Configurações" solto. **A área do usuário virou UM só chip** (nome + cargo) que abre um menu suspenso com Minha estadia (hóspede) ou Área administrativa (equipe), Configurações, Consultar reserva e Sair. No cabeçalho ficaram: logo, navegação, seletor de idioma, selo "on-line", sino e o chip do usuário + botão "Reservar". **Nada foi removido de verdade:** "Consultar reserva" continua no menu mobile e na tela de login (onde já existia); "Sair" e "Configurações" estão no menu do chip e no menu mobile.
+
+**Alinhamento.** Todos os controles do cabeçalho agora têm a mesma altura (40px): idioma, selo de presença, sino (40×40), chip do usuário e botões (Entrar, Reservar) — antes cada um tinha uma altura (o botão Reservar tinha 50px, o chip não tinha altura definida, o sino era solto), e era isso que deixava tudo "torto". Espaçamento único (0,7rem) e padding do topo fixo (24px, antes 4vw). O menu do usuário fecha clicando fora (fundo transparente), clicando num item ou abrindo o sino — e abrir o sino fecha o menu (e vice-versa).
+
+**Responsivo.** A navegação colapsa para o hambúrguer já em 1100px (antes só em 860px) — entre 861px e 1280px o cabeçalho não cabia com os 8 links + ações, e era daí que vinha o amontoado. O texto "on-line" some até 1200px (fica só bolinha + número). No celular (≤860px): logo + bolinha on-line + sino + hambúrguer — o chip do usuário some (tudo dele está no menu) e o botão "Entrar" do cabeçalho some (está no menu). Em telas ≤700px o respiro do cabeçalho encolhe (16px, gap 0,5rem) para nada ficar cortado — verificado em 360px e 390px.
+
+**Testes.** 122/122 passando (nada novo — a mudança é só de apresentação; nenhum endpoint ou regra mudou). Frontend compila (bundle `index-DtDYmf8Y.js`).
+
+**Verificação (ao vivo, porta 8081).** Capturas do cabeçalho em desktop (1280px) e celular (360px e 390px): nada cortado, nada torto, todos os itens alinhados na mesma linha; menu do usuário aberto com Minha estadia, Configurações, Consultar reserva e Sair; "Consultar reserva" acessível no menu mobile e na tela de login.
+
+Arquivos: `frontend/src/App.tsx` (menu do usuário, sem os botões soltos), `frontend/src/styles.css` (altura uniforme 40px, menu suspenso, breakpoints 1100px/1200px/700px), `ADAPTACOES.md`.
+
+## 35. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

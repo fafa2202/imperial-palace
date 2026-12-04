@@ -136,6 +136,7 @@ export default function App() {
   const [notifs, setNotifs] = useState<Notificacao[]>([]);
   const [naoLidas, setNaoLidas] = useState(0);
   const [sinoAberto, setSinoAberto] = useState(false);
+  const [menuUsuarioAberto, setMenuUsuarioAberto] = useState(false);
 
   const [toast, setToast] = useState('');
   const notify = useCallback((m: string) => {
@@ -353,7 +354,7 @@ export default function App() {
             <a className="so-mobile" onClick={() => { fecharMenu(); setAuthAberto(true); }}>{t(lang, 'entrar')}</a>
           )}
         </nav>
-        <div className="topo-acoes" style={{ marginLeft: 'auto' }}>
+        <div className="topo-acoes">
           <select className="lang-sel" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Idioma">
             {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
@@ -367,31 +368,42 @@ export default function App() {
           <button
             className="sino"
             aria-label={naoLidas > 0 ? `${t(lang, 'notificacoes')} — ${naoLidas}` : t(lang, 'notificacoes')}
-            onClick={() => { setSinoAberto((v) => !v); if (!sinoAberto) carregarNotifs(); }}
+            onClick={() => { setMenuUsuarioAberto(false); setSinoAberto((v) => !v); if (!sinoAberto) carregarNotifs(); }}
           >
             <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
             {naoLidas > 0 && <span className="bolinha">{naoLidas}</span>}
           </button>
           {sessao ? (
-            <>
-              <span className="user-chip">
+            <div className="menu-usuario">
+              <button
+                className="user-chip"
+                aria-haspopup="menu"
+                aria-expanded={menuUsuarioAberto}
+                onClick={() => { setSinoAberto(false); setMenuUsuarioAberto((v) => !v); }}
+              >
                 <span className="who"><b>{sessao.nome.split(' ')[0]}</b>{sessao.cargo && sessao.cargo.toLowerCase() !== sessao.nome.split(' ')[0].toLowerCase() && <span>{sessao.cargo}</span>}</span>
-                {!ehHospede(sessao) && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => setAdminAberto(true)}>{t(lang, 'areaAdmin')}</button>
-                )}
-              </span>
-              <button className="btn btn-ghost btn-sm" onClick={() => abrirConfig()}>{t(lang, 'configuracoes')}</button>
-              <button className="btn btn-ghost btn-sm" onClick={() => void sair()}>{t(lang, 'sair')}</button>
-            </>
+                <span className="user-chip-seta" aria-hidden="true">▾</span>
+              </button>
+              {menuUsuarioAberto && (
+                <>
+                  <button className="menu-fundo" aria-hidden="true" tabIndex={-1} onClick={() => setMenuUsuarioAberto(false)} />
+                  <div className="menu-usuario-painel" role="menu">
+                    {ehHospede(sessao) ? (
+                      <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setStayAberto(true); }}>{t(lang, 'minhaEstadia')}</button>
+                    ) : (
+                      <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setAdminAberto(true); }}>{t(lang, 'areaAdmin')}</button>
+                    )}
+                    <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); abrirConfig(); }}>{t(lang, 'configuracoes')}</button>
+                    <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setConsultaAberta(true); }}>{t(lang, 'consultarReserva')}</button>
+                    <button role="menuitem" className="sair" onClick={() => { setMenuUsuarioAberto(false); void sair(); }}>{t(lang, 'sair')}</button>
+                  </div>
+                </>
+              )}
+            </div>
           ) : (
-            <>
-              <button className="btn btn-ghost btn-sm" onClick={() => setConsultaAberta(true)}>
-                {t(lang, 'consultarReserva')}
-              </button>
-              <button className="btn btn-ghost btn-sm" onClick={() => setAuthAberto(true)}>
-                {t(lang, 'entrar')}
-              </button>
-            </>
+            <button className="btn btn-ghost btn-sm" onClick={() => setAuthAberto(true)}>
+              {t(lang, 'entrar')}
+            </button>
           )}
           <a className="btn btn-gold btn-sm book" href="#mapa">{t(lang, 'reservarBtn')} →</a>
           <button className="menu-btn" aria-label="Abrir menu" onClick={() => setMenuAberto((v) => !v)}>☰</button>
