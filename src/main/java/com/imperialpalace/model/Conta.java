@@ -5,6 +5,7 @@ import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Lob;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
@@ -71,6 +72,19 @@ public class Conta {
     @Column(length = 4000)
     private String configJson;
 
+    /**
+     * Foto de perfil (data URL image/jpeg|png|webp, redimensionada no
+     * navegador para ~512px antes do envio). Null = sem foto (avatar de
+     * iniciais). Não vai para o GitHub — só fica no banco de cada versão.
+     * CLOB: a foto pode ter até 5 MB decodificados (~6,8M caracteres).
+     */
+    @Lob
+    private String fotoUrl;
+
+    /** Bio curta ("Sobre mim"), no máximo 140 caracteres. */
+    @Column(length = 140)
+    private String bio;
+
     /** Preferências do hóspede (JSON): massagens, descontos, frigobar, café, alergias. */
     @Column(length = 4000)
     private String preferenciasJson;
@@ -130,6 +144,10 @@ public class Conta {
     public void setConfigJson(String configJson) { this.configJson = configJson; }
     public String getPreferenciasJson() { return preferenciasJson; }
     public void setPreferenciasJson(String preferenciasJson) { this.preferenciasJson = preferenciasJson; }
+    public String getFotoUrl() { return fotoUrl; }
+    public void setFotoUrl(String fotoUrl) { this.fotoUrl = fotoUrl; }
+    public String getBio() { return bio; }
+    public void setBio(String bio) { this.bio = bio; }
     public Instant getCriadoEm() { return criadoEm; }
     public void setCriadoEm(Instant criadoEm) { this.criadoEm = criadoEm; }
 

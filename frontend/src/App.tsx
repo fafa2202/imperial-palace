@@ -381,6 +381,7 @@ export default function App() {
                 aria-expanded={menuUsuarioAberto}
                 onClick={() => { setSinoAberto(false); setMenuUsuarioAberto((v) => !v); }}
               >
+                {sessao.foto ? <img className="user-chip-foto" src={sessao.foto} alt="" /> : null}
                 <span className="who"><b>{sessao.nome.split(' ')[0]}</b>{sessao.cargo && sessao.cargo.toLowerCase() !== sessao.nome.split(' ')[0].toLowerCase() && <span>{sessao.cargo}</span>}</span>
                 <span className="user-chip-seta" aria-hidden="true">▾</span>
               </button>

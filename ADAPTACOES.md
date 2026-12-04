@@ -1056,7 +1056,21 @@ Arquivos: `frontend/src/PrefsWizard.tsx` (novo), `frontend/src/components.tsx` (
 
 Arquivos: `frontend/src/App.tsx` (menu do usuário, sem os botões soltos), `frontend/src/styles.css` (altura uniforme 40px, menu suspenso, breakpoints 1100px/1200px/700px), `ADAPTACOES.md`.
 
-## 35. Como rodar
+## 35. Foto de perfil e bio (Configurações → Perfil)
+
+**O que mudou.** A pedido do Fabiano ("nas confg eu quero estilo perfil conseguir colocar foto de perfil etc"): a aba Configurações → Perfil ganhou **foto de perfil** e o campo **"Sobre mim" (bio, até 140 caracteres)**. **Enviar foto:** escolher arquivo (e câmera no celular, via `capture="user"`), com prévia antes de salvar; o navegador já reduz a imagem para ~512px (JPEG 0,82) antes do envio, então a foto fica leve no banco. **Trocar** e **remover** a foto (volta para o avatar de iniciais). Validação: só JPG/PNG/WebP, no máximo 5 MB (no navegador e no servidor). **Onde a foto aparece:** no chip do usuário no cabeçalho (foto redonda no lugar das iniciais), no topo de "Minha estadia" (foto + nome + bio) e ao lado do nome do hóspede no painel da equipe (e no avatar do painel administrativo). Sem foto, continua o avatar de iniciais como antes. **Bio:** salva junto com o perfil, mostrada em "Minha estadia".
+
+**Backend.** `Conta` ganhou `fotoUrl` (data URL, CLOB — a foto pode ter até 5 MB decodificados) e `bio` (140). Endpoint novo `POST /conta/foto` (token, só na própria conta — 401 sem token; não há parâmetro de conta alheia, então não há como alterar a foto de outro usuário) e bio dentro do `POST /conta/perfil` que já existia (limite de 140, 400 acima). `GET /conta` e o login devolvem `foto` e `bio`; a exportação ("Baixar meus dados") inclui bio e foto (é dado do próprio usuário; continua sem senha nem hash). As linhas do painel da equipe (`GET /equipe/painel` e `meuPainel`) incluem a foto do hóspede da reserva. **11 chaves novas × 5 idiomas.**
+
+**Foto e GitHub.** A foto enviada NÃO vai para o GitHub (a ferramenta de push só aceita texto) — ela vive só no banco de cada versão. Num banco novo (ou num clone limpo) a conta nasce sem foto; a foto é dado do usuário, não código.
+
+**Testes.** 130/130 passando (122 + 8 novos em `FotoPerfilTest`: upload válido persiste e volta no GET /conta e no login; sem token 401; tipo inválido e foto acima de 5 MB dão 400; remover volta vazio; bio com limite de 140; foto de outra conta não vaza; painel da equipe mostra a foto do hóspede). Frontend compila (bundle `index-BV3-eJng.js`).
+
+**Verificação (ao vivo, porta 8081).** Conta de hóspede criada; upload da foto (hero.jpg real do projeto); GET /conta e login com a foto; bio salva e persistida ao recarregar; troca e remoção da foto (volta às iniciais); outra conta não vê a foto alheia; painel da equipe com a foto na linha da reserva. Conta de teste excluída no fim; banco limpo (0 reservas ativas, 0/24 ocupados).
+
+Arquivos: `src/main/java/com/imperialpalace/model/Conta.java` (fotoUrl, bio), `src/main/java/com/imperialpalace/auth/AuthService.java` (salvarFoto, bio no perfil, foto nas linhas do painel e na exportação), `src/main/java/com/imperialpalace/web/HotelController.java` (POST /conta/foto, foto+bio no contaView e no login), `src/test/java/com/imperialpalace/web/FotoPerfilTest.java` (novo), `frontend/src/api.ts` (Conta/Sessao/PainelEquipeLinha, enviarFoto), `frontend/src/Config.tsx` (foto com prévia e redimensionamento, bio), `frontend/src/App.tsx` (foto no chip), `frontend/src/Stay.tsx` (foto + bio no topo de Minha estadia), `frontend/src/Admin.tsx` (foto na tabela da equipe e no avatar do painel), `frontend/src/i18n.ts` (11 chaves × 5 idiomas), `frontend/src/styles.css` (foto-perfil, user-chip-foto, stay-perfil, foto-mini), `ADAPTACOES.md`.
+
+## 36. Como rodar
 
 Ver `COMO-RODAR.md`. Resumo: descompactar, entrar na pasta,
 `.\mvnw.cmd spring-boot:run` (Windows) ou `./mvnw spring-boot:run`

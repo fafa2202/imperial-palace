@@ -267,7 +267,11 @@ export function AdminPanel({
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
             {naoLidas > 0 && <span className="bolinha">{naoLidas}</span>}
           </button>
-          <span className="admin-avatar" aria-hidden="true">{iniciais(sessao.nome)}</span>
+          {sessao.foto ? (
+            <img className="admin-avatar admin-avatar-foto" src={sessao.foto} alt="" />
+          ) : (
+            <span className="admin-avatar" aria-hidden="true">{iniciais(sessao.nome)}</span>
+          )}
           <span className="admin-usuario-topo">
             <b>{sessao.nome}</b>
             <small>{sessao.usuario}</small>
@@ -1068,7 +1072,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
           {linhas.map((r) => (
             <>
               <tr key={r.reservaId}>
-                <td>{r.hospede}</td>
+                <td><span className="hospede-cel">{r.foto ? <img className="foto-mini" src={r.foto} alt="" /> : null}{r.hospede}</span></td>
                 <td>{r.quarto}</td>
                 <td>{r.checkin} → {r.checkout}</td>
                 <td><span className={`badge ${badge(r)}`}>{label(r)}</span></td>

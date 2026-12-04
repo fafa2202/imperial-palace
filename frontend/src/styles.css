@@ -921,3 +921,18 @@ footer .social a svg{width:18px;height:18px;display:block}
   .sr-kpis{grid-template-columns:1fr}
   .sr-pizza-svg{width:200px}
 }
+
+/* Foto de perfil (Configurações → Perfil) */
+.foto-perfil-bloco{display:flex;gap:1rem;align-items:flex-start;margin-bottom:1rem}
+.foto-perfil{width:96px;height:96px;border-radius:50%;object-fit:cover;flex-shrink:0;border:2px solid var(--gold);background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:center;font-size:2rem;font-weight:700}
+.foto-perfil-iniciais{font-family:'Playfair Display',serif}
+.foto-perfil-acoes{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.foto-perfil-acoes .muted{flex-basis:100%;margin:0}
+.foto-perfil-mini{width:48px;height:48px;border-radius:50%;object-fit:cover;flex-shrink:0;background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.user-chip-foto{width:32px;height:32px;border-radius:50%;object-fit:cover;flex-shrink:0}
+.user-chip:has(> .user-chip-foto){padding-left:.2rem}
+.admin-avatar-foto{object-fit:cover}
+.foto-mini{width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:.45rem}
+.hospede-cel{display:inline-flex;align-items:center}
+.stay-perfil{display:flex;gap:.8rem;align-items:center;margin-bottom:1rem}
+.stay-perfil p{margin:.15rem 0 0}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  CONFIG_PADRAO, aplicarAcessibilidade, atualizarPerfil, excluirConta, exportarDados, getConta,
+  CONFIG_PADRAO, aplicarAcessibilidade, atualizarPerfil, enviarFoto, excluirConta, exportarDados, getConta,
   salvarConfig, trocarEmail, trocarSenha,
   type ConfigConta, type Conta, type Sessao,
 } from './api';
@@ -12,6 +12,37 @@ type SubAba = 'perfil' | 'seguranca' | 'acessibilidade' | 'privacidade' | 'carto
 
 function ehHospedeSessao(s: Sessao): boolean {
   return s.cargo === 'Hóspede' || s.cargo === 'Cliente' || s.cargo === 'CLIENTE';
+}
+
+/** Iniciais do nome (avatar padrão quando não há foto de perfil). */
+function iniciais(nome: string) {
+  return nome.split(' ').filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+}
+
+/**
+ * Reduz a imagem para no máximo 512px (JPEG 0,82) e devolve a data URL —
+ * a foto fica leve no banco e não precisa de redimensionamento no servidor.
+ */
+function redimensionarFoto(arquivo: File): Promise<string> {
+  return new Promise((resolve, rejeitar) => {
+    const url = URL.createObjectURL(arquivo);
+    const img = new Image();
+    img.onload = () => {
+      const max = 512;
+      const escala = Math.min(1, max / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * escala));
+      const h = Math.max(1, Math.round(img.height * escala));
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { URL.revokeObjectURL(url); rejeitar(new Error('Não consegui ler a imagem.')); return; }
+      ctx.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rejeitar(new Error('Não consegui ler a imagem.')); };
+    img.src = url;
+  });
 }
 
 /** Janela de Configurações para a equipe, aberta pelo menu do usuário. */
@@ -118,7 +149,11 @@ function PerfilSecao({
   const [tipoDoc, setTipoDoc] = useState(conta.documentoTipo || 'CPF');
   const [documento, setDocumento] = useState(conta.documento || '');
   const [nasc, setNasc] = useState(conta.dataNascimento || '');
+  const [bio, setBio] = useState(conta.bio || '');
   const [novoEmail, setNovoEmail] = useState('');
+  /** Foto escolhida (já redimensionada) aguardando salvar — prévia na tela. */
+  const [fotoPrevia, setFotoPrevia] = useState<string | null>(null);
+  const [fotoOcupada, setFotoOcupada] = useState(false);
   const [msg, setMsg] = useState('');
   const [erro, setErro] = useState('');
 
@@ -128,13 +163,61 @@ function PerfilSecao({
       const c = await atualizarPerfil({
         nome: nome.trim(), telefone: telefone.trim(),
         documento: documento.trim(), documentoTipo: documento.trim() ? tipoDoc : '',
-        dataNascimento: nasc || null,
+        dataNascimento: nasc || null, bio: bio.trim(),
       });
       onConta(c);
       setMsg(t(lang, 'configPerfilSalvo'));
       notify(t(lang, 'configPerfilSalvo'));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui salvar o perfil.');
+    }
+  }
+
+  async function escolherFoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const arquivo = e.target.files?.[0];
+    e.target.value = '';
+    if (!arquivo) return;
+    setMsg(''); setErro('');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(arquivo.type) || arquivo.size > 5 * 1024 * 1024) {
+      setErro(t(lang, 'configFotoInvalida'));
+      return;
+    }
+    try {
+      setFotoPrevia(await redimensionarFoto(arquivo));
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : t(lang, 'configFotoInvalida'));
+    }
+  }
+
+  async function salvarFoto() {
+    if (!fotoPrevia) return;
+    setMsg(''); setErro(''); setFotoOcupada(true);
+    try {
+      const c = await enviarFoto(fotoPrevia);
+      onConta(c);
+      onSessaoAtualizada({ ...sessao, foto: c.foto || undefined });
+      setFotoPrevia(null);
+      setMsg(t(lang, 'configFotoSalva'));
+      notify(t(lang, 'configFotoSalva'));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui salvar a foto.');
+    } finally {
+      setFotoOcupada(false);
+    }
+  }
+
+  async function removerFoto() {
+    setMsg(''); setErro(''); setFotoOcupada(true);
+    try {
+      const c = await enviarFoto('');
+      onConta(c);
+      onSessaoAtualizada({ ...sessao, foto: undefined });
+      setMsg(t(lang, 'configFotoRemovida'));
+      notify(t(lang, 'configFotoRemovida'));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui remover a foto.');
+    } finally {
+      setFotoOcupada(false);
     }
   }
 
@@ -154,6 +237,38 @@ function PerfilSecao({
 
   return (
     <div>
+      <div className="foto-perfil-bloco">
+        {fotoPrevia || conta.foto ? (
+          <img className="foto-perfil" src={fotoPrevia || conta.foto} alt={t(lang, 'configFotoPerfil')} />
+        ) : (
+          <span className="foto-perfil foto-perfil-iniciais" aria-hidden="true">{iniciais(conta.nome)}</span>
+        )}
+        <div className="foto-perfil-acoes">
+          <label className="btn btn-outline btn-sm" htmlFor="foto-perfil-input">
+            {conta.foto || fotoPrevia ? t(lang, 'configFotoTrocar') : t(lang, 'configFotoEscolher')}
+          </label>
+          <input
+            id="foto-perfil-input" type="file" accept="image/jpeg,image/png,image/webp"
+            capture="user" hidden onChange={(e) => void escolherFoto(e)}
+          />
+          {fotoPrevia && (
+            <button className="btn btn-gold btn-sm" disabled={fotoOcupada} onClick={() => void salvarFoto()}>
+              {t(lang, 'configFotoSalvar')}
+            </button>
+          )}
+          {fotoPrevia && (
+            <button className="btn btn-outline btn-sm" onClick={() => setFotoPrevia(null)}>
+              {t(lang, 'cancelar')}
+            </button>
+          )}
+          {!fotoPrevia && conta.foto && (
+            <button className="btn btn-outline btn-sm" disabled={fotoOcupada} onClick={() => void removerFoto()}>
+              {t(lang, 'configFotoRemover')}
+            </button>
+          )}
+          <p className="muted">{t(lang, 'configFotoNota')}</p>
+        </div>
+      </div>
       <p className="muted" style={{ marginBottom: '.6rem' }}>
         {conta.nome} · {conta.usuario} · {conta.cargo}
       </p>
@@ -180,6 +295,14 @@ function PerfilSecao({
       <Campo label={t(lang, 'dataNascimento')}>
         <input type="date" value={nasc} onChange={(e) => setNasc(e.target.value)} />
       </Campo>
+      <Campo label={t(lang, 'configBio')}>
+        <textarea
+          value={bio} maxLength={140} rows={2}
+          placeholder={t(lang, 'configBioPlaceholder')}
+          onChange={(e) => setBio(e.target.value)}
+        />
+      </Campo>
+      <p className="muted" style={{ marginTop: '-.4rem', marginBottom: '.6rem' }}>{bio.length}/140</p>
       {hospede && <p className="muted" style={{ marginBottom: '.6rem' }}>{t(lang, 'configNascimentoNota')}</p>}
       <button className="btn btn-gold" onClick={salvar}>{t(lang, 'salvar')}</button>
       <div style={{ marginTop: '1.2rem', borderTop: '1px solid var(--line)', paddingTop: '1rem' }}>

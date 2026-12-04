@@ -15,6 +15,11 @@ import { t } from './i18n';
 
 type Aba = 'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano' | 'config';
 
+/** Iniciais do nome (avatar padrão quando não há foto de perfil). */
+function iniciais(nome: string) {
+  return nome.split(' ').filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+}
+
 const NIVEIS = [
   { nome: 'Bronze', min: 0, mult: '×1' },
   { nome: 'Prata', min: 1000, mult: '×1,25' },
@@ -48,6 +53,9 @@ export function StayModal({
   const [reservaSel, setReservaSel] = useState<string>('');
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  /** Foto e bio do hóspede (cabeçalho de Minha estadia). */
+  const [conta, setConta] = useState<Conta | null>(null);
+  useEffect(() => { getConta().then(setConta).catch(() => undefined); }, []);
   /** Reserva com diferença pendente (alteração de datas) — abre o pagamento da diferença. */
   const [pagamentoDiferenca, setPagamentoDiferenca] = useState<Reserva | null>(null);
   /** Reserva com pagamento recusado (CHECKIN_BLOQUEADO) — abre o pagamento para tentar de novo. */
@@ -86,6 +94,19 @@ export function StayModal({
 
   return (
     <Modal onFechar={onFechar} titulo={t(lang, 'minhaEstadia')} grande>
+      {conta && (
+        <div className="stay-perfil">
+          {conta.foto ? (
+            <img className="foto-perfil-mini" src={conta.foto} alt="" />
+          ) : (
+            <span className="foto-perfil-mini foto-perfil-iniciais" aria-hidden="true">{iniciais(conta.nome)}</span>
+          )}
+          <div>
+            <strong>{conta.nome}</strong>
+            {conta.bio && <p className="muted">{conta.bio}</p>}
+          </div>
+        </div>
+      )}
       <div className="tabs">
         {abas.map((a) => (
           <button key={a.id} className={`tab${aba === a.id ? ' ativo' : ''}`} onClick={() => setAba(a.id)}>

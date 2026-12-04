@@ -137,6 +137,7 @@ public class HotelController {
                     auth.contaDe(u.usuario()).ifPresent(c -> {
                         resp.put("plano", c.getPlano());
                         resp.put("pontos", c.getPontos());
+                        resp.put("foto", c.getFotoUrl() == null ? "" : c.getFotoUrl());
                     });
                     resp.put("demonstracao", true);
                     resp.put("aviso", "Login de DEMONSTRAÇÃO — senha única imperial123, sem senha real guardada.");
@@ -221,6 +222,8 @@ public class HotelController {
         resp.put("telefone", c.getTelefone() == null ? "" : c.getTelefone());
         resp.put("documento", c.getDocumento() == null ? "" : c.getDocumento());
         resp.put("documentoTipo", c.getDocumentoTipo() == null ? "" : c.getDocumentoTipo());
+        resp.put("foto", c.getFotoUrl() == null ? "" : c.getFotoUrl());
+        resp.put("bio", c.getBio() == null ? "" : c.getBio());
         resp.put("preferenciasJson", c.getPreferenciasJson() == null ? "" : c.getPreferenciasJson());
         resp.put("config", auth.configDe(c));
         resp.put("clube", hotel.clubeDe(c.getEmail()));
@@ -230,14 +233,28 @@ public class HotelController {
     // ---- aba Configurações: perfil, e-mail, senha, acessibilidade, privacidade ----
 
     public record PerfilReq(String nome, String telefone, String documento,
-                            String documentoTipo, LocalDate dataNascimento) {}
+                            String documentoTipo, LocalDate dataNascimento, String bio) {}
 
     @PostMapping("/conta/perfil")
     public ResponseEntity<?> atualizarPerfil(@RequestHeader(value = "X-Auth-Token", required = false) String token,
                                             @RequestBody PerfilReq req) {
         Usuario u = exigirLogin(token);
         Conta c = auth.atualizarPerfil(u.usuario(), req.nome(), req.telefone(),
-                req.documento(), req.documentoTipo(), req.dataNascimento());
+                req.documento(), req.documentoTipo(), req.dataNascimento(), req.bio());
+        return ResponseEntity.ok(contaView(c));
+    }
+
+    public record FotoReq(String foto) {}
+
+    /**
+     * Foto de perfil: data URL image/jpeg|png|webp (o navegador já reduz
+     * para ~512px). String vazia remove a foto. Só a própria conta.
+     */
+    @PostMapping("/conta/foto")
+    public ResponseEntity<?> salvarFoto(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                        @RequestBody FotoReq req) {
+        Usuario u = exigirLogin(token);
+        Conta c = auth.salvarFoto(u.usuario(), req == null ? null : req.foto());
         return ResponseEntity.ok(contaView(c));
     }
 
@@ -827,6 +844,10 @@ public class HotelController {
             Map<String, Object> linha = new LinkedHashMap<>();
             linha.put("reservaId", r.getId());
             linha.put("hospede", r.getHospedeNome());
+            // Foto de perfil do hóspede (vazia quando não tem) — aparece ao
+            // lado do nome no painel da equipe.
+            linha.put("foto", r.getContaEmail() == null ? "" : auth.contaDe(r.getContaEmail())
+                    .map(c -> c.getFotoUrl() == null ? "" : c.getFotoUrl()).orElse(""));
             linha.put("quarto", r.getQuartoNumero());
             linha.put("checkin", r.getCheckin().toString());
             linha.put("checkout", r.getCheckout().toString());

@@ -14,6 +14,8 @@ export interface Sessao {
   podeGerenciarQuartos?: boolean;
   /** Só o Gerente Geral muda diárias e cadastra quartos. */
   podeEditarDiaria?: boolean;
+  /** Foto de perfil (data URL) — vazia quando não tem. */
+  foto?: string;
   /** Só Proprietário, Gerente Geral e Gerente Financeiro veem o financeiro. */
   podeVerFinanceiro?: boolean;
   plano?: string | null;
@@ -202,6 +204,10 @@ export interface Conta {
   telefone: string;
   documento: string;
   documentoTipo: string;
+  /** Foto de perfil (data URL) — vazia quando não tem. */
+  foto: string;
+  /** Bio curta ("Sobre mim"), até 140 caracteres. */
+  bio: string;
   preferenciasJson: string;
   config: ConfigConta;
   clube: Clube;
@@ -303,8 +309,10 @@ export const logout = (token: string) =>
 export const getConta = () => api<Conta>('/api/conta');
 export const getClube = () => api<Clube>('/api/conta/clube');
 export const atualizarPerfil = (dados: {
-  nome: string; telefone: string; documento: string; documentoTipo: string; dataNascimento: string | null;
+  nome: string; telefone: string; documento: string; documentoTipo: string; dataNascimento: string | null; bio: string;
 }) => api<Conta>('/api/conta/perfil', { method: 'POST', body: JSON.stringify(dados) });
+export const enviarFoto = (foto: string) =>
+  api<Conta>('/api/conta/foto', { method: 'POST', body: JSON.stringify({ foto }) });
 export const trocarEmail = (novoEmail: string) =>
   api<{ email: string; mensagem: string }>('/api/conta/email', { method: 'POST', body: JSON.stringify({ novoEmail }) });
 export const trocarSenha = (senhaAtual: string, senhaNova: string, confirmacao: string) =>
@@ -542,6 +550,8 @@ export interface PreferenciasEquipe {
 export interface PainelEquipeLinha {
   reservaId: string;
   hospede: string;
+  /** Foto de perfil do hóspede (data URL) — vazia quando não tem. */
+  foto?: string;
   quarto: number;
   checkin: string;
   checkout: string;

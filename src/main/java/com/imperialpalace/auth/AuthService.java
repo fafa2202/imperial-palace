@@ -298,11 +298,14 @@ public class AuthService {
      */
     public Conta atualizarPerfil(String email, String nome, String telefone,
                                  String documento, String documentoTipo,
-                                 LocalDate dataNascimento) {
+                                 LocalDate dataNascimento, String bio) {
         Conta conta = contas.findById(email)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
         if (nome == null || nome.isBlank()) {
             throw new IllegalArgumentException("Informe o seu nome.");
+        }
+        if (bio != null && bio.length() > 140) {
+            throw new IllegalArgumentException("O campo \"Sobre mim\" tem no máximo 140 caracteres.");
         }
         if (dataNascimento != null && dataNascimento.isAfter(LocalDate.now())) {
             throw new IllegalArgumentException("A data de nascimento não pode ser no futuro.");
@@ -331,6 +334,42 @@ public class AuthService {
         conta.setDocumento(doc.isEmpty() ? null : doc);
         conta.setDocumentoTipo(tipo.isEmpty() ? null : tipo);
         conta.setDataNascimento(dataNascimento);
+        conta.setBio(bio == null || bio.isBlank() ? null : bio.trim());
+        return contas.save(conta);
+    }
+
+    /**
+     * Foto de perfil: recebe a data URL (o navegador já redimensiona para
+     * ~512px antes de enviar). String vazia remove a foto. Só aceita
+     * image/jpeg, image/png ou image/webp, com no máximo 5 MB decodificados.
+     */
+    public Conta salvarFoto(String email, String foto) {
+        Conta conta = contas.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (foto == null || foto.isBlank()) {
+            conta.setFotoUrl(null);
+            return contas.save(conta);
+        }
+        String prefixo = null;
+        for (String p : new String[]{"data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"}) {
+            if (foto.startsWith(p)) { prefixo = p; break; }
+        }
+        if (prefixo == null) {
+            throw new IllegalArgumentException("Escolha uma imagem JPG, PNG ou WebP.");
+        }
+        byte[] bytes;
+        try {
+            bytes = java.util.Base64.getDecoder().decode(foto.substring(prefixo.length()));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Imagem inválida — escolha outra foto.");
+        }
+        if (bytes.length > 5 * 1024 * 1024) {
+            throw new IllegalArgumentException("A foto tem no máximo 5 MB.");
+        }
+        if (bytes.length < 100) {
+            throw new IllegalArgumentException("Imagem inválida — escolha outra foto.");
+        }
+        conta.setFotoUrl(foto);
         return contas.save(conta);
     }
 
@@ -426,6 +465,8 @@ public class AuthService {
         perfil.put("documento", conta.getDocumento());
         perfil.put("documentoTipo", conta.getDocumentoTipo());
         perfil.put("dataNascimento", conta.getDataNascimento() == null ? "" : conta.getDataNascimento().toString());
+        perfil.put("bio", conta.getBio() == null ? "" : conta.getBio());
+        perfil.put("foto", conta.getFotoUrl() == null ? "" : conta.getFotoUrl());
         perfil.put("cargo", conta.getCargo());
         perfil.put("plano", conta.getPlano());
         perfil.put("pontos", conta.getPontos());
@@ -798,6 +839,15 @@ public class AuthService {
         return reservas.stream().map(r -> {
             Map<String, Object> linha = new LinkedHashMap<>();
             linha.put("hospede", r.getHospedeNome());
+            // Foto de perfil do hóspede (vazia quando não tem) — aparece ao
+            // lado do nome no painel da equipe.
+            String foto = "";
+            if (r.getContaEmail() != null && !r.getContaEmail().isBlank()) {
+                foto = contas.findById(r.getContaEmail())
+                        .map(c -> c.getFotoUrl() == null ? "" : c.getFotoUrl())
+                        .orElse("");
+            }
+            linha.put("foto", foto);
             linha.put("quarto", r.getQuartoNumero());
             linha.put("periodo", r.getCheckin() + " → " + r.getCheckout());
             linha.put("status", r.getStatus().name());
