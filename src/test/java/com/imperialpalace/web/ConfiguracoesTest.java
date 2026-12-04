@@ -195,11 +195,11 @@ class ConfiguracoesTest {
         String token = cadastrar(email, "senha123");
         String reservaId = criarReserva(token, 403);
         try {
-            // E-mail duplicado (conta demo) → 409.
+            // E-mail duplicado (conta da equipe) → 409.
             mock.perform(post("/api/conta/email")
                             .header("X-Auth-Token", token)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"novoEmail\":\"cliente@imperialpalace.com\"}"))
+                            .content("{\"novoEmail\":\"recepcionista@imperialpalace.com\"}"))
                     .andExpect(status().isConflict());
             // E-mail inválido → 400.
             mock.perform(post("/api/conta/email")

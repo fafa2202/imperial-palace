@@ -7,6 +7,7 @@ import com.imperialpalace.model.Reserva;
 import com.imperialpalace.repository.AlertaRepository;
 import com.imperialpalace.repository.ContaRepository;
 import com.imperialpalace.repository.ReservaRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -14,6 +15,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.UUID;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -51,12 +53,20 @@ class AdicionaisHistoriasTest {
     private ContaRepository contas;
 
     private static final LocalDate DIA = LocalDate.of(2026, 11, 12);
-    private static final String HOSPEDE = "cliente@imperialpalace.com";
+
+    // Sem conta demo de hóspede: cada teste cria a sua própria conta.
+    private String hospedeEmail;
+
+    @BeforeEach
+    void criarHospede() {
+        hospedeEmail = "hospede." + UUID.randomUUID().toString().substring(0, 8) + "@exemplo.com";
+        auth.cadastroCliente("Hóspede Teste", hospedeEmail, "senha123");
+    }
 
     private Reserva criar(int quarto, LocalDate ci, LocalDate co, int hospedes,
                           boolean spa, boolean transfer, boolean cafe) {
         return hotel.criarReserva(quarto, "Hóspede Teste", ci, co,
-                HOSPEDE, null, 0, hospedes, spa, transfer, cafe);
+                hospedeEmail, null, 0, hospedes, spa, transfer, cafe);
     }
 
     private Reserva pagar(Reserva r) {
@@ -169,7 +179,7 @@ class AdicionaisHistoriasTest {
     @Test
     void consultarReserva_codigoEEmailCertos_mostraReserva() {
         Reserva r = criar(402, DIA.plusDays(3), DIA.plusDays(5), 2, false, false, false);
-        Reserva vista = hotel.consultarReserva(r.getId(), HOSPEDE);
+        Reserva vista = hotel.consultarReserva(r.getId(), hospedeEmail);
         assertEquals(r.getId(), vista.getId());
         assertEquals(402, vista.getQuartoNumero());
     }
@@ -180,7 +190,7 @@ class AdicionaisHistoriasTest {
         var erroEmail = assertThrows(com.imperialpalace.web.ReservaNaoEncontradaException.class,
                 () -> hotel.consultarReserva(r.getId(), "outro@email.com"));
         var erroCodigo = assertThrows(com.imperialpalace.web.ReservaNaoEncontradaException.class,
-                () -> hotel.consultarReserva("xxxxxx", HOSPEDE));
+                () -> hotel.consultarReserva("xxxxxx", hospedeEmail));
         assertEquals(erroEmail.getMessage(), erroCodigo.getMessage(),
                 "código errado e e-mail errado devolvem o mesmo erro, sem revelar qual falhou");
     }

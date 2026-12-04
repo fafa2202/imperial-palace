@@ -600,10 +600,7 @@ public class AuthService {
         add("recreacionista@imperialpalace.com", "Recreacionista", "Recreacionista", "Segurança e Lazer", "Gerente de Operações",
                 "Atividades e animação. Responde ao Gerente de Operações.",
                 List.of("ver_atividades", "ver_lazer"));
-        // ---- Cliente (usuário padrão de demonstração) ----
-        add("cliente@imperialpalace.com", "Cliente", "Cliente", "Hóspede", "—",
-                "Usuário padrão do site: reserva, paga, vê a chave digital e o extrato.",
-                List.of("ver_minha_reserva", "ver_chave", "ver_extrato"));
+        // ---- Fim das contas da equipe ----
     }
 
     private void add(String usuario, String nome, String cargo, String setor,

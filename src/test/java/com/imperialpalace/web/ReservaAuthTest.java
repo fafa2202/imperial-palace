@@ -3,6 +3,7 @@ package com.imperialpalace.web;
 import java.time.LocalDate;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,9 +29,22 @@ class ReservaAuthTest {
     @Autowired
     private MockMvc mock;
 
-    private static final String HOSPEDE = "cliente@imperialpalace.com";
+    // Sem conta demo de hóspede: cada teste cria a sua própria conta.
+    private String hospedeEmail;
+    private String hospedeToken;
     private static final String SENHA_DEMO = "imperial123";
     private static final String CARTAO_TESTE = "4111111111111111";
+
+    @BeforeEach
+    void criarHospede() throws Exception {
+        hospedeEmail = "hospede." + UUID.randomUUID().toString().substring(0, 8) + "@exemplo.com";
+        MvcResult r = mock.perform(post("/api/auth/cadastro-cliente")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\":\"Hospede Teste\",\"email\":\"" + hospedeEmail + "\",\"senha\":\"senha123\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        hospedeToken = com.jayway.jsonpath.JsonPath.read(r.getResponse().getContentAsString(), "$.token");
+    }
 
     private String login(String usuario) throws Exception {
         MvcResult r = mock.perform(post("/api/auth/login")
@@ -65,7 +79,7 @@ class ReservaAuthTest {
                         .content("{\"quartoNumero\":" + quarto + ",\"hospedeNome\":\"Teste Hospede\","
                                 + "\"checkin\":\"" + ci + "\",\"checkout\":\"" + co + "\"}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.contaEmail").value(HOSPEDE))
+                .andExpect(jsonPath("$.contaEmail").value(hospedeEmail))
                 .andReturn();
         return com.jayway.jsonpath.JsonPath.read(r.getResponse().getContentAsString(), "$.id");
     }
@@ -106,7 +120,7 @@ class ReservaAuthTest {
 
     @Test
     void pagamentoSemLogin401EDonoDiferente403() throws Exception {
-        String tokenDono = login(HOSPEDE);
+        String tokenDono = hospedeToken;
         String tokenOutro = criarOutroHospede();
         String reservaId = criarReserva(tokenDono, 402);
         try {
@@ -135,7 +149,7 @@ class ReservaAuthTest {
 
     @Test
     void consultaECancelarExigemDonoOuEquipe() throws Exception {
-        String tokenDono = login(HOSPEDE);
+        String tokenDono = hospedeToken;
         String tokenOutro = criarOutroHospede();
         String reservaId = criarReserva(tokenDono, 403);
         try {
@@ -159,7 +173,7 @@ class ReservaAuthTest {
 
     @Test
     void checkinOnlineExigeDono() throws Exception {
-        String tokenDono = login(HOSPEDE);
+        String tokenDono = hospedeToken;
         String tokenOutro = criarOutroHospede();
         String tokenRecepcao = login("recepcionista@imperialpalace.com");
         // O check-in só abre no dia da chegada: a reserva é de hoje.
@@ -196,7 +210,7 @@ class ReservaAuthTest {
 
     @Test
     void checkinDeRecepcaoExigeEquipe() throws Exception {
-        String tokenDono = login(HOSPEDE);
+        String tokenDono = hospedeToken;
         String tokenRecepcao = login("recepcionista@imperialpalace.com");
         // O check-in só abre no dia da chegada: a reserva é de hoje.
         String reservaId = criarReserva(tokenDono, 405, LocalDate.now(), LocalDate.now().plusDays(2));
@@ -219,7 +233,7 @@ class ReservaAuthTest {
 
     @Test
     void checkoutDigitalExigeDono() throws Exception {
-        String tokenDono = login(HOSPEDE);
+        String tokenDono = hospedeToken;
         String tokenOutro = criarOutroHospede();
         String reservaId = criarReserva(tokenDono, 406);
         try {

@@ -3,6 +3,7 @@ package com.imperialpalace.web;
 import java.time.LocalDate;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -42,8 +43,21 @@ class RbacEquipeTest {
     private MockMvc mock;
 
     private static final String SENHA_DEMO = "imperial123";
-    private static final String HOSPEDE = "cliente@imperialpalace.com";
     private static final String CARTAO_TESTE = "4111111111111111";
+
+    // Sem conta demo de hóspede: cada teste cria a sua própria conta.
+    private String hospedeToken;
+
+    @BeforeEach
+    void criarHospede() throws Exception {
+        String email = "hospede." + UUID.randomUUID().toString().substring(0, 8) + "@exemplo.com";
+        MvcResult r = mock.perform(post("/api/auth/cadastro-cliente")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\":\"Hospede Teste\",\"email\":\"" + email + "\",\"senha\":\"senha123\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        hospedeToken = com.jayway.jsonpath.JsonPath.read(r.getResponse().getContentAsString(), "$.token");
+    }
 
     private String login(String usuario) throws Exception {
         MvcResult r = mock.perform(post("/api/auth/login")
@@ -84,7 +98,7 @@ class RbacEquipeTest {
     void equipePainelExigeTokenDeEquipe() throws Exception {
         mock.perform(get("/api/equipe/painel")).andExpect(status().isUnauthorized());
         mock.perform(get("/api/equipe/alertas")).andExpect(status().isUnauthorized());
-        String hospede = login(HOSPEDE);
+        String hospede = hospedeToken;
         mock.perform(get("/api/equipe/painel").header("X-Auth-Token", hospede))
                 .andExpect(status().isForbidden());
         mock.perform(get("/api/equipe/alertas").header("X-Auth-Token", hospede))
@@ -93,7 +107,7 @@ class RbacEquipeTest {
 
     @Test
     void equipePainelIgnoraPerfilDaUrl() throws Exception {
-        String hospede = login(HOSPEDE);
+        String hospede = hospedeToken;
         String reservaId = criarReservaPaga(hospede, 402);
         try {
             // Spa pedindo a fila da Recepção: recebe SÓ o seu perfil, sem totais.
@@ -128,7 +142,7 @@ class RbacEquipeTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.receita").value(326400))
                 .andExpect(jsonPath("$.lucro").value(88300));
-        String hospede = login(HOSPEDE);
+        String hospede = hospedeToken;
         mock.perform(get("/api/admin/painel").header("X-Auth-Token", hospede))
                 .andExpect(status().isForbidden());
         mock.perform(get("/api/admin/usuarios").header("X-Auth-Token", hospede))
@@ -228,7 +242,7 @@ class RbacEquipeTest {
 
     @Test
     void limpezaConcluirSoGovernanca() throws Exception {
-        String hospede = login(HOSPEDE);
+        String hospede = hospedeToken;
         String reservaId = criarReservaPaga(hospede, 405);
         // Check-in online (hoje) + check-out digital: o quarto entra em limpeza.
         mock.perform(post("/api/reservas/" + reservaId + "/checkin-online")
@@ -262,7 +276,7 @@ class RbacEquipeTest {
 
     @Test
     void comprovanteAposPagamentoTemTodosOsCamposDoQr() throws Exception {
-        String hospede = login(HOSPEDE);
+        String hospede = hospedeToken;
         String reservaId = criarReservaPaga(hospede, 402);
         try {
             mock.perform(get("/api/reservas/" + reservaId).header("X-Auth-Token", hospede))
@@ -284,7 +298,7 @@ class RbacEquipeTest {
 
     @Test
     void checkinAntesDaDataBloqueadoViaApi() throws Exception {
-        String hospede = login(HOSPEDE);
+        String hospede = hospedeToken;
         LocalDate ci = LocalDate.now().plusDays(5);
         LocalDate co = LocalDate.now().plusDays(7);
         MvcResult r = mock.perform(post("/api/reservas")

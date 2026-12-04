@@ -1,7 +1,9 @@
 package com.imperialpalace.web;
 
 import java.time.LocalDate;
+import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -27,9 +29,22 @@ class ConsultaReservaTest {
     @Autowired
     private MockMvc mock;
 
-    private static final String HOSPEDE = "cliente@imperialpalace.com";
+    // Sem conta demo de hóspede: cada teste cria a sua própria conta.
+    private String hospedeEmail;
+    private String hospedeToken;
     private static final String SENHA_DEMO = "imperial123";
     private static final String CARTAO_TESTE = "4111111111111111";
+
+    @BeforeEach
+    void criarHospede() throws Exception {
+        hospedeEmail = "hospede." + UUID.randomUUID().toString().substring(0, 8) + "@exemplo.com";
+        MvcResult r = mock.perform(post("/api/auth/cadastro-cliente")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\":\"Hospede Teste\",\"email\":\"" + hospedeEmail + "\",\"senha\":\"senha123\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        hospedeToken = com.jayway.jsonpath.JsonPath.read(r.getResponse().getContentAsString(), "$.token");
+    }
 
     private String login(String usuario) throws Exception {
         MvcResult r = mock.perform(post("/api/auth/login")
@@ -72,13 +87,13 @@ class ConsultaReservaTest {
 
     @Test
     void consultar_codigoEEmailCertos_mostraReserva_semLogin() throws Exception {
-        String token = login(HOSPEDE);
+        String token = hospedeToken;
         LocalDate ci = LocalDate.now().plusDays(45);
         LocalDate co = LocalDate.now().plusDays(47);
         String id = criarReserva(token, 406, ci, co);
         mock.perform(get("/api/reservas/consultar")
                         .param("codigo", id)
-                        .param("email", HOSPEDE))
+                        .param("email", hospedeEmail))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id))
                 .andExpect(jsonPath("$.quartoNumero").value(406))
@@ -87,7 +102,7 @@ class ConsultaReservaTest {
 
     @Test
     void consultar_emailErrado_ouCodigoErrado_mesmo404() throws Exception {
-        String token = login(HOSPEDE);
+        String token = hospedeToken;
         LocalDate ci = LocalDate.now().plusDays(45);
         LocalDate co = LocalDate.now().plusDays(47);
         String id = criarReserva(token, 407, ci, co);
@@ -98,7 +113,7 @@ class ConsultaReservaTest {
                 .andReturn().getResponse().getContentAsString();
         String erroCodigo = mock.perform(get("/api/reservas/consultar")
                         .param("codigo", "xxxxxx")
-                        .param("email", HOSPEDE))
+                        .param("email", hospedeEmail))
                 .andExpect(status().isNotFound())
                 .andReturn().getResponse().getContentAsString();
         org.junit.jupiter.api.Assertions.assertEquals(erroEmail, erroCodigo,
@@ -107,20 +122,20 @@ class ConsultaReservaTest {
 
     @Test
     void consultar_cancelarSemLogin_funcionaComProva() throws Exception {
-        String token = login(HOSPEDE);
+        String token = hospedeToken;
         LocalDate ci = LocalDate.now().plusDays(45);
         LocalDate co = LocalDate.now().plusDays(47);
         String id = criarReserva(token, 408, ci, co);
         mock.perform(post("/api/reservas/consultar/cancelar")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"codigo\":\"" + id + "\",\"email\":\"" + HOSPEDE + "\"}"))
+                        .content("{\"codigo\":\"" + id + "\",\"email\":\"" + hospedeEmail + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELADA"));
     }
 
     @Test
     void consultar_cancelarComEmailErrado_404() throws Exception {
-        String token = login(HOSPEDE);
+        String token = hospedeToken;
         LocalDate ci = LocalDate.now().plusDays(45);
         LocalDate co = LocalDate.now().plusDays(47);
         String id = criarReserva(token, 301, ci, co);
@@ -132,7 +147,7 @@ class ConsultaReservaTest {
 
     @Test
     void alterarDatas_logado_mudaDatasERecalculaTotal() throws Exception {
-        String token = login(HOSPEDE);
+        String token = hospedeToken;
         LocalDate ci = LocalDate.now().plusDays(45);
         LocalDate co = LocalDate.now().plusDays(47);
         String id = criarReserva(token, 302, ci, co);
@@ -153,7 +168,7 @@ class ConsultaReservaTest {
 
     @Test
     void cancelarPaga_logado_antesDoCheckin_funciona() throws Exception {
-        String token = login(HOSPEDE);
+        String token = hospedeToken;
         LocalDate ci = LocalDate.now().plusDays(45);
         LocalDate co = LocalDate.now().plusDays(47);
         String id = criarReserva(token, 303, ci, co);
@@ -168,7 +183,7 @@ class ConsultaReservaTest {
 
     @Test
     void cancelarPaga_logado_aposCheckin_bloqueiaParaHospedeELiberaParaRecepcao() throws Exception {
-        String token = login(HOSPEDE);
+        String token = hospedeToken;
         // O check-in só abre no dia da chegada: a reserva é de hoje.
         LocalDate ci = LocalDate.now();
         LocalDate co = LocalDate.now().plusDays(2);

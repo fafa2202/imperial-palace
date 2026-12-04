@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -81,7 +82,10 @@ class AuthServiceTest {
     @Test
     void clienteNaoVePainelDaEquipe() {
         HotelService hotel = hotelComReservaPaga();
-        Usuario cliente = auth.buscarConta("cliente@imperialpalace.com").orElseThrow();
+        // Sem conta demo: o teste cria a sua própria conta de hóspede.
+        String email = "hospede." + UUID.randomUUID().toString().substring(0, 8) + "@exemplo.com";
+        auth.cadastroCliente("Cliente Teste", email, "senha123");
+        Usuario cliente = auth.buscarConta(email).orElseThrow();
 
         Map<String, Object> painel = auth.meuPainel(cliente, hotel);
 
@@ -97,7 +101,11 @@ class AuthServiceTest {
     void loginSoAceitaSenhaDeDemonstracao() {
         assertTrue(auth.login("camareira@imperialpalace.com", "imperial123").isPresent(), "senha demo deve entrar");
         assertTrue(auth.login("proprietario@imperialpalace.com", "imperial123").isPresent());
-        assertTrue(auth.login("cliente@imperialpalace.com", "imperial123").isPresent());
+        // Hóspede entra com a sua própria senha, não com a senha de demonstração.
+        String emailHospede = "hospede." + UUID.randomUUID().toString().substring(0, 8) + "@exemplo.com";
+        auth.cadastroCliente("Cliente Teste", emailHospede, "senha123");
+        assertTrue(auth.login(emailHospede, "senha123").isPresent(), "hóspede entra com a senha dele");
+        assertFalse(auth.login(emailHospede, "imperial123").isPresent(), "senha demo não entra na conta de hóspede");
         assertFalse(auth.login("camareira@imperialpalace.com", "senha-errada").isPresent(), "senha errada não entra");
         assertFalse(auth.login("camareira@imperialpalace.com", null).isPresent());
         assertFalse(auth.login("cargo-que-nao-existe@imperialpalace.com", "imperial123").isPresent());
@@ -127,8 +135,8 @@ class AuthServiceTest {
     }
 
     @Test
-    void todosOs32CargosMaisClienteExistemComAcessoIndividualPorEmail() {
-        // 32 cargos + 1 cliente demo = 33 acessos individuais, um e-mail por cargo.
+    void todosOs32CargosExistemComAcessoIndividualPorEmail() {
+        // 32 cargos, um e-mail por cargo (não há mais conta demo de hóspede).
         String[] emails = {
                 "proprietario@imperialpalace.com", "gerente.geral@imperialpalace.com",
                 "gerente.operacoes@imperialpalace.com", "gerente.recepcao@imperialpalace.com",
@@ -145,9 +153,8 @@ class AuthServiceTest {
                 "rh@imperialpalace.com", "gerente.manutencao@imperialpalace.com",
                 "tecnico.manutencao@imperialpalace.com", "piscineiro@imperialpalace.com",
                 "chefe.seguranca@imperialpalace.com", "vigilante@imperialpalace.com",
-                "instrutor.academia@imperialpalace.com", "recreacionista@imperialpalace.com",
-                "cliente@imperialpalace.com"};
-        assertEquals(33, emails.length);
+                "instrutor.academia@imperialpalace.com", "recreacionista@imperialpalace.com"};
+        assertEquals(32, emails.length);
         for (String email : emails) {
             assertTrue(auth.login(email, "imperial123").isPresent(),
                     "acesso individual de demonstração deveria existir: " + email);

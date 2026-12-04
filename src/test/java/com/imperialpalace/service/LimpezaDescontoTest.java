@@ -8,6 +8,7 @@ import com.imperialpalace.repository.AlertaRepository;
 import com.imperialpalace.repository.ContaRepository;
 import com.imperialpalace.repository.ReservaRepository;
 import com.imperialpalace.web.AcessoNegadoException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,6 +19,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -58,10 +60,18 @@ class LimpezaDescontoTest {
     private ContaRepository contas;
 
     private static final LocalDate DIA = LocalDate.of(2026, 11, 12);
-    private static final String HOSPEDE = "cliente@imperialpalace.com";
+
+    // Sem conta demo de hóspede: cada teste cria a sua própria conta.
+    private String hospedeEmail;
+
+    @BeforeEach
+    void criarHospede() {
+        hospedeEmail = "hospede." + UUID.randomUUID().toString().substring(0, 8) + "@exemplo.com";
+        auth.cadastroCliente("Hóspede Teste", hospedeEmail, "senha123");
+    }
 
     private Reserva criar(int quarto, LocalDate ci, LocalDate co) {
-        return hotel.criarReserva(quarto, "Hóspede Teste", ci, co, HOSPEDE, null, 0, 2, false, false, false);
+        return hotel.criarReserva(quarto, "Hóspede Teste", ci, co, hospedeEmail, null, 0, 2, false, false, false);
     }
 
     private Reserva pagar(Reserva r) {
