@@ -199,8 +199,42 @@ export interface Conta {
   pontos: number;
   pontosVitalicios: number;
   dataNascimento: string;
+  telefone: string;
+  documento: string;
+  documentoTipo: string;
   preferenciasJson: string;
+  config: ConfigConta;
   clube: Clube;
+}
+
+/** Configurações da conta (aba Configurações): acessibilidade, idioma e privacidade. */
+export interface ConfigConta {
+  fonteGrande: boolean;
+  altoContraste: boolean;
+  reduzirAnimacoes: boolean;
+  idioma: string;
+  notifEmail: boolean;
+  notifSms: boolean;
+  notifPush: boolean;
+  marketing: boolean;
+}
+
+export const CONFIG_PADRAO: ConfigConta = {
+  fonteGrande: false, altoContraste: false, reduzirAnimacoes: false, idioma: '',
+  notifEmail: true, notifSms: false, notifPush: true, marketing: false,
+};
+
+/**
+ * Aplica a acessibilidade da conta no documento, na hora: fonte grande
+ * (aumenta a fonte-base, e o site é em rem), alto contraste e redução de
+ * animações. Chamada no login e sempre que a configuração muda.
+ */
+export function aplicarAcessibilidade(config: Partial<ConfigConta> | null | undefined) {
+  const c = { ...CONFIG_PADRAO, ...(config ?? {}) };
+  const html = document.documentElement;
+  html.classList.toggle('fonte-grande', !!c.fonteGrande);
+  html.classList.toggle('alto-contraste', !!c.altoContraste);
+  html.classList.toggle('reduzir-animacoes', !!c.reduzirAnimacoes);
 }
 
 const SESSAO_KEY = 'imperial-sessao';
@@ -268,6 +302,20 @@ export const logout = (token: string) =>
 // ---- conta / clube / planos ----
 export const getConta = () => api<Conta>('/api/conta');
 export const getClube = () => api<Clube>('/api/conta/clube');
+export const atualizarPerfil = (dados: {
+  nome: string; telefone: string; documento: string; documentoTipo: string; dataNascimento: string | null;
+}) => api<Conta>('/api/conta/perfil', { method: 'POST', body: JSON.stringify(dados) });
+export const trocarEmail = (novoEmail: string) =>
+  api<{ email: string; mensagem: string }>('/api/conta/email', { method: 'POST', body: JSON.stringify({ novoEmail }) });
+export const trocarSenha = (senhaAtual: string, senhaNova: string, confirmacao: string) =>
+  api<{ status: string; mensagem: string }>('/api/conta/senha', {
+    method: 'POST', body: JSON.stringify({ senhaAtual, senhaNova, confirmacao }),
+  });
+export const salvarConfig = (config: Partial<ConfigConta>) =>
+  api<{ status: string; config: ConfigConta }>('/api/conta/config', { method: 'POST', body: JSON.stringify({ config }) });
+export const exportarDados = () => api<Record<string, unknown>>('/api/conta/exportar');
+export const excluirConta = () =>
+  api<{ status: string; mensagem: string }>('/api/conta', { method: 'DELETE', body: JSON.stringify({ confirmar: true }) });
 export const trocarPlano = (plano: string) =>
   api<{ plano: string; desconto: string; mensalidade: number; mensagem: string }>('/api/conta/plano', {
     method: 'POST',

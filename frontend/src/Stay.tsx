@@ -6,12 +6,13 @@ import {
   type CartaoSalvo, type Clube, type Conta, type Extrato, type Reserva, type Sessao,
 } from './api';
 import { ComprovanteQr, PagamentoModal } from './Booking';
+import { Configuracoes } from './Config';
 import { Modal, Campo, PREFS_OPCOES, jsonParaPrefs, prefsParaJson } from './components';
 import { FRIGOBAR_FALLBACK, PLANOS } from './data';
 import type { Lang } from './i18n';
 import { t } from './i18n';
 
-type Aba = 'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano';
+type Aba = 'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano' | 'config';
 
 const NIVEIS = [
   { nome: 'Bronze', min: 0, mult: '×1' },
@@ -22,6 +23,7 @@ const NIVEIS = [
 
 export function StayModal({
   lang, sessao, abaInicial, onFechar, notify, onCheckin, onCheckout, onAbrirLogin,
+  onIdioma, onSessaoAtualizada, onContaExcluida,
 }: {
   lang: Lang;
   sessao: Sessao;
@@ -33,6 +35,12 @@ export function StayModal({
   onCheckout: (r: Reserva) => void;
   /** Abre a tela de login quando o servidor devolve 401 (sessão expirada). */
   onAbrirLogin?: () => void;
+  /** Troca de idioma feita dentro de Configurações. */
+  onIdioma?: (l: Lang) => void;
+  /** Sessão atualizada (ex.: e-mail trocado na aba Configurações). */
+  onSessaoAtualizada?: (s: Sessao) => void;
+  /** Conta excluída na aba Configurações — sai e fecha tudo. */
+  onContaExcluida?: () => void;
 }) {
   const [aba, setAba] = useState<Aba>(abaInicial ?? 'reservas');
   const [reservas, setReservas] = useState<Reserva[]>([]);
@@ -72,6 +80,7 @@ export function StayModal({
     { id: 'cartoes', label: t(lang, 'meusCartoes') },
     { id: 'prefs', label: t(lang, 'preferencias') },
     { id: 'plano', label: t(lang, 'plano') },
+    { id: 'config', label: t(lang, 'configuracoes') },
   ];
 
   return (
@@ -104,7 +113,16 @@ export function StayModal({
       {aba === 'cartoes' && <CartoesTab lang={lang} sessao={sessao} notify={notify} />}
       {aba === 'prefs' && <PrefsTab lang={lang} notify={notify} />}
       {aba === 'plano' && <PlanoTab lang={lang} notify={notify} />}
-      {aba !== 'reservas' && !reserva && !carregando && (
+      {aba === 'config' && (
+        <Configuracoes
+          lang={lang} sessao={sessao}
+          onIdioma={onIdioma ?? (() => undefined)}
+          onSessaoAtualizada={onSessaoAtualizada ?? (() => undefined)}
+          onContaExcluida={onContaExcluida ?? (() => undefined)}
+          notify={notify}
+        />
+      )}
+      {aba !== 'reservas' && aba !== 'config' && !reserva && !carregando && (
         <p className="muted">{t(lang, 'semReserva')}</p>
       )}
       {pagamentoReserva && (
@@ -587,7 +605,7 @@ function PedirTab({
 }
 
 // ---------------- Meus cartões ----------------
-function CartoesTab({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; notify: (m: string) => void }) {
+export function CartoesTab({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; notify: (m: string) => void }) {
   const [cartoes, setCartoes] = useState<CartaoSalvo[]>([]);
   const [num, setNum] = useState('');
   const [titular, setTitular] = useState(sessao.nome);

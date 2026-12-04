@@ -343,16 +343,21 @@ public class HotelService {
             throw new com.imperialpalace.web.AcessoNegadoException(
                     "Só o Gerente Geral pode alterar a diária do quarto " + numero + ".");
         }
-        q.setTipo(dados.getTipo());
-        q.setNome(dados.getNome());
-        q.setDescricao(dados.getDescricao());
-        q.setVista(dados.getVista());
-        q.setCapacidade(dados.getCapacidade());
-        q.setMetragemM2(dados.getMetragemM2());
-        if (com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
+        // Atualização PARCIAL: só muda o campo que veio na requisição.
+        // Antes, mandar só a diária (ex.: {diaria: 600}) apagava tipo,
+        // nome, descrição, vista, capacidade, metragem e foto do quarto
+        // (ficavam null/0) — foi o que zerou o 402 ao vivo.
+        if (dados.getTipo() != null) q.setTipo(dados.getTipo());
+        if (dados.getNome() != null) q.setNome(dados.getNome());
+        if (dados.getDescricao() != null) q.setDescricao(dados.getDescricao());
+        if (dados.getVista() != null) q.setVista(dados.getVista());
+        if (dados.getCapacidade() > 0) q.setCapacidade(dados.getCapacidade());
+        if (dados.getMetragemM2() > 0) q.setMetragemM2(dados.getMetragemM2());
+        if (com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)
+                && dados.getDiaria() != null) {
             q.setDiaria(dados.getDiaria());
         }
-        q.setFoto(dados.getFoto());
+        if (dados.getFoto() != null) q.setFoto(dados.getFoto());
         return quartosRepo.save(q);
     }
 

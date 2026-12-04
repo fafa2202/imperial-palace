@@ -205,6 +205,11 @@ public class HotelController {
         Usuario u = exigirLogin(token);
         Conta c = auth.contaDe(u.usuario())
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        return ResponseEntity.ok(contaView(c));
+    }
+
+    /** Visão da conta (nunca inclui senha nem hash). */
+    private Map<String, Object> contaView(Conta c) {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("usuario", c.getEmail());
         resp.put("nome", c.getNome());
@@ -213,9 +218,79 @@ public class HotelController {
         resp.put("pontos", c.getPontos());
         resp.put("pontosVitalicios", c.getPontosVitalicios());
         resp.put("dataNascimento", c.getDataNascimento() == null ? "" : c.getDataNascimento().toString());
+        resp.put("telefone", c.getTelefone() == null ? "" : c.getTelefone());
+        resp.put("documento", c.getDocumento() == null ? "" : c.getDocumento());
+        resp.put("documentoTipo", c.getDocumentoTipo() == null ? "" : c.getDocumentoTipo());
         resp.put("preferenciasJson", c.getPreferenciasJson() == null ? "" : c.getPreferenciasJson());
+        resp.put("config", auth.configDe(c));
         resp.put("clube", hotel.clubeDe(c.getEmail()));
-        return ResponseEntity.ok(resp);
+        return resp;
+    }
+
+    // ---- aba Configurações: perfil, e-mail, senha, acessibilidade, privacidade ----
+
+    public record PerfilReq(String nome, String telefone, String documento,
+                            String documentoTipo, LocalDate dataNascimento) {}
+
+    @PostMapping("/conta/perfil")
+    public ResponseEntity<?> atualizarPerfil(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                            @RequestBody PerfilReq req) {
+        Usuario u = exigirLogin(token);
+        Conta c = auth.atualizarPerfil(u.usuario(), req.nome(), req.telefone(),
+                req.documento(), req.documentoTipo(), req.dataNascimento());
+        return ResponseEntity.ok(contaView(c));
+    }
+
+    public record EmailReq(String novoEmail) {}
+
+    @PostMapping("/conta/email")
+    public ResponseEntity<?> trocarEmail(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                         @RequestBody EmailReq req) {
+        Usuario u = exigirLogin(token);
+        String novo = auth.trocarEmail(u.usuario(), req.novoEmail());
+        return ResponseEntity.ok(Map.of(
+                "email", novo,
+                "mensagem", "E-mail trocado — seu login agora é " + novo + "."));
+    }
+
+    public record SenhaReq(String senhaAtual, String senhaNova, String confirmacao) {}
+
+    @PostMapping("/conta/senha")
+    public ResponseEntity<?> trocarSenha(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                         @RequestBody SenhaReq req) {
+        Usuario u = exigirLogin(token);
+        auth.trocarSenha(u.usuario(), req.senhaAtual(), req.senhaNova(), req.confirmacao());
+        return ResponseEntity.ok(Map.of("status", "ok", "mensagem", "Senha trocada."));
+    }
+
+    public record ConfigReq(Map<String, Object> config) {}
+
+    @PostMapping("/conta/config")
+    public ResponseEntity<?> salvarConfig(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                          @RequestBody ConfigReq req) {
+        Usuario u = exigirLogin(token);
+        Conta c = auth.salvarConfig(u.usuario(), req.config() == null ? Map.of() : req.config());
+        return ResponseEntity.ok(Map.of("status", "ok", "config", auth.configDe(c)));
+    }
+
+    @GetMapping("/conta/exportar")
+    public ResponseEntity<?> exportarDados(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLogin(token);
+        return ResponseEntity.ok(auth.exportarDados(u.usuario()));
+    }
+
+    public record ExcluirContaReq(Boolean confirmar) {}
+
+    @DeleteMapping("/conta")
+    public ResponseEntity<?> excluirConta(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                          @RequestBody(required = false) ExcluirContaReq req) {
+        Usuario u = exigirLogin(token);
+        if (req == null || !Boolean.TRUE.equals(req.confirmar())) {
+            throw new IllegalArgumentException("Confirme a exclusão da conta.");
+        }
+        auth.excluirConta(u.usuario());
+        auth.logout(token);
+        return ResponseEntity.ok(Map.of("status", "ok", "mensagem", "Conta excluída."));
     }
 
     public record PlanoReq(String plano) {}

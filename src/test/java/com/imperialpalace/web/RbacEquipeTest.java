@@ -174,6 +174,28 @@ class RbacEquipeTest {
     }
 
     @Test
+    void atualizarQuartoParcialNaoApagaCampos() throws Exception {
+        // Regressão: mandar só a diária não pode apagar tipo, nome,
+        // descrição, vista, capacidade, metragem e foto do quarto (o 402
+        // ao vivo ficou com tipo null e capacidade 0 por causa disso).
+        String gerenteGeral = login("gerente.geral@imperialpalace.com");
+        try {
+            mock.perform(put("/api/admin/quartos/405").header("X-Auth-Token", gerenteGeral)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"diaria\":800}"))
+                    .andExpect(status().isOk());
+            mock.perform(get("/api/quartos/mapa"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.numero==405)].diaria", hasItem(800.0)))
+                    .andExpect(jsonPath("$[?(@.numero==405)].tipo", hasItem("Suíte Vista Piscina")))
+                    .andExpect(jsonPath("$[?(@.numero==405)].capacidade", hasItem(3)))
+                    .andExpect(jsonPath("$[?(@.numero==405)].metragemM2", hasItem(45)));
+        } finally {
+            mock.perform(put("/api/admin/quartos/405").header("X-Auth-Token", gerenteGeral)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"diaria\":780}"));
+        }
+    }
+
+    @Test
     void descontoManualComTetoPorCargo() throws Exception {
         String spa = login("gerente.spa@imperialpalace.com");
         String gerenteGeral = login("gerente.geral@imperialpalace.com");

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BRL, ehHospede, getNotificacoes, getPresenca, guardarSessao, heartbeatPresenca, hojeMais, lerSessao, listarQuartos,
+  BRL, CONFIG_PADRAO, aplicarAcessibilidade, ehHospede, getConta, getNotificacoes, getPresenca, guardarSessao,
+  heartbeatPresenca, hojeMais, lerSessao, listarQuartos,
   logout, mapaQuartos, marcarNotificacoesLidas, trocarPlano,
   type Notificacao, type Presenca, type Quarto, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
 import { AuthModal } from './Auth';
 import { Assistente } from './Assistant';
 import { BookingModal, CheckinModal, CheckoutModal } from './Booking';
+import { ConfigModal } from './Config';
 import { ConsultarReservaModal } from './Consulta';
 import { StayModal } from './Stay';
 import { AdminPanel } from './Admin';
@@ -108,8 +110,10 @@ export default function App() {
   const [authAberto, setAuthAberto] = useState(false);
   const [stayAberto, setStayAberto] = useState(false);
   const [adminAberto, setAdminAberto] = useState(false);
+  /** Janela de Configurações (equipe, a partir do menu do usuário). */
+  const [configAberto, setConfigAberto] = useState(false);
   /** Aba inicial de Minha estadia e dados iniciais do login, quando abertos pela assistente. */
-  const [stayAba, setStayAba] = useState<'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano'>('reservas');
+  const [stayAba, setStayAba] = useState<'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano' | 'config'>('reservas');
   const [authInicial, setAuthInicial] = useState<{ email?: string; modo?: 'login' | 'cadastro' } | null>(null);
   const [booking, setBooking] = useState<{
     quarto: number;
@@ -282,8 +286,28 @@ export default function App() {
     setSessao(null);
     setAdminAberto(false);
     setStayAberto(false);
+    setConfigAberto(false);
+    aplicarAcessibilidade(CONFIG_PADRAO);
     notify('Você saiu. Até logo!');
   }
+
+  /** Abre Configurações: hóspede vai para a aba de "Minha estadia",
+   *  equipe abre a janela própria pelo menu do usuário. */
+  function abrirConfig() {
+    if (!sessao) { setAuthAberto(true); return; }
+    if (ehHospede(sessao)) { setStayAba('config'); setStayAberto(true); }
+    else setConfigAberto(true);
+  }
+
+  /** Acessibilidade da conta (fonte, contraste, animações, idioma):
+   *  aplica quando a sessão muda e volta ao padrão ao sair. */
+  useEffect(() => {
+    if (!sessao) { aplicarAcessibilidade(CONFIG_PADRAO); return; }
+    getConta().then((c) => {
+      aplicarAcessibilidade(c.config);
+      if (c.config?.idioma) setLang(c.config.idioma as Lang);
+    }).catch(() => undefined);
+  }, [sessao]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const recarregarMapa = () => mapaQuartos().then(setMapa).catch(() => undefined);
   const fecharMenu = () => setMenuAberto(false);
@@ -315,6 +339,9 @@ export default function App() {
           <a href="#contato" onClick={fecharMenu}>{t(lang, 'contato')}</a>
           {sessao && ehHospede(sessao) && (
             <a className="so-mobile" onClick={() => { fecharMenu(); setStayAberto(true); }}>{t(lang, 'minhaEstadia')}</a>
+          )}
+          {sessao && (
+            <a className="so-mobile" onClick={() => { fecharMenu(); abrirConfig(); }}>{t(lang, 'configuracoes')}</a>
           )}
           <a className="so-mobile" onClick={() => { fecharMenu(); setConsultaAberta(true); }}>{t(lang, 'consultarReserva')}</a>
           {sessao && !ehHospede(sessao) && (
@@ -353,6 +380,7 @@ export default function App() {
                   <button className="btn btn-ghost btn-sm" onClick={() => setAdminAberto(true)}>{t(lang, 'areaAdmin')}</button>
                 )}
               </span>
+              <button className="btn btn-ghost btn-sm" onClick={() => abrirConfig()}>{t(lang, 'configuracoes')}</button>
               <button className="btn btn-ghost btn-sm" onClick={() => void sair()}>{t(lang, 'sair')}</button>
             </>
           ) : (
@@ -1054,6 +1082,27 @@ export default function App() {
           onCheckin={(r) => { setStayAberto(false); setCheckinReserva(r); }}
           onCheckout={(r) => { setStayAberto(false); setCheckoutReserva(r); }}
           onAbrirLogin={() => { setStayAberto(false); setAuthAberto(true); }}
+          onIdioma={setLang}
+          onSessaoAtualizada={(s) => { guardarSessao(s); setSessao(s); }}
+          onContaExcluida={() => {
+            setStayAberto(false); setAdminAberto(false); setConfigAberto(false);
+            guardarSessao(null); setSessao(null); aplicarAcessibilidade(CONFIG_PADRAO);
+          }}
+        />
+      )}
+
+      {configAberto && sessao && !ehHospede(sessao) && (
+        <ConfigModal
+          lang={lang}
+          sessao={sessao}
+          onFechar={() => setConfigAberto(false)}
+          onIdioma={setLang}
+          onSessaoAtualizada={(s) => { guardarSessao(s); setSessao(s); }}
+          onContaExcluida={() => {
+            setStayAberto(false); setAdminAberto(false); setConfigAberto(false);
+            guardarSessao(null); setSessao(null); aplicarAcessibilidade(CONFIG_PADRAO);
+          }}
+          notify={notify}
         />
       )}
 

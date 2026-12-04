@@ -2,10 +2,16 @@ package com.imperialpalace.auth;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.imperialpalace.model.CartaoSalvo;
 import com.imperialpalace.model.Conta;
 import com.imperialpalace.model.Reserva;
+import com.imperialpalace.repository.CartaoSalvoRepository;
 import com.imperialpalace.repository.ContaRepository;
+import com.imperialpalace.repository.NotificacaoRepository;
+import com.imperialpalace.repository.ReservaRepository;
+import com.imperialpalace.service.CpfValidator;
 import com.imperialpalace.service.HotelService;
+import jakarta.transaction.Transactional;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -109,11 +115,19 @@ public class AuthService {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final ContaRepository contas;
+    private final ReservaRepository reservas;
+    private final CartaoSalvoRepository cartoes;
+    private final NotificacaoRepository notificacoes;
     private final PasswordEncoder senhas;
     private final Map<String, Usuario> sessoes = new ConcurrentHashMap<>();
 
-    public AuthService(ContaRepository contas, PasswordEncoder senhas) {
+    public AuthService(ContaRepository contas, ReservaRepository reservas,
+                       CartaoSalvoRepository cartoes, NotificacaoRepository notificacoes,
+                       PasswordEncoder senhas) {
         this.contas = contas;
+        this.reservas = reservas;
+        this.cartoes = cartoes;
+        this.notificacoes = notificacoes;
         this.senhas = senhas;
         semearContasEquipe();
     }
@@ -210,6 +224,274 @@ public class AuthService {
     }
 
     public record Sessao(String token, Usuario usuario) {}
+
+    // ---- configurações da conta (aba Configurações) ----------------------
+
+    /** Chaves de configuração aceitas (acessibilidade + privacidade + idioma). */
+    public static final Set<String> CONFIG_CHAVES = Set.of(
+            "fonteGrande", "altoContraste", "reduzirAnimacoes", "idioma",
+            "notifEmail", "notifSms", "notifPush", "marketing");
+
+    /** Configuração padrão: tudo desligado, notificações por e-mail e push ligadas. */
+    public static Map<String, Object> configPadrao() {
+        Map<String, Object> padrao = new LinkedHashMap<>();
+        padrao.put("fonteGrande", false);
+        padrao.put("altoContraste", false);
+        padrao.put("reduzirAnimacoes", false);
+        padrao.put("idioma", "");
+        padrao.put("notifEmail", true);
+        padrao.put("notifSms", false);
+        padrao.put("notifPush", true);
+        padrao.put("marketing", false);
+        return padrao;
+    }
+
+    /** Configuração da conta: o JSON guardado por cima dos padrões. */
+    public Map<String, Object> configDe(Conta conta) {
+        Map<String, Object> config = configPadrao();
+        String json = conta.getConfigJson();
+        if (json != null && !json.isBlank()) {
+            try {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> guardado = JSON.readValue(json, Map.class);
+                guardado.forEach((k, v) -> {
+                    if (CONFIG_CHAVES.contains(k)) config.put(k, v);
+                });
+            } catch (JsonProcessingException e) {
+                // JSON corrompido: volta ao padrão, sem quebrar a conta.
+            }
+        }
+        return config;
+    }
+
+    /** Salva a configuração (só as chaves conhecidas; valores fora do tipo são ignorados). */
+    public Conta salvarConfig(String email, Map<String, Object> nova) {
+        Conta conta = contas.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        Map<String, Object> config = configDe(conta);
+        if (nova != null) {
+            nova.forEach((k, v) -> {
+                if (!CONFIG_CHAVES.contains(k)) return;
+                if ("idioma".equals(k)) {
+                    String idioma = v == null ? "" : String.valueOf(v).trim().toLowerCase();
+                    if (idioma.isEmpty() || Set.of("pt", "en", "es", "fr", "de").contains(idioma)) {
+                        config.put(k, idioma);
+                    }
+                    return;
+                }
+                if (v instanceof Boolean b) config.put(k, b);
+            });
+        }
+        try {
+            conta.setConfigJson(JSON.writeValueAsString(config));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Não consegui guardar as configurações.");
+        }
+        return contas.save(conta);
+    }
+
+    /**
+     * Atualiza o perfil: nome, telefone, documento e data de nascimento.
+     * Valida CPF (dígitos verificadores) ou passaporte (6–20 alfanuméricos)
+     * e telefone (10 ou 11 dígitos). A data de nascimento não pode ser futura
+     * — o mês de aniversário dá pontos em dobro no Clube Imperial.
+     */
+    public Conta atualizarPerfil(String email, String nome, String telefone,
+                                 String documento, String documentoTipo,
+                                 LocalDate dataNascimento) {
+        Conta conta = contas.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (nome == null || nome.isBlank()) {
+            throw new IllegalArgumentException("Informe o seu nome.");
+        }
+        if (dataNascimento != null && dataNascimento.isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("A data de nascimento não pode ser no futuro.");
+        }
+        String tel = telefone == null ? "" : telefone.replaceAll("\\D", "");
+        if (!tel.isEmpty() && tel.length() != 10 && tel.length() != 11) {
+            throw new IllegalArgumentException("Informe um telefone com DDD, com 10 ou 11 dígitos.");
+        }
+        String doc = documento == null ? "" : documento.trim();
+        String tipo = documentoTipo == null ? "" : documentoTipo.trim().toUpperCase();
+        if (!doc.isEmpty()) {
+            if (!"CPF".equals(tipo) && !"PASSAPORTE".equals(tipo)) {
+                throw new IllegalArgumentException("Escolha o tipo do documento: CPF ou passaporte.");
+            }
+            if (!CpfValidator.documentoValido(doc, tipo)) {
+                throw new IllegalArgumentException("CPF".equals(tipo)
+                        ? "CPF inválido — confira os 11 dígitos."
+                        : "Passaporte inválido — informe de 6 a 20 caracteres alfanuméricos.");
+            }
+            doc = "CPF".equals(tipo) ? doc.replaceAll("\\D", "") : doc.toUpperCase();
+        } else {
+            tipo = "";
+        }
+        conta.setNome(nome.trim());
+        conta.setTelefone(tel.isEmpty() ? null : tel);
+        conta.setDocumento(doc.isEmpty() ? null : doc);
+        conta.setDocumentoTipo(tipo.isEmpty() ? null : tipo);
+        conta.setDataNascimento(dataNascimento);
+        return contas.save(conta);
+    }
+
+    /**
+     * Troca o e-mail da conta. O e-mail é a chave da conta — por isso a troca
+     * cria a conta nova, migra reservas, cartões e notificações, apaga a
+     * antiga e atualiza as sessões abertas. O login passa a ser o novo e-mail.
+     */
+    @Transactional
+    public String trocarEmail(String emailAtual, String novoEmail) {
+        String atual = emailAtual == null ? "" : emailAtual.trim().toLowerCase();
+        String novo = novoEmail == null ? "" : novoEmail.trim().toLowerCase();
+        if (!novo.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
+            throw new IllegalArgumentException("Informe um e-mail válido, ex.: voce@email.com.");
+        }
+        if (novo.equals(atual)) {
+            throw new IllegalArgumentException("O novo e-mail é igual ao atual.");
+        }
+        if (contas.existsById(novo)) {
+            throw new IllegalStateException("Já existe uma conta com este e-mail.");
+        }
+        Conta antiga = contas.findById(atual)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        Conta nova = new Conta(novo, antiga.getNome(), antiga.getSenhaHash(),
+                antiga.getTipo(), antiga.getCargo(), antiga.getSetor(),
+                antiga.getRespondeA(), antiga.getDescricao(), antiga.getPermissoes());
+        nova.setPlano(antiga.getPlano());
+        nova.setPontos(antiga.getPontos());
+        nova.setPontosVitalicios(antiga.getPontosVitalicios());
+        nova.setDataNascimento(antiga.getDataNascimento());
+        nova.setTelefone(antiga.getTelefone());
+        nova.setDocumento(antiga.getDocumento());
+        nova.setDocumentoTipo(antiga.getDocumentoTipo());
+        nova.setConfigJson(antiga.getConfigJson());
+        nova.setPreferenciasJson(antiga.getPreferenciasJson());
+        nova.setCriadoEm(antiga.getCriadoEm());
+        contas.save(nova);
+        reservas.findByContaEmailOrderByCriadoEmDesc(atual).forEach(r -> {
+            r.setContaEmail(novo);
+            reservas.save(r);
+        });
+        cartoes.findByContaEmailOrderByCriadoEmDesc(atual).forEach(c -> {
+            c.setContaEmail(novo);
+            cartoes.save(c);
+        });
+        notificacoes.findByDestinatarioInOrderByCriadoEmDesc(List.of(atual)).forEach(n -> {
+            n.setDestinatario(novo);
+            notificacoes.save(n);
+        });
+        contas.delete(antiga);
+        Usuario novoUsuario = usuarioDe(nova);
+        sessoes.replaceAll((token, u) -> u.usuario().equals(atual) ? novoUsuario : u);
+        return novo;
+    }
+
+    /**
+     * Troca a senha: exige a senha atual correta, mínimo de 6 caracteres,
+     * confirmação igual e senha nova diferente da atual. O hash é BCrypt,
+     * o mesmo da criação de conta. A senha nunca é devolvida em resposta.
+     */
+    public void trocarSenha(String email, String senhaAtual, String senhaNova, String confirmacao) {
+        Conta conta = contas.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (senhaAtual == null || !senhas.matches(senhaAtual, conta.getSenhaHash())) {
+            throw new IllegalArgumentException("A senha atual está incorreta.");
+        }
+        if (senhaNova == null || senhaNova.length() < 6) {
+            throw new IllegalArgumentException("A senha nova precisa ter pelo menos 6 caracteres.");
+        }
+        if (!senhaNova.equals(confirmacao)) {
+            throw new IllegalArgumentException("A confirmação não bate com a senha nova.");
+        }
+        if (senhas.matches(senhaNova, conta.getSenhaHash())) {
+            throw new IllegalArgumentException("A senha nova precisa ser diferente da atual.");
+        }
+        conta.setSenhaHash(senhas.encode(senhaNova));
+        contas.save(conta);
+    }
+
+    /**
+     * Exporta os dados da conta (LGPD): perfil, plano e pontos, reservas com
+     * consumos, cartões (só bandeira e últimos 4 dígitos) e configurações.
+     * Nunca inclui a senha nem o hash dela.
+     */
+    public Map<String, Object> exportarDados(String email) {
+        Conta conta = contas.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        Map<String, Object> dados = new LinkedHashMap<>();
+        Map<String, Object> perfil = new LinkedHashMap<>();
+        perfil.put("nome", conta.getNome());
+        perfil.put("email", conta.getEmail());
+        perfil.put("telefone", conta.getTelefone());
+        perfil.put("documento", conta.getDocumento());
+        perfil.put("documentoTipo", conta.getDocumentoTipo());
+        perfil.put("dataNascimento", conta.getDataNascimento() == null ? "" : conta.getDataNascimento().toString());
+        perfil.put("cargo", conta.getCargo());
+        perfil.put("plano", conta.getPlano());
+        perfil.put("pontos", conta.getPontos());
+        perfil.put("pontosVitalicios", conta.getPontosVitalicios());
+        perfil.put("criadoEm", conta.getCriadoEm() == null ? "" : conta.getCriadoEm().toString());
+        dados.put("perfil", perfil);
+        dados.put("configuracoes", configDe(conta));
+        dados.put("preferencias", conta.getPreferenciasJson() == null ? "" : conta.getPreferenciasJson());
+        List<Map<String, Object>> listaReservas = reservas.findByContaEmailOrderByCriadoEmDesc(email).stream().map(r -> {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("codigo", r.getId());
+            v.put("quarto", r.getQuartoNumero());
+            v.put("hospede", r.getHospedeNome());
+            v.put("checkin", r.getCheckin() == null ? "" : r.getCheckin().toString());
+            v.put("checkout", r.getCheckout() == null ? "" : r.getCheckout().toString());
+            v.put("status", r.getStatus().name());
+            v.put("total", r.totalGeral().toPlainString());
+            v.put("valorPago", r.getValorPago() == null ? "0" : r.getValorPago().toPlainString());
+            v.put("chaveDigital", r.getChaveDigital() == null ? "" : r.getChaveDigital());
+            v.put("consumos", r.getConsumos().stream().map(c -> Map.of(
+                    "descricao", c.getDescricao(),
+                    "quantidade", c.getQuantidade(),
+                    "valor", c.getValor().toPlainString())).toList());
+            return v;
+        }).toList();
+        dados.put("reservas", listaReservas);
+        List<Map<String, Object>> listaCartoes = cartoes.findByContaEmailOrderByCriadoEmDesc(email).stream().map(c -> {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("bandeira", c.getBandeira());
+            v.put("ultimos4", c.getUltimos4());
+            v.put("nomeTitular", c.getNomeTitular());
+            v.put("validade", c.getValidade());
+            return v;
+        }).toList();
+        dados.put("cartoesSalvos", listaCartoes);
+        return dados;
+    }
+
+    /**
+     * Exclui a conta e os dados ligados a ela (reservas, cartões,
+     * notificações) e invalida as sessões. Regra: bloqueia se houver reserva
+     * ativa — TRAVADA, AGUARDANDO_PIX, PAGA ou CHECKIN_BLOQUEADO — e diz
+     * qual é, para o hóspede cancelar antes. Reservas CANCELADA e CONCLUIDA
+     * não bloqueiam e são apagadas junto com a conta.
+     */
+    @Transactional
+    public void excluirConta(String email) {
+        Conta conta = contas.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        List<Reserva> todas = reservas.findByContaEmailOrderByCriadoEmDesc(email);
+        List<Reserva> ativas = todas.stream()
+                .filter(r -> r.getStatus() != Reserva.Status.CANCELADA
+                        && r.getStatus() != Reserva.Status.CONCLUIDA)
+                .toList();
+        if (!ativas.isEmpty()) {
+            Reserva r = ativas.get(0);
+            throw new IllegalStateException("Você ainda tem uma reserva ativa (quarto "
+                    + r.getQuartoNumero() + ", " + r.getCheckin() + " → " + r.getCheckout()
+                    + "). Cancele a reserva antes de excluir a conta.");
+        }
+        cartoes.findByContaEmailOrderByCriadoEmDesc(email).forEach(cartoes::delete);
+        notificacoes.findByDestinatarioInOrderByCriadoEmDesc(List.of(email)).forEach(notificacoes::delete);
+        todas.forEach(reservas::delete);
+        contas.delete(conta);
+        sessoes.entrySet().removeIf(e -> e.getValue().usuario().equals(email));
+    }
 
     // ---- contas da equipe (demonstração, semeadas no banco) --------------
 

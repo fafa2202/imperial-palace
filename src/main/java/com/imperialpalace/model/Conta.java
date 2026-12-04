@@ -58,6 +58,19 @@ public class Conta {
     /** Data de nascimento — mês do aniversário dá pontos em dobro. */
     private LocalDate dataNascimento;
 
+    /** Telefone do hóspede (só os dígitos ficam guardados, 10 ou 11). */
+    private String telefone;
+
+    /** Documento: CPF (11 dígitos) ou passaporte (6–20 alfanuméricos). */
+    private String documento;
+
+    /** CPF ou PASSAPORTE — diz como ler o campo documento. */
+    private String documentoTipo;
+
+    /** Configurações da conta (JSON): acessibilidade e privacidade. */
+    @Column(length = 4000)
+    private String configJson;
+
     /** Preferências do hóspede (JSON): massagens, descontos, frigobar, café, alergias. */
     @Column(length = 4000)
     private String preferenciasJson;
@@ -107,6 +120,14 @@ public class Conta {
     public void setPontosVitalicios(long pontosVitalicios) { this.pontosVitalicios = pontosVitalicios; }
     public LocalDate getDataNascimento() { return dataNascimento; }
     public void setDataNascimento(LocalDate dataNascimento) { this.dataNascimento = dataNascimento; }
+    public String getTelefone() { return telefone; }
+    public void setTelefone(String telefone) { this.telefone = telefone; }
+    public String getDocumento() { return documento; }
+    public void setDocumento(String documento) { this.documento = documento; }
+    public String getDocumentoTipo() { return documentoTipo; }
+    public void setDocumentoTipo(String documentoTipo) { this.documentoTipo = documentoTipo; }
+    public String getConfigJson() { return configJson; }
+    public void setConfigJson(String configJson) { this.configJson = configJson; }
     public String getPreferenciasJson() { return preferenciasJson; }
     public void setPreferenciasJson(String preferenciasJson) { this.preferenciasJson = preferenciasJson; }
     public Instant getCriadoEm() { return criadoEm; }
