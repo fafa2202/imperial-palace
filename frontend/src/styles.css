@@ -223,6 +223,7 @@ html.reduzir-animacoes *,html.reduzir-animacoes *::before,html.reduzir-animacoes
 .mapa-quarto.ocupado{border-color:#e3b7b0;background:#fdf3f2;cursor:not-allowed;opacity:.85}
 /* Quarto aguardando limpeza: âmbar, igual à legenda "Em limpeza". */
 .mapa-quarto.limpeza{border-color:#e8c96a;background:#fdf6dd;cursor:not-allowed;opacity:.9}
+.mapa-quarto.manutencao{border-color:#e0a080;background:#fdeeda;cursor:not-allowed;opacity:.9}
 .mapa-quarto strong{display:block;font-size:1.05rem}
 .mapa-quarto small{display:block;color:var(--muted);font-size:.78rem}
 .mapa-quarto .presenca-quarto{display:flex;align-items:center;justify-content:center;gap:.25rem;color:var(--navy);font-weight:700}
@@ -494,6 +495,7 @@ footer a{color:#cfe0d8;text-decoration:none}
 .legenda i.lg.ocupado{background:#b9c6cf}
 .legenda i.lg.selecionado{background:var(--navy)}
 .legenda i.lg.limpeza{background:#f3d489}
+.legenda i.lg.manutencao{background:#e8a06a}
 .mapa-quarto.selecionado{background:var(--navy);color:#fff;border-color:var(--navy);box-shadow:0 8px 20px rgba(12,42,63,.3)}
 .mapa-quarto.selecionado small{color:rgba(255,255,255,.8)}
 .poolband{margin-top:1rem;text-align:center;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase;color:#1c5d7d;background:linear-gradient(90deg,#dcebf5,#e9f1f5,#dcebf5);border-radius:10px;padding:.7rem}
@@ -501,6 +503,7 @@ footer a{color:#cfe0d8;text-decoration:none}
 .mapa-card .poolband{margin:0 0 .9rem}
 .pill-ocupado{display:inline-block;border:1px solid #9aa8b3;border-radius:999px;padding:.15rem .6rem;font-size:.72rem;font-weight:600;text-transform:uppercase;color:#45525d;letter-spacing:.04em}
 .pill-limpeza{display:inline-block;border:1px solid #c9a227;border-radius:999px;padding:.15rem .6rem;font-size:.72rem;font-weight:600;text-transform:uppercase;color:#8a6d1a;letter-spacing:.04em;background:#fdf6dd}
+.pill-manutencao{display:inline-block;border:1px solid #b3541e;border-radius:999px;padding:.15rem .6rem;font-size:.72rem;font-weight:600;text-transform:uppercase;color:#8a3d12;letter-spacing:.04em;background:#fdeeda}
 /* Comprovante com QR (mesmo layout do QR do PIX). */
 .comprovante{border:1px solid var(--line);border-radius:12px;padding:1rem;background:#fff}
 .comprovante-qr{display:flex;gap:1rem;align-items:flex-start;flex-wrap:wrap;margin-top:.6rem}

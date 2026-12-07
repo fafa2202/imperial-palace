@@ -3,6 +3,7 @@ package com.imperialpalace.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.imperialpalace.model.Alerta;
+import com.imperialpalace.model.Auditoria;
 import com.imperialpalace.model.CartaoSalvo;
 import com.imperialpalace.model.ClubeImperial;
 import com.imperialpalace.model.Consumo;
@@ -10,16 +11,19 @@ import com.imperialpalace.model.Conta;
 import com.imperialpalace.model.Notificacao;
 import com.imperialpalace.model.PainelDoc;
 import com.imperialpalace.model.Plano;
+import com.imperialpalace.model.PoliticaCancelamento;
 import com.imperialpalace.model.Quarto;
 import com.imperialpalace.model.Reserva;
 import com.imperialpalace.payment.DemoPaymentProvider;
 import com.imperialpalace.payment.PaymentProvider;
 import com.imperialpalace.repository.AlertaRepository;
+import com.imperialpalace.repository.AuditoriaRepository;
 import com.imperialpalace.repository.CartaoSalvoRepository;
 import com.imperialpalace.repository.ConsumoRepository;
 import com.imperialpalace.repository.ContaRepository;
 import com.imperialpalace.repository.NotificacaoRepository;
 import com.imperialpalace.repository.PainelDocRepository;
+import com.imperialpalace.repository.PoliticaCancelamentoRepository;
 import com.imperialpalace.repository.QuartoRepository;
 import com.imperialpalace.repository.ReservaRepository;
 import org.springframework.stereotype.Service;
@@ -34,6 +38,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -94,12 +99,16 @@ public class HotelService {
     private final ContaRepository contasRepo;
     private final CartaoSalvoRepository cartoesRepo;
     private final PainelDocRepository paineisRepo;
+    private final AuditoriaRepository auditoriasRepo;
+    private final PoliticaCancelamentoRepository politicaRepo;
 
     public HotelService(Clock clock, PaymentProvider pagamento,
                         QuartoRepository quartosRepo, ReservaRepository reservasRepo,
                         ConsumoRepository consumosRepo, AlertaRepository alertasRepo,
                         NotificacaoRepository notificacoesRepo, ContaRepository contasRepo,
-                        CartaoSalvoRepository cartoesRepo, PainelDocRepository paineisRepo) {
+                        CartaoSalvoRepository cartoesRepo, PainelDocRepository paineisRepo,
+                        AuditoriaRepository auditoriasRepo,
+                        PoliticaCancelamentoRepository politicaRepo) {
         this.clock = clock;
         this.pagamento = pagamento;
         this.quartosRepo = quartosRepo;
@@ -110,6 +119,8 @@ public class HotelService {
         this.contasRepo = contasRepo;
         this.cartoesRepo = cartoesRepo;
         this.paineisRepo = paineisRepo;
+        this.auditoriasRepo = auditoriasRepo;
+        this.politicaRepo = politicaRepo;
         semear();
     }
 
@@ -276,6 +287,10 @@ public class HotelService {
             // assim no mapa e fica bloqueado para novas reservas imediatas.
             linha.put("emLimpeza", q.isEmLimpeza());
             linha.put("limpezaDesde", q.getLimpezaDesde() == null ? "" : q.getLimpezaDesde().toString());
+            // Manutenção (história 2): quarto interditado não aparece como
+            // disponível e não aceita novas reservas.
+            linha.put("emManutencao", q.isEmManutencao());
+            linha.put("manutencaoMotivo", q.getManutencaoMotivo() == null ? "" : q.getManutencaoMotivo());
             Optional<Reserva> ocupacao = ativas.stream()
                     .filter(r -> r.getQuartoNumero() == q.getNumero()
                             && !dia.isBefore(r.getCheckin()) && dia.isBefore(r.getCheckout()))
@@ -323,14 +338,19 @@ public class HotelService {
         return quartosRepo.save(quarto);
     }
 
+    public Quarto atualizarQuarto(String cargo, int numero, Quarto dados) {
+        return atualizarQuarto(cargo, null, numero, dados);
+    }
+
     /**
      * Editar um quarto: os 4 cargos de gestão (Proprietário, Gerente Geral,
      * Gerente de Operações e Gerente de Recepção) podem mudar tipo, nome,
      * descrição, vista, capacidade, metragem e foto — mas a DIÁRIA só o
      * Gerente Geral muda. Quem não é Gerente Geral e tenta mudar a diária
      * toma 403 com mensagem clara (o resto da edição continua valendo).
+     * Mudança de diária gera registro de auditoria (história 3).
      */
-    public Quarto atualizarQuarto(String cargo, int numero, Quarto dados) {
+    public Quarto atualizarQuarto(String cargo, String usuario, int numero, Quarto dados) {
         if (!com.imperialpalace.auth.AuthService.podeGerenciarQuartos(cargo)) {
             throw new com.imperialpalace.web.AcessoNegadoException(
                     "Só Proprietário, Gerente Geral, Gerente de Operações e Gerente de Recepção podem editar quartos.");
@@ -347,6 +367,7 @@ public class HotelService {
         // Antes, mandar só a diária (ex.: {diaria: 600}) apagava tipo,
         // nome, descrição, vista, capacidade, metragem e foto do quarto
         // (ficavam null/0) — foi o que zerou o 402 ao vivo.
+        BigDecimal diariaAntiga = q.getDiaria();
         if (dados.getTipo() != null) q.setTipo(dados.getTipo());
         if (dados.getNome() != null) q.setNome(dados.getNome());
         if (dados.getDescricao() != null) q.setDescricao(dados.getDescricao());
@@ -358,7 +379,19 @@ public class HotelService {
             q.setDiaria(dados.getDiaria());
         }
         if (dados.getFoto() != null) q.setFoto(dados.getFoto());
-        return quartosRepo.save(q);
+        Quarto salvo = quartosRepo.save(q);
+        // Auditoria (história 3): mudança de tarifa registra quem, quando e os valores.
+        if (diariaAntiga != null && salvo.getDiaria() != null
+                && diariaAntiga.compareTo(salvo.getDiaria()) != 0) {
+            registrarAuditoria(usuario, cargo, "MUDANCA_TARIFA", "quarto:" + numero,
+                    brl(diariaAntiga), brl(salvo.getDiaria()),
+                    "Diária do quarto " + numero + " alterada.");
+        }
+        return salvo;
+    }
+
+    public Quarto aplicarDesconto(String cargo, int numero, int descontoPercentual) {
+        return aplicarDesconto(cargo, null, numero, descontoPercentual);
     }
 
     /**
@@ -366,8 +399,9 @@ public class HotelService {
      * de 0 a 30%; os outros cargos de liderança, no máximo 15% — acima
      * disso é 403. O preço com desconto reflete na hora no mapa e na
      * reserva (a diária guardada na reserva é a que valia na criação).
+     * Gera registro de auditoria (história 3).
      */
-    public Quarto aplicarDesconto(String cargo, int numero, int descontoPercentual) {
+    public Quarto aplicarDesconto(String cargo, String usuario, int numero, int descontoPercentual) {
         if (!com.imperialpalace.auth.AuthService.ehLideranca(cargo)) {
             throw new com.imperialpalace.web.AcessoNegadoException(
                     "Só os cargos de liderança podem aplicar desconto na diária.");
@@ -381,8 +415,15 @@ public class HotelService {
         }
         Quarto q = quartosRepo.findById(numero)
                 .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
+        int descontoAntigo = q.getDescontoPercentual();
         q.setDescontoPercentual(descontoPercentual);
-        return quartosRepo.save(q);
+        Quarto salvo = quartosRepo.save(q);
+        if (descontoAntigo != descontoPercentual) {
+            registrarAuditoria(usuario, cargo, "DESCONTO", "quarto:" + numero,
+                    descontoAntigo + "%", descontoPercentual + "%",
+                    "Desconto manual na diária do quarto " + numero + ".");
+        }
+        return salvo;
     }
 
     public void removerQuarto(String cargo, int numero) {
@@ -458,6 +499,9 @@ public class HotelService {
             }
         }
         verificarExpiracoes();
+        if (quarto.isEmManutencao()) {
+            throw new IllegalStateException("O quarto " + quartoNumero + " está em manutenção e não pode ser reservado.");
+        }
         if (quartoOcupado(quartoNumero, checkin, checkout, null)) {
             int alternativo = sugerirAlternativo(quarto, checkin, checkout);
             throw new QuartoOcupadoException(quartoNumero, alternativo);
@@ -538,8 +582,90 @@ public class HotelService {
         return out;
     }
 
+    /**
+     * KPIs gerenciais por período (história 3), calculados com DADOS REAIS
+     * das reservas — nunca dos indicadores semeados do painel. Períodos:
+     * "hoje", "7dias" (últimos 7 dias, incluindo hoje) e "mes" (mês atual).
+     * Taxa de ocupação = diárias ocupadas (estadias pagas sobrepostas ao
+     * período) / diárias possíveis (quartos × dias do período).
+     */
+    public Map<String, Object> kpis(String periodo) {
+        String p = periodo == null ? "hoje" : periodo;
+        LocalDate fim = hoje();
+        LocalDate inicio = switch (p) {
+            case "7dias" -> fim.minusDays(6);
+            case "mes" -> fim.withDayOfMonth(1);
+            default -> fim;
+        };
+        long dias = ChronoUnit.DAYS.between(inicio, fim) + 1;
+        int totalQuartos = listarQuartos().size();
+        long diariasPossiveis = (long) totalQuartos * dias;
+        List<Reserva> todas = reservasRepo.findAll();
+        long diariasOcupadas = 0;
+        for (Reserva r : todas) {
+            if (r.getStatus() != Reserva.Status.PAGA && r.getStatus() != Reserva.Status.CONCLUIDA) continue;
+            LocalDate ini = r.getCheckin().isBefore(inicio) ? inicio : r.getCheckin();
+            LocalDate fimR = r.getCheckout().isAfter(fim.plusDays(1)) ? fim.plusDays(1) : r.getCheckout();
+            long d = ChronoUnit.DAYS.between(ini, fimR);
+            if (d > 0) diariasOcupadas += d;
+        }
+        int taxa = diariasPossiveis == 0 ? 0
+                : (int) Math.round(diariasOcupadas * 100.0 / diariasPossiveis);
+        long ativas = todas.stream()
+                .filter(r -> r.getStatus() == Reserva.Status.PAGA
+                        && !r.getCheckin().isBefore(inicio) && !r.getCheckin().isAfter(fim))
+                .count();
+        long canceladas = todas.stream()
+                .filter(r -> r.getStatus() == Reserva.Status.CANCELADA
+                        && canceladoNoPeriodo(r, inicio, fim))
+                .count();
+        long noShows = todas.stream()
+                .filter(r -> r.getStatus() == Reserva.Status.NO_SHOW
+                        && canceladoNoPeriodo(r, inicio, fim))
+                .count();
+        BigDecimal receita = todas.stream()
+                .filter(r -> (r.getStatus() == Reserva.Status.PAGA || r.getStatus() == Reserva.Status.CONCLUIDA)
+                        && !r.getCheckin().isBefore(inicio) && !r.getCheckin().isAfter(fim))
+                .map(r -> r.getValorPago() == null ? BigDecimal.ZERO : r.getValorPago())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal multas = todas.stream()
+                .filter(r -> (r.getStatus() == Reserva.Status.CANCELADA || r.getStatus() == Reserva.Status.NO_SHOW)
+                        && canceladoNoPeriodo(r, inicio, fim))
+                .map(r -> r.getMultaCancelamento() == null ? BigDecimal.ZERO : r.getMultaCancelamento())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal reembolsos = todas.stream()
+                .filter(r -> (r.getStatus() == Reserva.Status.CANCELADA || r.getStatus() == Reserva.Status.NO_SHOW)
+                        && canceladoNoPeriodo(r, inicio, fim))
+                .map(r -> r.getReembolsoRegistrado() == null ? BigDecimal.ZERO : r.getReembolsoRegistrado())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("periodo", p);
+        out.put("inicio", inicio.toString());
+        out.put("fim", fim.toString());
+        out.put("dias", (int) dias);
+        out.put("totalQuartos", totalQuartos);
+        out.put("taxaOcupacao", taxa);
+        out.put("diariasOcupadas", (int) diariasOcupadas);
+        out.put("diariasPossiveis", (int) diariasPossiveis);
+        out.put("reservasAtivas", (int) ativas);
+        out.put("reservasCanceladas", (int) canceladas);
+        out.put("reservasNoShow", (int) noShows);
+        out.put("receita", receita.setScale(2, RoundingMode.HALF_UP));
+        out.put("multas", multas.setScale(2, RoundingMode.HALF_UP));
+        out.put("reembolsos", reembolsos.setScale(2, RoundingMode.HALF_UP));
+        return out;
+    }
+
+    /** A reserva foi cancelada (ou marcada como No-Show) dentro do período? */
+    private boolean canceladoNoPeriodo(Reserva r, LocalDate inicio, LocalDate fim) {
+        LocalDate d = r.getCanceladoEm() == null ? null
+                : r.getCanceladoEm().atZone(ZONA).toLocalDate();
+        if (d == null) d = r.getCheckin(); // linhas antigas, sem data de cancelamento
+        return !d.isBefore(inicio) && !d.isAfter(fim);
+    }
+
     public record ProximaLivre(int quarto, boolean livreAgora, LocalDate proximaLivre,
-                               BigDecimal diaria, LocalDate ocupadoAte) {}
+                               BigDecimal diaria, LocalDate ocupadoAte, boolean emManutencao) {}
 
     /**
      * Quando o quarto fica livre: anda pela cadeia de reservas ativas a
@@ -574,8 +700,14 @@ public class HotelService {
             livreAgora = false;
             cursor = dia.plusDays(1);
         }
+        // Quarto em manutenção: sem data de liberação conhecida — a
+        // manutenção só termina quando a equipe encerrar (e o quarto vai
+        // para "Aguardando Limpeza" antes de voltar à venda).
+        if (quarto.isEmManutencao()) {
+            return new ProximaLivre(numero, false, null, quarto.diariaEfetiva(), ocupadoAte, true);
+        }
         return new ProximaLivre(numero, livreAgora, livreAgora ? null : cursor,
-                quarto.diariaEfetiva(), ocupadoAte);
+                quarto.diariaEfetiva(), ocupadoAte, false);
     }
 
     /**
@@ -648,8 +780,11 @@ public class HotelService {
     /** O quarto está ocupado nesse período por outra reserva ativa (travada, aguardando PIX ou paga)?
      *  Um quarto em "Aguardando Limpeza" também bloqueia — mas só reservas
      *  com check-in para hoje (imediatas): uma reserva futura continua
-     *  valendo, porque a limpeza é feita no mesmo dia do check-out. */
+     *  valendo, porque a limpeza é feita no mesmo dia do check-out.
+     *  Um quarto "Em Manutenção" bloqueia qualquer reserva, em qualquer
+     *  período, até a manutenção ser encerrada. */
     private boolean quartoOcupado(int quartoNumero, LocalDate checkin, LocalDate checkout, String ignorarId) {
+        if (quarto(quartoNumero).map(Quarto::isEmManutencao).orElse(false)) return true;
         if (checkin != null && !checkin.isAfter(hoje())) {
             boolean emLimpeza = quarto(quartoNumero).map(Quarto::isEmLimpeza).orElse(false);
             if (emLimpeza) return true;
@@ -687,8 +822,147 @@ public class HotelService {
         }
     }
 
+    // ---- trilha de auditoria (história 3) --------------------------------
+
+    /**
+     * Registra uma alteração crítica: quem fez, o que fez, sobre o quê,
+     * valor anterior e novo (quando aplicável) e quando. Sem ator (chamada
+     * interna do sistema), registra "sistema".
+     */
+    public Auditoria registrarAuditoria(String usuario, String cargo, String acao, String entidade,
+                                        String valorAnterior, String valorNovo, String detalhes) {
+        Auditoria a = new Auditoria();
+        a.setQuando(agora());
+        a.setUsuario(usuario == null || usuario.isBlank() ? "sistema" : usuario);
+        a.setCargo(cargo == null || cargo.isBlank() ? "Sistema" : cargo);
+        a.setAcao(acao);
+        a.setEntidade(entidade);
+        a.setValorAnterior(valorAnterior == null ? "" : valorAnterior);
+        a.setValorNovo(valorNovo == null ? "" : valorNovo);
+        a.setDetalhes(detalhes == null ? "" : detalhes);
+        return auditoriasRepo.save(a);
+    }
+
+    /** Log de auditoria completo, do mais recente para o mais antigo. */
+    public List<Auditoria> listarAuditoria() {
+        return auditoriasRepo.findAllByOrderByQuandoDesc();
+    }
+
+    // ---- política de cancelamento (história 1) ----------------------------
+
+    /** Política vigente (cria a padrão — 48h, multa de 1 diária — na primeira vez). */
+    public PoliticaCancelamento politicaCancelamento() {
+        return politicaRepo.findById(1L).orElseGet(() -> {
+            PoliticaCancelamento p = new PoliticaCancelamento();
+            p.setId(1L);
+            return politicaRepo.save(p);
+        });
+    }
+
+    /**
+     * Muda a política de cancelamento — só o Gerente Geral. Gera registro
+     * de auditoria com os valores antigo e novo.
+     */
+    public PoliticaCancelamento salvarPoliticaCancelamento(String cargo, String usuario,
+                                                           int janelaHoras, String modoMulta,
+                                                           BigDecimal percentual) {
+        if (!com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Só o Gerente Geral pode mudar a política de cancelamento.");
+        }
+        if (janelaHoras < 0 || janelaHoras > 720) {
+            throw new IllegalArgumentException("A janela gratuita vai de 0 a 720 horas.");
+        }
+        String modo = "PERCENTUAL".equalsIgnoreCase(modoMulta) ? "PERCENTUAL" : "DIARIA";
+        if ("PERCENTUAL".equals(modo)
+                && (percentual == null || percentual.compareTo(BigDecimal.ZERO) <= 0
+                    || percentual.compareTo(new BigDecimal("100")) > 0)) {
+            throw new IllegalArgumentException("O percentual da multa vai de 1% a 100%.");
+        }
+        PoliticaCancelamento p = politicaCancelamento();
+        String antes = p.getJanelaGratuitaHoras() + "h / " + p.getModoMulta()
+                + (p.getModoMulta().equals("PERCENTUAL") ? " " + p.getPercentualMulta() + "%" : "");
+        p.setJanelaGratuitaHoras(janelaHoras);
+        p.setModoMulta(modo);
+        if ("PERCENTUAL".equals(modo)) p.setPercentualMulta(percentual);
+        PoliticaCancelamento salva = politicaRepo.save(p);
+        String depois = salva.getJanelaGratuitaHoras() + "h / " + salva.getModoMulta()
+                + ("PERCENTUAL".equals(salva.getModoMulta()) ? " " + salva.getPercentualMulta() + "%" : "");
+        registrarAuditoria(usuario, cargo, "POLITICA_CANCELAMENTO", "politica-cancelamento",
+                antes, depois, "Política de cancelamento alterada.");
+        return salva;
+    }
+
+    /** Multa, líquido e gratuidade de um cancelamento, pela política vigente. */
+    public record PrevisaoCancelamento(boolean gratuita, BigDecimal multa, BigDecimal valorLiquido,
+                                       BigDecimal totalPago, int janelaHoras, String modoMulta,
+                                       long horasAteCheckin) {}
+
+    public PrevisaoCancelamento calcularMulta(Reserva reserva) {
+        return calcularMulta(reserva, agora());
+    }
+
+    public PrevisaoCancelamento calcularMulta(Reserva reserva, Instant momento) {
+        PoliticaCancelamento p = politicaCancelamento();
+        BigDecimal pago = reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago();
+        // Horas até o check-in (início do dia da chegada, horário de Brasília).
+        ZonedDateTime checkinInicio = reserva.getCheckin().atStartOfDay(ZONA);
+        long horas = Duration.between(momento.atZone(ZONA), checkinInicio).toHours();
+        boolean gratuita = horas >= p.getJanelaGratuitaHoras();
+        BigDecimal multa = BigDecimal.ZERO;
+        if (!gratuita && pago.signum() > 0) {
+            if ("PERCENTUAL".equals(p.getModoMulta())) {
+                multa = pago.multiply(p.getPercentualMulta())
+                        .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+            } else {
+                multa = reserva.getDiaria() == null ? BigDecimal.ZERO : reserva.getDiaria();
+            }
+            // A multa nunca passa do que foi pago.
+            if (multa.compareTo(pago) > 0) multa = pago;
+        }
+        BigDecimal liquido = pago.subtract(multa).max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+        return new PrevisaoCancelamento(gratuita, multa.setScale(2, RoundingMode.HALF_UP),
+                liquido, pago.setScale(2, RoundingMode.HALF_UP),
+                p.getJanelaGratuitaHoras(), p.getModoMulta(), horas);
+    }
+
+    /** Prévia do cancelamento para a tela de confirmação (multa + líquido antes de confirmar). */
+    public PrevisaoCancelamento previsaoCancelamento(String id) {
+        return calcularMulta(buscarReservaOuErro(id));
+    }
+
+    /**
+     * Devolve o valor líquido: no modo Asaas, tenta o reembolso de verdade
+     * (best-effort — se falhar, registra 0 e o reembolso fica pendente);
+     * na demonstração (ou sem cobrança externa), o valor fica só registrado,
+     * sem dinheiro real envolvido.
+     */
+    private BigDecimal tentarReembolso(Reserva reserva, BigDecimal liquido) {
+        if (liquido == null || liquido.signum() <= 0) return BigDecimal.ZERO;
+        if (reserva.getPagamentoExternoId() == null || reserva.getPagamentoExternoId().isBlank()) {
+            return liquido;
+        }
+        try {
+            return pagamento.reembolsar(reserva.getPagamentoExternoId(), liquido) ? liquido : BigDecimal.ZERO;
+        } catch (Exception ignored) {
+            return BigDecimal.ZERO;
+        }
+    }
+
     /** Cancela uma reserva. Se o check-in já tinha creditado pontos, eles são estornados. */
     public Reserva cancelarReserva(String id) {
+        return cancelarReserva(id, null, null);
+    }
+
+    /**
+     * Cancela uma reserva com a política de cancelamento (história 1):
+     * dentro da janela gratuita, multa R$ 0,00; dentro da janela de
+     * penalidade, multa de 1 diária (ou o percentual configurado) sobre o
+     * valor pago, e o líquido é devolvido/registrado. Libera o quarto
+     * imediatamente e gera registro de auditoria.
+     */
+    public Reserva cancelarReserva(String id, String usuario, String cargo) {
         Reserva reserva = buscarReservaOuErro(id);
         if (reserva.getStatus() == Reserva.Status.CONCLUIDA) {
             throw new IllegalStateException("Esta estadia já foi concluída — não pode ser cancelada.");
@@ -696,12 +970,28 @@ public class HotelService {
         if (reserva.getStatus() == Reserva.Status.CANCELADA) {
             return reserva;
         }
+        if (reserva.getStatus() == Reserva.Status.NO_SHOW) {
+            throw new IllegalStateException("Esta reserva já foi marcada como No-Show.");
+        }
+        PrevisaoCancelamento prev = calcularMulta(reserva);
         estornarPontos(reserva);
         cancelarPagamentoExternoSeHouver(reserva);
+        BigDecimal reembolsado = tentarReembolso(reserva, prev.valorLiquido());
+        reserva.setMultaCancelamento(prev.multa());
+        reserva.setReembolsoRegistrado(reembolsado);
+        reserva.setCanceladoEm(agora());
         reserva.setStatus(Reserva.Status.CANCELADA);
-        reserva.setMotivoBloqueio("Reserva cancelada pelo hóspede.");
+        reserva.setMotivoBloqueio("Reserva cancelada"
+                + (prev.gratuita() ? " sem multa (dentro da janela gratuita de "
+                        + prev.janelaHoras() + "h)." : " com multa de " + brl(prev.multa())
+                        + " (líquido " + brl(prev.valorLiquido()) + ")."));
         Reserva salva = reservasRepo.save(reserva);
         removerTarefasAdicionais(reserva.getId());
+        registrarAuditoria(usuario, cargo, "CANCELAMENTO", "reserva:" + reserva.getId(),
+                "Ativa — pago " + brl(prev.totalPago()),
+                "CANCELADA — multa " + brl(prev.multa()) + ", líquido " + brl(prev.valorLiquido()),
+                "Cancelamento da reserva do quarto " + reserva.getQuartoNumero()
+                        + " (" + reserva.getHospedeNome() + ").");
         return salva;
     }
 
@@ -711,12 +1001,73 @@ public class HotelService {
      * Depois do check-in, só a Recepção cancela ("fale com a Recepção").
      */
     public Reserva cancelarReservaAutoatendimento(String id) {
+        return cancelarReservaAutoatendimento(id, null, null);
+    }
+
+    public Reserva cancelarReservaAutoatendimento(String id, String usuario, String cargo) {
         Reserva reserva = buscarReservaOuErro(id);
         if (reserva.isCheckinFeito()) {
             throw new IllegalStateException(
                     "O check-in já foi feito — para cancelar após o check-in, fale com a Recepção.");
         }
-        return cancelarReserva(id);
+        return cancelarReserva(id, usuario, cargo);
+    }
+
+    /**
+     * No-Show (história 1): a Recepção marca uma reserva confirmada cuja
+     * data de check-in expirou sem registro de entrada. Libera o quarto
+     * para nova locação, aplica a multa de cancelamento tardio (1 diária
+     * ou o percentual configurado) sobre o valor pago, registra o líquido
+     * como reembolso e nenhum ponto é creditado (não houve check-in).
+     */
+    public Reserva marcarNoShow(String id, String cargo, String setor, String usuario) {
+        if (!com.imperialpalace.auth.AuthService.podeMarcarNoShow(cargo, setor)) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Só a Recepção pode marcar uma reserva como No-Show.");
+        }
+        Reserva reserva = buscarReservaOuErro(id);
+        if (reserva.getStatus() != Reserva.Status.PAGA) {
+            throw new IllegalStateException("Só uma reserva confirmada (paga) pode ser marcada como No-Show.");
+        }
+        if (reserva.isCheckinFeito()) {
+            throw new IllegalStateException("O check-in já foi feito — não é No-Show.");
+        }
+        if (!reserva.getCheckin().isBefore(hoje())) {
+            throw new IllegalStateException("O check-in é hoje ou no futuro — ainda dá tempo de o hóspede chegar.");
+        }
+        PoliticaCancelamento p = politicaCancelamento();
+        BigDecimal pago = reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago();
+        BigDecimal multa = BigDecimal.ZERO;
+        if (pago.signum() > 0) {
+            multa = "PERCENTUAL".equals(p.getModoMulta())
+                    ? pago.multiply(p.getPercentualMulta()).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP)
+                    : (reserva.getDiaria() == null ? BigDecimal.ZERO : reserva.getDiaria());
+            if (multa.compareTo(pago) > 0) multa = pago;
+        }
+        BigDecimal liquido = pago.subtract(multa).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal reembolsado = tentarReembolso(reserva, liquido);
+        reserva.setMultaCancelamento(multa.setScale(2, RoundingMode.HALF_UP));
+        reserva.setReembolsoRegistrado(reembolsado);
+        reserva.setCanceladoEm(agora());
+        reserva.setNoShowEm(agora());
+        reserva.setNoShowPor(cargo + " (" + usuario + ")");
+        reserva.setStatus(Reserva.Status.NO_SHOW);
+        reserva.setMotivoBloqueio("No-Show: o hóspede não compareceu no check-in de "
+                + dataBr(reserva.getCheckin()) + ". Multa de " + brl(multa)
+                + " (líquido " + brl(liquido) + ").");
+        Reserva salva = reservasRepo.save(reserva);
+        removerTarefasAdicionais(reserva.getId());
+        alertasRepo.save(new Alerta("recepcao",
+                "No-Show no quarto " + reserva.getQuartoNumero() + " — reserva "
+                        + reserva.getId() + " (" + reserva.getHospedeNome() + ") sem check-in em "
+                        + dataBr(reserva.getCheckin()) + ". Quarto liberado, multa de "
+                        + brl(multa) + " aplicada.", agora()));
+        registrarAuditoria(usuario, cargo, "NO_SHOW", "reserva:" + reserva.getId(),
+                "PAGA — pago " + brl(pago),
+                "NO_SHOW — multa " + brl(multa) + ", líquido " + brl(liquido),
+                "No-Show da reserva do quarto " + reserva.getQuartoNumero()
+                        + " (" + reserva.getHospedeNome() + ").");
+        return salva;
     }
 
     /**
@@ -1702,7 +2053,111 @@ public class HotelService {
         out.put("emLimpeza", false);
         out.put("limpezaMarcadaPor", marcadoPor);
         out.put("limpezaConcluidaEm", q.getLimpezaConcluidaEm().toString());
+        registrarAuditoria(usuario, cargo, "LIMPEZA_CONCLUIDA", "quarto:" + numero,
+                "Aguardando Limpeza", "Disponível",
+                "Limpeza do quarto " + numero + " concluída por " + marcadoPor + ".");
         return out;
+    }
+
+    // ---- manutenção (história 2) ------------------------------------------
+
+    /**
+     * Coloca um quarto "Em Manutenção" — só Governança ou Recepção (e a
+     * direção). O quarto some das buscas e não aceita novas reservas em
+     * nenhum período; reservas futuras já feitas continuam valendo.
+     * Não vale para quarto ocupado hoje.
+     */
+    public Map<String, Object> iniciarManutencao(int numero, String cargo, String setor,
+                                                 String usuario, String motivo) {
+        if (!com.imperialpalace.auth.AuthService.podeGerenciarManutencao(cargo, setor)) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Só a Governança ou a Recepção podem colocar um quarto em manutenção.");
+        }
+        Quarto q = quartosRepo.findById(numero)
+                .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
+        if (q.isEmManutencao()) {
+            throw new IllegalStateException("O quarto " + numero + " já está em manutenção.");
+        }
+        if (quartoOcupadoHoje(numero)) {
+            throw new IllegalStateException("O quarto " + numero + " está ocupado hoje — não pode entrar em manutenção agora.");
+        }
+        q.setEmManutencao(true);
+        q.setManutencaoMotivo(motivo == null ? "" : motivo.trim());
+        q.setManutencaoDesde(agora());
+        q.setManutencaoPor(cargo + " (" + usuario + ")");
+        quartosRepo.save(q);
+        alertasRepo.save(new Alerta("governanca",
+                "Quarto " + numero + " em manutenção"
+                        + (q.getManutencaoMotivo().isBlank() ? "." : " — " + q.getManutencaoMotivo() + ".")
+                        + " Não aparece como disponível até o fim da manutenção.",
+                agora()));
+        registrarAuditoria(usuario, cargo, "MANUTENCAO_INICIO", "quarto:" + numero,
+                "Disponível", "Em Manutenção",
+                "Quarto " + numero + " em manutenção"
+                        + (q.getManutencaoMotivo().isBlank() ? "." : " — " + q.getManutencaoMotivo() + "."));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("quarto", numero);
+        out.put("emManutencao", true);
+        out.put("manutencaoMotivo", q.getManutencaoMotivo());
+        out.put("manutencaoDesde", q.getManutencaoDesde().toString());
+        out.put("manutencaoPor", q.getManutencaoPor());
+        return out;
+    }
+
+    /**
+     * Encerra a manutenção — só Governança ou Recepção (e a direção).
+     * O quarto NUNCA volta direto para "Disponível": transita para
+     * "Aguardando Limpeza" e só a Governança libera com "Limpeza concluída".
+     */
+    public Map<String, Object> encerrarManutencao(int numero, String cargo, String setor, String usuario) {
+        if (!com.imperialpalace.auth.AuthService.podeGerenciarManutencao(cargo, setor)) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Só a Governança ou a Recepção podem encerrar a manutenção de um quarto.");
+        }
+        Quarto q = quartosRepo.findById(numero)
+                .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
+        if (!q.isEmManutencao()) {
+            throw new IllegalStateException("O quarto " + numero + " não está em manutenção.");
+        }
+        q.setEmManutencao(false);
+        q.setManutencaoMotivo(null);
+        q.setManutencaoDesde(null);
+        q.setManutencaoPor(null);
+        q.setEmLimpeza(true);
+        q.setLimpezaDesde(agora());
+        q.setLimpezaReservaId(null);
+        q.setLimpezaMarcadaPor(null);
+        q.setLimpezaConcluidaEm(null);
+        quartosRepo.save(q);
+        alertasRepo.save(new Alerta("governanca",
+                "Manutenção do quarto " + numero + " encerrada por " + cargo + " (" + usuario + ")"
+                        + " — quarto aguardando limpeza antes de voltar à venda.",
+                agora()));
+        registrarAuditoria(usuario, cargo, "MANUTENCAO_FIM", "quarto:" + numero,
+                "Em Manutenção", "Aguardando Limpeza",
+                "Manutenção do quarto " + numero + " encerrada; quarto em conferência/limpeza.");
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("quarto", numero);
+        out.put("emManutencao", false);
+        out.put("emLimpeza", true);
+        return out;
+    }
+
+    /** Quartos em manutenção, com motivo, desde quando e quem bloqueou. */
+    public List<Map<String, Object>> listarManutencoes() {
+        return listarQuartos().stream()
+                .filter(Quarto::isEmManutencao)
+                .sorted(Comparator.comparing(q -> q.getManutencaoDesde() == null ? Instant.MIN : q.getManutencaoDesde()))
+                .map(q -> {
+                    Map<String, Object> linha = new LinkedHashMap<>();
+                    linha.put("quarto", q.getNumero());
+                    linha.put("tipo", q.getTipo());
+                    linha.put("nome", q.getNome());
+                    linha.put("motivo", q.getManutencaoMotivo() == null ? "" : q.getManutencaoMotivo());
+                    linha.put("desde", q.getManutencaoDesde() == null ? "" : q.getManutencaoDesde().toString());
+                    linha.put("por", q.getManutencaoPor() == null ? "" : q.getManutencaoPor());
+                    return linha;
+                }).toList();
     }
 
     // ---- quitar o saldo restante (check-in ou check-out) -------------------

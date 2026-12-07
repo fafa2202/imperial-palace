@@ -41,6 +41,9 @@ export interface Quarto {
   emLimpeza?: boolean;
   limpezaDesde?: string;
   limpezaReservaId?: string;
+  /** O quarto está em manutenção (história 2): fora de venda. */
+  emManutencao?: boolean;
+  manutencaoMotivo?: string;
 }
 
 export interface QuartoMapa extends Quarto {
@@ -115,6 +118,13 @@ export interface Reserva {
   totalGeral: number;
   status: string;
   travaExpiraEm: string;
+  /** Multa do cancelamento tardio / No-Show (R$ 0 quando gratuito). */
+  multaCancelamento: number;
+  /** Valor líquido registrado para reembolso (total pago − multa). */
+  reembolsoRegistrado: number;
+  canceladoEm: string;
+  noShowEm: string;
+  noShowPor: string;
   pixExpiraEm: string;
   pixCopiaCola: string;
   /** QR Code do PIX em base64 (PNG, sem prefixo) — Asaas; "" quando ausente. */
@@ -434,6 +444,23 @@ export const criarReserva = (quartoNumero: number, hospedeNome: string, checkin:
   });
 export const buscarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}`);
 export const cancelarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}/cancelar`, { method: 'POST', body: '{}' });
+/** Prévia da multa do cancelamento (multa + líquido) — antes de confirmar. */
+export interface PrevisaoCancelamento {
+  gratuita: boolean;
+  multa: number;
+  valorLiquido: number;
+  totalPago: number;
+  janelaHoras: number;
+  modoMulta: string;
+  horasAteCheckin: number;
+}
+export const previsaoCancelamento = (id: string) =>
+  api<PrevisaoCancelamento>(`/api/reservas/${id}/previsao-cancelamento`);
+export const previsaoCancelamentoConsulta = (codigo: string, email: string) =>
+  api<PrevisaoCancelamento>(`/api/reservas/consultar/previsao-cancelamento?codigo=${encodeURIComponent(codigo)}&email=${encodeURIComponent(email)}`);
+/** Marca uma reserva como No-Show (só a Recepção). */
+export const marcarNoShow = (id: string) =>
+  api<Reserva>(`/api/reservas/${id}/no-show`, { method: 'POST', body: '{}' });
 export const minhasReservas = () => api<Reserva[]>('/api/minhas-reservas');
 
 // ---- consulta pública por código + e-mail (história 3a, sem login) ----
@@ -581,6 +608,8 @@ export interface PainelEquipeLinha {
   checkout: string;
   status: string;
   pago: boolean;
+  /** Check-in já registrado (para o botão de No-Show não aparecer). */
+  checkinFeito?: boolean;
   total?: number;
   pagoCom?: string;
   preferencias?: PreferenciasEquipe;
@@ -590,8 +619,16 @@ export interface PainelEquipeLinha {
  * decide) — não há mais parâmetro "perfil" para trocar. Valores
  * financeiros (total) só vêm para a Recepção e para quem vê o financeiro.
  */
+export interface Manutencao {
+  quarto: number;
+  tipo: string;
+  nome: string;
+  motivo: string;
+  desde: string;
+  por: string;
+}
 export const painelEquipe = () =>
-  api<{ perfil: string; reservas: PainelEquipeLinha[]; alertas: { para: string; mensagem: string }[]; legenda: string; limpezasPendentes?: LimpezaPendente[] }>(
+  api<{ perfil: string; reservas: PainelEquipeLinha[]; alertas: { para: string; mensagem: string }[]; legenda: string; limpezasPendentes?: LimpezaPendente[]; manutencoes?: Manutencao[] }>(
     '/api/equipe/painel',
   );
 /** "Limpeza concluída" — só a Governança; o quarto volta a "Disponível". */
@@ -599,6 +636,56 @@ export const concluirLimpeza = (numero: number) =>
   api<{ quarto: number; emLimpeza: boolean; limpezaMarcadaPor: string; limpezaConcluidaEm: string }>(
     `/api/equipe/limpeza/${numero}/concluir`, { method: 'POST', body: '{}' },
   );
+/** Manutenção de quarto (história 2): Governança e Recepção colocam e encerram. */
+export const iniciarManutencao = (numero: number, motivo: string) =>
+  api<{ quarto: number; emManutencao: boolean; emLimpeza: boolean; manutencaoMotivo: string }>(
+    `/api/equipe/manutencao/${numero}/iniciar`, { method: 'POST', body: JSON.stringify({ motivo }) },
+  );
+export const encerrarManutencao = (numero: number) =>
+  api<{ quarto: number; emManutencao: boolean; emLimpeza: boolean }>(
+    `/api/equipe/manutencao/${numero}/encerrar`, { method: 'POST', body: '{}' },
+  );
+export const listarManutencoes = () => api<Manutencao[]>('/api/equipe/manutencoes');
+
+// ---- painel gerencial (história 3): só Gerente Geral e Proprietário ----
+export type PeriodoKpi = 'hoje' | '7dias' | 'mes';
+export interface Kpis {
+  periodo: string;
+  inicio: string;
+  fim: string;
+  taxaOcupacao: number;
+  diariasOcupadas: number;
+  diariasPossiveis: number;
+  reservasAtivas: number;
+  reservasCanceladas: number;
+  receita: number;
+  multas: number;
+  reembolsos: number;
+}
+export const getKpis = (periodo: PeriodoKpi) => api<Kpis>(`/api/admin/kpis?periodo=${periodo}`);
+export interface Auditoria {
+  id: number;
+  quando: string;
+  usuario: string;
+  cargo: string;
+  acao: string;
+  entidade: string;
+  valorAnterior: string;
+  valorNovo: string;
+  detalhes: string;
+}
+export const listarAuditoria = () => api<Auditoria[]>('/api/admin/auditoria');
+export interface PoliticaCancelamento {
+  janelaGratuitaHoras: number;
+  modoMulta: string;
+  percentualMulta: number;
+}
+export const getPoliticaCancelamento = () => api<PoliticaCancelamento>('/api/admin/politica-cancelamento');
+export const salvarPoliticaCancelamento = (janelaGratuitaHoras: number, modoMulta: string, percentualMulta: number) =>
+  api<PoliticaCancelamento>('/api/admin/politica-cancelamento', {
+    method: 'PUT',
+    body: JSON.stringify({ janelaGratuitaHoras, modoMulta, percentualMulta }),
+  });
 export const chegadasHoje = () => api<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }[]>('/api/equipe/chegadas-hoje');
 export const saidasHoje = () => api<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }[]>('/api/equipe/saidas-hoje');
 export const meuPainel = () => api<Record<string, unknown>>('/api/meu-painel');

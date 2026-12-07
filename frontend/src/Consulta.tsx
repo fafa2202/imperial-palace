@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
-  BRL, alterarDatasConsulta, cancelarConsulta, consultarReserva,
-  type Reserva,
+  BRL, alterarDatasConsulta, cancelarConsulta, consultarReserva, previsaoCancelamentoConsulta,
+  type PrevisaoCancelamento, type Reserva,
 } from './api';
 import { Modal, Campo } from './components';
 import type { Lang } from './i18n';
@@ -32,7 +32,10 @@ export function ConsultarReservaModal({
   const statusLabel: Record<string, string> = {
     TRAVADA: 'Travada (aguardando pagamento)', AGUARDANDO_PIX: 'Aguardando PIX',
     PAGA: 'Paga', CHECKIN_BLOQUEADO: 'Check-in bloqueado', CANCELADA: 'Cancelada', CONCLUIDA: 'Concluída',
+    NO_SHOW: 'No-Show',
   };
+  /** Cancelamento em dois passos: mostra a multa e o líquido antes de confirmar. */
+  const [previa, setPrevia] = useState<PrevisaoCancelamento | null>(null);
 
   async function consultar(e?: React.FormEvent) {
     e?.preventDefault();
@@ -56,13 +59,24 @@ export function ConsultarReservaModal({
     }
   }
 
-  async function cancelar() {
+  async function pedirCancelar() {
     if (!reserva) return;
-    if (!window.confirm(t(lang, 'cancelarReservaConfirmar'))) return;
+    try {
+      setPrevia(await previsaoCancelamentoConsulta(reserva.id, email.trim()));
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não consegui calcular a multa do cancelamento.');
+    }
+  }
+
+  async function confirmarCancelar() {
+    if (!reserva) return;
     try {
       const r = await cancelarConsulta(reserva.id, email.trim());
       setReserva(r);
-      notify('Reserva cancelada — o quarto ficou livre na hora.');
+      setPrevia(null);
+      notify(r.multaCancelamento > 0
+        ? `Reserva cancelada — multa de ${BRL(r.multaCancelamento)}, reembolso de ${BRL(r.reembolsoRegistrado)}.`
+        : 'Reserva cancelada — o quarto ficou livre na hora.');
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui cancelar a reserva.');
     }
@@ -166,7 +180,7 @@ export function ConsultarReservaModal({
                 >
                   {t(lang, 'alterarDatas')}
                 </button>
-                <button className="btn btn-outline btn-sm" onClick={() => void cancelar()}>
+                <button className="btn btn-outline btn-sm" onClick={() => void pedirCancelar()}>
                   {t(lang, 'cancelar')} reserva
                 </button>
               </>
@@ -183,6 +197,31 @@ export function ConsultarReservaModal({
               <p className="muted" style={{ fontSize: '.85rem' }}>{t(lang, 'cancelarAposCheckin')}</p>
             )}
           </div>
+          {previa && reserva.status !== 'CANCELADA' && (
+            <div className="warnbox" style={{ marginTop: '.8rem' }}>
+              <b>{t(lang, 'cancelarPreviaTitulo')}</b>
+              <p>
+                {t(lang, 'totalPago')}: <strong>{BRL(previa.totalPago)}</strong><br />
+                {previa.gratuita
+                  ? t(lang, 'cancelamentoGratuito')
+                  : <>{t(lang, 'multaCancelamento')}: <strong>{BRL(previa.multa)}</strong></>}
+                <br />
+                {t(lang, 'valorLiquido')}: <strong>{BRL(previa.valorLiquido)}</strong>
+              </p>
+              <button className="btn btn-gold btn-sm" onClick={() => void confirmarCancelar()}>
+                {t(lang, 'confirmar')}
+              </button>{' '}
+              <button className="btn btn-outline btn-sm" onClick={() => setPrevia(null)}>
+                {t(lang, 'cancelar')}
+              </button>
+            </div>
+          )}
+          {(reserva.status === 'CANCELADA' || reserva.status === 'NO_SHOW') && reserva.multaCancelamento != null && (
+            <p style={{ marginTop: '.4rem' }}>
+              {t(lang, 'multaCancelamento')}: <strong>{BRL(reserva.multaCancelamento)}</strong>{' · '}
+              {t(lang, 'valorLiquido')}: <strong>{BRL(reserva.reembolsoRegistrado)}</strong>
+            </p>
+          )}
           {alterando && (
             <div style={{ marginTop: '.8rem', borderTop: '1px solid var(--borda, #e5e5e5)', paddingTop: '.8rem' }}>
               <div className="campo-row">

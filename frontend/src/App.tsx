@@ -586,6 +586,7 @@ export default function App() {
                 <span><i className="lg ocupado" />{t(lang, 'legendaOcupado')}</span>
                 <span><i className="lg selecionado" />{t(lang, 'legendaSelecionado')}</span>
                 <span><i className="lg limpeza" />{t(lang, 'legendaLimpeza')}</span>
+                <span><i className="lg manutencao" />{t(lang, 'manutencao')}</span>
               </div>
               <div className="mapa-card">
                 <div className="poolband">{t(lang, 'piscinaBand')}</div>
@@ -594,8 +595,8 @@ export default function App() {
                     <div key={q.numero}>
                       <button
                         type="button"
-                        className={`mapa-quarto${q.ocupado ? ' ocupado' : ''}${q.emLimpeza ? ' limpeza' : ''}${quartoSelMapa === q.numero ? ' selecionado' : ''}`}
-                        disabled={q.ocupado || q.emLimpeza}
+                        className={`mapa-quarto${q.ocupado ? ' ocupado' : ''}${q.emLimpeza ? ' limpeza' : ''}${q.emManutencao ? ' manutencao' : ''}${quartoSelMapa === q.numero ? ' selecionado' : ''}`}
+                        disabled={q.ocupado || q.emLimpeza || q.emManutencao}
                         onClick={() => setQuartoSelMapa(q.numero)}
                       >
                         <strong>{q.numero}</strong>
@@ -607,14 +608,21 @@ export default function App() {
                         {(presenca.porQuarto[q.numero] ?? 0) > 0 && (
                           <small className="presenca-quarto"><Olho tamanho={13} /> {presenca.porQuarto[q.numero]}</small>
                         )}
-                        {q.emLimpeza
-                          ? <small><span className="pill-limpeza">{t(lang, 'legendaLimpeza')}</span></small>
-                          : q.ocupado
-                            ? <small><span className="pill-ocupado">{t(lang, 'legendaOcupado')}</span></small>
-                            : q.reservaChega
-                              ? <small><span className="pill-chega">{t(lang, 'reservaChega')} {fmtData(q.reservaChega)}</span></small>
-                              : <small>{t(lang, 'livre')}</small>}
+                        {q.emManutencao
+                          ? <small><span className="pill-manutencao">{t(lang, 'manutencao')}</span></small>
+                          : q.emLimpeza
+                            ? <small><span className="pill-limpeza">{t(lang, 'legendaLimpeza')}</span></small>
+                            : q.ocupado
+                              ? <small><span className="pill-ocupado">{t(lang, 'legendaOcupado')}</span></small>
+                              : q.reservaChega
+                                ? <small><span className="pill-chega">{t(lang, 'reservaChega')} {fmtData(q.reservaChega)}</span></small>
+                                : <small>{t(lang, 'livre')}</small>}
                       </button>
+                      {q.emManutencao && (
+                        <div className="aviso-ocupado">
+                          {t(lang, 'quartoEmManutencao')}
+                        </div>
+                      )}
                       {q.emLimpeza && (
                         <div className="aviso-ocupado">
                           {t(lang, 'quartoEmLimpeza')}
@@ -651,6 +659,12 @@ export default function App() {
                       <div className="warnbox">
                         <b>{t(lang, 'quartoEmLimpeza')}</b>
                         <p>{t(lang, 'quartoEmLimpezaDetalhe')}</p>
+                      </div>
+                    )}
+                    {detalhe.emManutencao && (
+                      <div className="warnbox">
+                        <b>{t(lang, 'quartoEmManutencao')}</b>
+                        <p>{t(lang, 'quartoEmManutencaoDetalhe')}</p>
                       </div>
                     )}
                     {detalhe.descontoPercentual ? (
@@ -694,7 +708,7 @@ export default function App() {
                       className="btn btn-gold btn-block"
                       onClick={() => abrirReserva(detalhe.numero)}
                       style={{ marginTop: '.6rem' }}
-                      disabled={detalhe.emLimpeza}
+                      disabled={detalhe.emLimpeza || detalhe.emManutencao}
                     >
                       {t(lang, 'reservarQuarto').replace('{n}', String(detalhe.numero))}
                     </button>

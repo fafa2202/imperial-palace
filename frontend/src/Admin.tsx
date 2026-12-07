@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import {
-  BRL, aplicarDesconto, atualizarQuarto, chegadasHoje, checkinRecepcao, checkoutRecepcao, concluirLimpeza, criarQuarto, getNotificacoes, getOcupacao, listarQuartos, listarUsuarios, meuPainel,
-  painelAdmin, painelEquipe, removerQuarto, saidasHoje, salvarPainelAdmin,
-  type LimpezaPendente, type Ocupacao, type PainelEquipeLinha, type Quarto, type Sessao, type UsuarioAdmin,
+  BRL, aplicarDesconto, atualizarQuarto, chegadasHoje, checkinRecepcao, checkoutRecepcao, concluirLimpeza, criarQuarto,
+  encerrarManutencao, getKpis, getNotificacoes, getOcupacao, getPoliticaCancelamento, hojeMais, iniciarManutencao,
+  listarAuditoria, listarQuartos, listarUsuarios, marcarNoShow, meuPainel,
+  painelAdmin, painelEquipe, removerQuarto, saidasHoje, salvarPainelAdmin, salvarPoliticaCancelamento,
+  type Auditoria, type Kpis, type LimpezaPendente, type Manutencao, type Ocupacao, type PainelEquipeLinha,
+  type PeriodoKpi, type Quarto, type Sessao, type UsuarioAdmin,
 } from './api';
 import type { Lang } from './i18n';
 import { t } from './i18n';
 import { PrefsResumo } from './components';
 
-type AbaAdmin = 'visao' | 'reservas' | 'alertas' | 'equipe' | 'financeiro' | 'relatorios';
+type AbaAdmin = 'visao' | 'reservas' | 'alertas' | 'equipe' | 'financeiro' | 'relatorios' | 'gerencial';
 
 interface Movimento {
   reservaId: string;
@@ -47,6 +50,8 @@ export function AdminPanel({
   const lideranca = !!sessao.ehLideranca;
   /** Só Proprietário, Gerente Geral e Gerente Financeiro veem os números. */
   const podeVerFinanceiro = !!sessao.podeVerFinanceiro;
+  /** KPIs por período e auditoria completa: só Gerente Geral e Proprietário. */
+  const podeVerGerencial = sessao.cargo === 'Gerente Geral' || sessao.cargo === 'Proprietário';
 
   useEffect(() => {
     setCarregando(true);
@@ -81,6 +86,7 @@ export function AdminPanel({
     else if (/equipe|funcionario|cargo|usuario|pessoa/.test(n)) setAba('equipe');
     else if (/finan|lucro|receita|despesa/.test(n)) setAba('financeiro');
     else if (/relatorio/.test(n)) setAba('relatorios');
+    else if (/gerencial|auditoria|kpi|indicador|ocupacao|multa|politica/.test(n)) setAba(podeVerGerencial ? 'gerencial' : 'financeiro');
     else setAba('visao');
   }
 
@@ -97,6 +103,7 @@ export function AdminPanel({
           { id: 'relatorios', label: t(lang, 'relatorios') } as const,
         ]
       : []),
+    ...(podeVerGerencial ? [{ id: 'gerencial', label: t(lang, 'gerencial') } as const] : []),
   ];
 
   const indicadores = (doc?.indicadores ?? {}) as Record<string, string>;
@@ -232,7 +239,7 @@ export function AdminPanel({
         {podeVerFinanceiro && (
           <>
             <p className="admin-secao">Financial</p>
-            {abas.filter((a) => a.id === 'financeiro' || a.id === 'relatorios').map(botaoAba)}
+            {abas.filter((a) => a.id === 'financeiro' || a.id === 'relatorios' || a.id === 'gerencial').map(botaoAba)}
           </>
         )}
         <p className="admin-secao">Tools</p>
@@ -586,7 +593,12 @@ export function AdminPanel({
               </div>
             )}
             <DescontoDiaria lang={lang} sessao={sessao} notify={notify} />
+            <PoliticaCancelamentoForm lang={lang} sessao={sessao} notify={notify} />
           </div>
+        )}
+
+        {aba === 'gerencial' && podeVerGerencial && (
+          <GerencialTab lang={lang} />
         )}
 
         {aba === 'relatorios' && podeVerFinanceiro && (
@@ -736,6 +748,155 @@ function DescontoDiaria({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; 
       ) : null}
       {erro && <p className="msg erro">{erro}</p>}
       {ok && <p className="msg ok">{ok}</p>}
+    </div>
+  );
+}
+
+// Política de cancelamento (aba Financeiro): janela gratuita e multa.
+// Só o Gerente Geral edita — os demais que veem o financeiro só leem.
+function PoliticaCancelamentoForm({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; notify: (m: string) => void }) {
+  const [janela, setJanela] = useState(48);
+  const [modo, setModo] = useState('DIARIA');
+  const [percentual, setPercentual] = useState(50);
+  const [erro, setErro] = useState('');
+  const [ok, setOk] = useState('');
+  const [carregou, setCarregou] = useState(false);
+  const podeEditar = sessao.cargo === 'Gerente Geral';
+  useEffect(() => {
+    getPoliticaCancelamento()
+      .then((p) => { setJanela(p.janelaGratuitaHoras); setModo(p.modoMulta); setPercentual(p.percentualMulta); setCarregou(true); })
+      .catch(() => setErro('Não consegui carregar a política de cancelamento.'));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  async function salvar(e: React.FormEvent) {
+    e.preventDefault();
+    setErro(''); setOk('');
+    try {
+      const p = await salvarPoliticaCancelamento(janela, modo, percentual);
+      setJanela(p.janelaGratuitaHoras); setModo(p.modoMulta); setPercentual(p.percentualMulta);
+      setOk(t(lang, 'politicaSalva'));
+      notify(t(lang, 'politicaSalva'));
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não consegui salvar a política.');
+    }
+  }
+  return (
+    <div className="card" style={{ marginTop: '1rem' }}>
+      <h3>{t(lang, 'politicaCancelamento')}</h3>
+      {!podeEditar && <p className="muted">{t(lang, 'somenteGG')}</p>}
+      {carregou && (
+        <form onSubmit={salvar} className="campo-row">
+          <div className="campo">
+            <label>{t(lang, 'janelaGratuitaHoras')}</label>
+            <input type="number" min={0} max={720} value={janela} disabled={!podeEditar}
+              onChange={(e) => setJanela(Math.max(0, Math.min(720, +e.target.value || 0)))} />
+          </div>
+          <div className="campo">
+            <label>{t(lang, 'modoMulta')}</label>
+            <select value={modo} disabled={!podeEditar} onChange={(e) => setModo(e.target.value)}>
+              <option value="DIARIA">{t(lang, 'modoMultaDiaria')}</option>
+              <option value="PERCENTUAL">{t(lang, 'modoMultaPercentual')}</option>
+            </select>
+          </div>
+          {modo === 'PERCENTUAL' && (
+            <div className="campo">
+              <label>{t(lang, 'percentualMulta')}</label>
+              <input type="number" min={1} max={100} value={percentual} disabled={!podeEditar}
+                onChange={(e) => setPercentual(Math.max(1, Math.min(100, +e.target.value || 0)))} />
+            </div>
+          )}
+          {podeEditar && (
+            <button className="btn btn-gold btn-sm" type="submit" style={{ alignSelf: 'end' }}>{t(lang, 'salvar')}</button>
+          )}
+        </form>
+      )}
+      {erro && <p className="msg erro">{erro}</p>}
+      {ok && <p className="msg ok">{ok}</p>}
+    </div>
+  );
+}
+
+// ---- Painel gerencial (história 3): KPIs por período com dados reais ----
+// ---- das reservas + trilha de auditoria. Só Gerente Geral e Proprietário.
+function GerencialTab({ lang }: { lang: Lang }) {
+  const [periodo, setPeriodo] = useState<PeriodoKpi>('hoje');
+  const [kpis, setKpis] = useState<Kpis | null>(null);
+  const [auditoria, setAuditoria] = useState<Auditoria[]>([]);
+  const [erro, setErro] = useState('');
+  useEffect(() => {
+    getKpis(periodo).then(setKpis).catch((e) => setErro(e instanceof Error ? e.message : 'Não consegui carregar os KPIs.'));
+  }, [periodo]);
+  useEffect(() => {
+    listarAuditoria().then(setAuditoria).catch(() => undefined);
+  }, []);
+  const periodos: { id: PeriodoKpi; label: string }[] = [
+    { id: 'hoje', label: t(lang, 'periodoHoje') },
+    { id: '7dias', label: t(lang, 'periodo7dias') },
+    { id: 'mes', label: t(lang, 'periodoMes') },
+  ];
+  return (
+    <div>
+      <div className="filtros" style={{ marginBottom: '1rem' }}>
+        {periodos.map((p) => (
+          <button key={p.id} className={`chip${periodo === p.id ? ' ativo' : ''}`} onClick={() => setPeriodo(p.id)}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {erro && <p className="msg erro">{erro}</p>}
+      {kpis && (
+        <div className="indicadores kpis-3">
+          <div className="indicador">
+            <small>{t(lang, 'kpiOcupacao')}</small>
+            <strong>{kpis.taxaOcupacao}%</strong>
+            <span className="muted" style={{ fontSize: '.8rem' }}>
+              {kpis.diariasOcupadas}/{kpis.diariasPossiveis} diárias
+            </span>
+          </div>
+          <div className="indicador">
+            <small>{t(lang, 'kpiReservasAtivas')}</small>
+            <strong>{kpis.reservasAtivas}</strong>
+          </div>
+          <div className="indicador">
+            <small>{t(lang, 'kpiReservasCanceladas')}</small>
+            <strong>{kpis.reservasCanceladas}</strong>
+          </div>
+          <div className="indicador">
+            <small>{t(lang, 'kpiReceita')}</small>
+            <strong>{BRL(kpis.receita)}</strong>
+          </div>
+          <div className="indicador">
+            <small>{t(lang, 'kpiMultas')}</small>
+            <strong>{BRL(kpis.multas)}</strong>
+          </div>
+          <div className="indicador">
+            <small>{t(lang, 'kpiReembolsos')}</small>
+            <strong>{BRL(kpis.reembolsos)}</strong>
+          </div>
+        </div>
+      )}
+      <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'auditoria')}</h3>
+      {auditoria.length === 0 ? (
+        <p className="muted">{t(lang, 'auditoriaVazia')}</p>
+      ) : (
+        <table className="tabela">
+          <thead>
+            <tr><th>Data/hora</th><th>Responsável</th><th>Cargo</th><th>Ação</th><th>Entidade</th><th>Antes → Depois</th><th>Detalhes</th></tr>
+          </thead>
+          <tbody>
+            {auditoria.map((a) => (
+              <tr key={a.id}>
+                <td>{a.quando ? new Date(a.quando).toLocaleString('pt-BR') : '—'}</td>
+                <td>{a.usuario}</td>
+                <td>{a.cargo}</td>
+                <td>{a.acao}</td>
+                <td>{a.entidade}</td>
+                <td>{a.valorAnterior ? `${a.valorAnterior} → ${a.valorNovo}` : a.valorNovo || '—'}</td>
+                <td>{a.detalhes}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
@@ -900,6 +1061,13 @@ function IconeAdmin({ id }: { id: string }) {
           <path d="M14 2.5v5.5h5M9 13h6M9 17h6" />
         </>,
       );
+    case 'gerencial':
+      return svg(
+        <>
+          <path d="M3 17l5-6 4 3 6-8" />
+          <path d="M18 6h3v3" />
+        </>,
+      );
     case 'voltar':
       return svg(<path d="M15 5l-7 7 7 7" />);
     default:
@@ -990,6 +1158,9 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   const [perfil, setPerfil] = useState('');
   const [linhas, setLinhas] = useState<PainelEquipeLinha[]>([]);
   const [limpezas, setLimpezas] = useState<LimpezaPendente[]>([]);
+  const [manutencoes, setManutencoes] = useState<Manutencao[]>([]);
+  const [quartoManutencao, setQuartoManutencao] = useState(403);
+  const [motivoManutencao, setMotivoManutencao] = useState('');
   const [chegadas, setChegadas] = useState<Movimento[]>([]);
   const [saidas, setSaidas] = useState<Movimento[]>([]);
   const [expandido, setExpandido] = useState<string | null>(null);
@@ -1001,6 +1172,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       setPerfil(p.perfil);
       setLinhas(p.reservas);
       setLimpezas(p.limpezasPendentes ?? []);
+      setManutencoes(p.manutencoes ?? []);
     }).catch(() => setErro('Não consegui carregar as reservas.'));
   };
   useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1059,6 +1231,51 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
     }
   }
 
+  /** Quem pode mexer em manutenção: Governança, Recepção e a direção. */
+  const podeManutencao = sessao.setor === 'Governança' || sessao.setor === 'Recepção e Reservas'
+    || sessao.cargo === 'Gerente Geral' || sessao.cargo === 'Proprietário';
+  /** Quem pode marcar No-Show: Recepção e a direção. */
+  const podeNoShow = sessao.cargo === 'Recepcionista' || sessao.cargo === 'Gerente Geral'
+    || sessao.cargo === 'Proprietário';
+  const hoje = hojeMais(0);
+
+  async function iniciarManutencaoQuarto() {
+    setErro(''); setMsg('');
+    try {
+      await iniciarManutencao(quartoManutencao, motivoManutencao);
+      setMsg(`Quarto ${quartoManutencao} em manutenção — fora de venda.`);
+      notify(`Quarto ${quartoManutencao} em manutenção.`);
+      setMotivoManutencao('');
+      carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui colocar o quarto em manutenção.');
+    }
+  }
+  async function encerrarManutencaoQuarto(numero: number) {
+    setErro(''); setMsg('');
+    try {
+      await encerrarManutencao(numero);
+      setMsg(`Manutenção do quarto ${numero} encerrada — foi para "Aguardando Limpeza".`);
+      notify(`Manutenção do quarto ${numero} encerrada — aguardando limpeza.`);
+      carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui encerrar a manutenção.');
+    }
+  }
+  async function fazerNoShow(id: string) {
+    setErro(''); setMsg('');
+    if (!window.confirm(t(lang, 'noShowConfirmar'))) return;
+    try {
+      const r = await marcarNoShow(id);
+      setMsg(`No-Show registrado — multa de ${BRL(r.multaCancelamento)}, quarto livre.`);
+      notify(`No-Show registrado — quarto ${r.quartoNumero} livre.`);
+      carregar();
+      chegadasHoje().then(setChegadas).catch(() => undefined);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui marcar o No-Show.');
+    }
+  }
+
   return (
     <div>
       <p className="muted">Sua fila: <strong>{perfil || '—'}</strong></p>
@@ -1066,7 +1283,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       {msg && <p className="msg ok">{msg}</p>}
       <table className="tabela">
         <thead>
-          <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{mostrarTotal && <th>Total</th>}<th>{t(lang, 'preferencias')}</th></tr>
+          <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{mostrarTotal && <th>Total</th>}<th>{t(lang, 'preferencias')}</th>{podeNoShow && <th>Ações</th>}</tr>
         </thead>
         <tbody>
           {linhas.map((r) => (
@@ -1089,17 +1306,26 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                     <span className="muted">—</span>
                   )}
                 </td>
+                {podeNoShow && (
+                  <td>
+                    {r.status === 'PAGA' && !r.checkinFeito && r.checkin < hoje && (
+                      <button className="btn btn-outline btn-sm" onClick={() => void fazerNoShow(r.reservaId)}>
+                        {t(lang, 'noShow')}
+                      </button>
+                    )}
+                  </td>
+                )}
               </tr>
               {expandido === r.reservaId && r.preferencias && (
                 <tr key={`${r.reservaId}-prefs`}>
-                  <td colSpan={mostrarTotal ? 6 : 5}>
+                  <td colSpan={(mostrarTotal ? 6 : 5) + (podeNoShow ? 1 : 0)}>
                     <PrefsResumo prefs={r.preferencias} lang={lang} />
                   </td>
                 </tr>
               )}
             </>
           ))}
-          {linhas.length === 0 && <tr><td colSpan={6} className="muted">Nenhuma reserva.</td></tr>}
+          {linhas.length === 0 && <tr><td colSpan={6 + (podeNoShow ? 1 : 0)} className="muted">Nenhuma reserva.</td></tr>}
         </tbody>
       </table>
       <p className="muted" style={{ marginTop: '.5rem' }}>
@@ -1132,6 +1358,52 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
           </table>
           {sessao.setor !== 'Governança' && (
             <p className="muted">Só a Governança marca a limpeza concluída.</p>
+          )}
+        </>
+      )}
+
+      {(manutencoes.length > 0 || podeManutencao) && (
+        <>
+          <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'manutencoes')}</h3>
+          {manutencoes.length === 0 ? (
+            <p className="muted">Nenhum quarto em manutenção.</p>
+          ) : (
+            <table className="tabela">
+              <tbody>
+                {manutencoes.map((m) => (
+                  <tr key={m.quarto}>
+                    <td><strong>Quarto {m.quarto}</strong> · {m.tipo}</td>
+                    <td>{m.motivo || '—'}</td>
+                    <td>{m.desde ? new Date(m.desde).toLocaleString('pt-BR') : '—'}</td>
+                    <td>{m.por || ''}</td>
+                    <td>
+                      {podeManutencao && (
+                        <button className="btn btn-gold btn-sm" onClick={() => void encerrarManutencaoQuarto(m.quarto)}>
+                          {t(lang, 'encerrarManutencao')}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {podeManutencao && (
+            <div className="campo-row" style={{ marginTop: '.6rem' }}>
+              <div className="campo">
+                <label>Quarto</label>
+                <input type="number" min={301} max={508} value={quartoManutencao}
+                  onChange={(e) => setQuartoManutencao(+e.target.value || 0)} />
+              </div>
+              <div className="campo">
+                <label>{t(lang, 'motivoManutencao')}</label>
+                <input value={motivoManutencao} onChange={(e) => setMotivoManutencao(e.target.value)}
+                  placeholder="Ex.: ar-condicionado" />
+              </div>
+              <button className="btn btn-gold btn-sm" style={{ alignSelf: 'end' }} onClick={() => void iniciarManutencaoQuarto()}>
+                {t(lang, 'iniciarManutencao')}
+              </button>
+            </div>
           )}
         </>
       )}

@@ -89,6 +89,26 @@ public class AuthService {
         return "Gerente Geral".equals(cargo);
     }
 
+    /** KPIs consolidados por período e log de auditoria completo: só Gerente Geral e Proprietário. */
+    public static boolean podeVerGerencial(String cargo) {
+        return "Gerente Geral".equals(cargo) || "Proprietário".equals(cargo);
+    }
+
+    /** Manutenção de quarto: Governança ou Recepção (e a direção). */
+    public static boolean podeGerenciarManutencao(String cargo, String setor) {
+        if (cargo == null) return false;
+        if ("Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)) return true;
+        String perfil = perfilEquipe(cargo, setor);
+        return "governanca".equals(perfil) || "recepcao".equals(perfil);
+    }
+
+    /** Marcar No-Show: só a Recepção (e a direção). */
+    public static boolean podeMarcarNoShow(String cargo, String setor) {
+        if (cargo == null) return false;
+        if ("Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)) return true;
+        return "recepcao".equals(perfilEquipe(cargo, setor));
+    }
+
     public static boolean podeMarcarLimpeza(String cargo) {
         return cargo != null && LIMPEZA_CARGOS.contains(cargo);
     }

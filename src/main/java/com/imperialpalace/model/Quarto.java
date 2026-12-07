@@ -59,6 +59,19 @@ public class Quarto {
     /** Quando a limpeza foi marcada como concluída. */
     private Instant limpezaConcluidaEm;
 
+    // ---- manutenção (história 2) ----
+    /** Quarto em manutenção: não aparece como disponível e não aceita novas reservas. */
+    private Boolean emManutencao;
+
+    /** Motivo da manutenção (opcional, informado por quem bloqueou). */
+    private String manutencaoMotivo;
+
+    /** Quando o quarto entrou em manutenção. */
+    private Instant manutencaoDesde;
+
+    /** Quem colocou o quarto em manutenção (cargo + usuário). */
+    private String manutencaoPor;
+
     public Quarto() {}
 
     public Quarto(int numero, String tipo, String nome, String descricao,
@@ -119,6 +132,14 @@ public class Quarto {
     public void setLimpezaMarcadaPor(String limpezaMarcadaPor) { this.limpezaMarcadaPor = limpezaMarcadaPor; }
     public Instant getLimpezaConcluidaEm() { return limpezaConcluidaEm; }
     public void setLimpezaConcluidaEm(Instant limpezaConcluidaEm) { this.limpezaConcluidaEm = limpezaConcluidaEm; }
+    public boolean isEmManutencao() { return Boolean.TRUE.equals(emManutencao); }
+    public void setEmManutencao(Boolean emManutencao) { this.emManutencao = emManutencao; }
+    public String getManutencaoMotivo() { return manutencaoMotivo; }
+    public void setManutencaoMotivo(String manutencaoMotivo) { this.manutencaoMotivo = manutencaoMotivo; }
+    public Instant getManutencaoDesde() { return manutencaoDesde; }
+    public void setManutencaoDesde(Instant manutencaoDesde) { this.manutencaoDesde = manutencaoDesde; }
+    public String getManutencaoPor() { return manutencaoPor; }
+    public void setManutencaoPor(String manutencaoPor) { this.manutencaoPor = manutencaoPor; }
 
     /** Acessores no estilo do modelo antigo (usados pelo service). */
     public int numero() { return numero; }

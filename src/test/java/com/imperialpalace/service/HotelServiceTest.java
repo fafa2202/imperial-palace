@@ -9,7 +9,9 @@ import com.imperialpalace.repository.CartaoSalvoRepository;
 import com.imperialpalace.repository.ConsumoRepository;
 import com.imperialpalace.repository.ContaRepository;
 import com.imperialpalace.repository.NotificacaoRepository;
+import com.imperialpalace.repository.AuditoriaRepository;
 import com.imperialpalace.repository.PainelDocRepository;
+import com.imperialpalace.repository.PoliticaCancelamentoRepository;
 import com.imperialpalace.repository.QuartoRepository;
 import com.imperialpalace.repository.ReservaRepository;
 import org.junit.jupiter.api.Test;
@@ -62,6 +64,10 @@ class HotelServiceTest {
     private CartaoSalvoRepository cartoes;
     @Autowired
     private PainelDocRepository paineis;
+    @Autowired
+    private AuditoriaRepository auditorias;
+    @Autowired
+    private PoliticaCancelamentoRepository politicas;
 
     private static final LocalDate DIA = LocalDate.of(2026, 11, 12);
 
@@ -171,7 +177,7 @@ class HotelServiceTest {
         HotelService hotelDepois = new HotelService(
                 Clock.fixed(TestClockConfig.AGORA.plusSeconds(16 * 60), TestClockConfig.ZONE),
                 new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
-                notificacoes, contas, cartoes, paineis);
+                notificacoes, contas, cartoes, paineis, auditorias, politicas);
         Map<String, Object> linha404 = hotelDepois.mapaQuartos().stream()
                 .filter(m -> (int) m.get("numero") == 404).findFirst().orElseThrow();
         assertFalse(Boolean.TRUE.equals(linha404.get("ocupado")),
@@ -192,7 +198,7 @@ class HotelServiceTest {
         HotelService hotelDepois = new HotelService(
                 Clock.fixed(TestClockConfig.AGORA.plusSeconds(31 * 60), TestClockConfig.ZONE),
                 new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
-                notificacoes, contas, cartoes, paineis);
+                notificacoes, contas, cartoes, paineis, auditorias, politicas);
         Map<String, Object> linha403 = hotelDepois.mapaQuartos().stream()
                 .filter(m -> (int) m.get("numero") == 403).findFirst().orElseThrow();
         assertFalse(Boolean.TRUE.equals(linha403.get("ocupado")),
@@ -251,7 +257,7 @@ class HotelServiceTest {
         HotelService hotelTarde = new HotelService(
                 Clock.fixed(Instant.parse("2026-11-12T14:00:00Z"), TestClockConfig.ZONE),
                 new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
-                notificacoes, contas, cartoes, paineis);
+                notificacoes, contas, cartoes, paineis, auditorias, politicas);
         Reserva liberada = hotelTarde.liberarChave(reserva.getId());
         assertTrue(liberada.isChaveLiberada());
         assertTrue(liberada.getChaveDigital() != null && !liberada.getChaveDigital().isBlank());

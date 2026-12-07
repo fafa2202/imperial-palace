@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   BRL, alterarDatas, cancelarReserva, ficarMaisDias, getClube, getConta, getExtrato, listarCartoes,
-  listarFrigobar, minhasReservas, pedirNoQuarto, removerCartao, removerConsumo, salvarCartao,
+  listarFrigobar, minhasReservas, pedirNoQuarto, previsaoCancelamento, removerCartao, removerConsumo, salvarCartao,
   salvarPreferencias, trocarPlano,
-  type CartaoSalvo, type Clube, type Conta, type Extrato, type Reserva, type Sessao,
+  type CartaoSalvo, type Clube, type Conta, type Extrato, type PrevisaoCancelamento, type Reserva, type Sessao,
 } from './api';
 import { ComprovanteQr, PagamentoModal } from './Booking';
 import { Configuracoes } from './Config';
@@ -189,12 +189,16 @@ function ReservasTab({
   const [novaCi, setNovaCi] = useState('');
   const [novaCo, setNovaCo] = useState('');
   const [comprovanteId, setComprovanteId] = useState<string | null>(null);
+  /** Cancelamento em dois passos: mostra a multa e o líquido antes de confirmar. */
+  const [cancelandoId, setCancelandoId] = useState<string | null>(null);
+  const [previa, setPrevia] = useState<PrevisaoCancelamento | null>(null);
   if (reservas.length === 0) return <p className="muted">{t(lang, 'semReserva')}</p>;
   const statusBadge = (s: string) =>
-    s === 'PAGA' ? 'pago' : s === 'CHECKIN_BLOQUEADO' ? 'devendo' : s === 'CANCELADA' ? 'devendo' : 'aguardando';
+    s === 'PAGA' ? 'pago' : s === 'CHECKIN_BLOQUEADO' ? 'devendo' : s === 'CANCELADA' ? 'devendo' : s === 'NO_SHOW' ? 'devendo' : 'aguardando';
   const statusLabel: Record<string, string> = {
     TRAVADA: 'Travada (aguardando pagamento)', AGUARDANDO_PIX: 'Aguardando PIX',
     PAGA: 'Paga', CHECKIN_BLOQUEADO: 'Check-in bloqueado', CANCELADA: 'Cancelada', CONCLUIDA: 'Concluída',
+    NO_SHOW: 'No-Show',
   };
   async function maisDias(r: Reserva) {
     setMsg('');
@@ -243,11 +247,26 @@ function ReservasTab({
       setMsg(e instanceof Error ? e.message : 'Não consegui alterar as datas.');
     }
   }
-  async function cancelar(r: Reserva) {
-    if (!window.confirm(t(lang, 'cancelarReservaConfirmar'))) return;
+  /** Passo 1 do cancelamento: busca a prévia (multa + líquido) e mostra antes de confirmar. */
+  async function pedirCancelar(r: Reserva) {
+    setMsg('');
     try {
-      await cancelarReserva(r.id);
-      notify('Reserva cancelada — o quarto ficou livre na hora.');
+      const p = await previsaoCancelamento(r.id);
+      setPrevia(p);
+      setCancelandoId(r.id);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'Não consegui calcular a multa do cancelamento.');
+    }
+  }
+  /** Passo 2: confirma o cancelamento com a multa já mostrada na tela. */
+  async function confirmarCancelar(r: Reserva) {
+    try {
+      const c = await cancelarReserva(r.id);
+      notify(c.multaCancelamento > 0
+        ? `Reserva cancelada — multa de ${BRL(c.multaCancelamento)}, reembolso de ${BRL(c.reembolsoRegistrado)}.`
+        : 'Reserva cancelada — o quarto ficou livre na hora.');
+      setCancelandoId(null);
+      setPrevia(null);
       onRecarregar();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Não consegui cancelar a reserva.');
@@ -345,12 +364,12 @@ function ReservasTab({
                 </button>
               )}
               {(r.status === 'TRAVADA' || r.status === 'AGUARDANDO_PIX') && (
-                <button className="btn btn-outline btn-sm" onClick={() => void cancelar(r)}>
+                <button className="btn btn-outline btn-sm" onClick={() => void pedirCancelar(r)}>
                   {t(lang, 'cancelar')} reserva
                 </button>
               )}
               {r.status === 'PAGA' && !r.checkinFeito && (
-                <button className="btn btn-outline btn-sm" onClick={() => void cancelar(r)}>
+                <button className="btn btn-outline btn-sm" onClick={() => void pedirCancelar(r)}>
                   {t(lang, 'cancelar')} reserva
                 </button>
               )}
@@ -359,6 +378,31 @@ function ReservasTab({
               )}
             </div>
           </div>
+          {cancelandoId === r.id && previa && (
+            <div className="warnbox" style={{ marginTop: '.8rem' }}>
+              <b>{t(lang, 'cancelarPreviaTitulo')}</b>
+              <p>
+                {t(lang, 'totalPago')}: <strong>{BRL(previa.totalPago)}</strong><br />
+                {previa.gratuita
+                  ? t(lang, 'cancelamentoGratuito')
+                  : <>{t(lang, 'multaCancelamento')}: <strong>{BRL(previa.multa)}</strong></>}
+                <br />
+                {t(lang, 'valorLiquido')}: <strong>{BRL(previa.valorLiquido)}</strong>
+              </p>
+              <button className="btn btn-gold btn-sm" onClick={() => void confirmarCancelar(r)}>
+                {t(lang, 'confirmar')}
+              </button>{' '}
+              <button className="btn btn-outline btn-sm" onClick={() => { setCancelandoId(null); setPrevia(null); }}>
+                {t(lang, 'cancelar')}
+              </button>
+            </div>
+          )}
+          {(r.status === 'CANCELADA' || r.status === 'NO_SHOW') && (r.multaCancelamento != null) && (
+            <p style={{ marginTop: '.4rem' }}>
+              {t(lang, 'multaCancelamento')}: <strong>{BRL(r.multaCancelamento)}</strong>{' · '}
+              {t(lang, 'valorLiquido')}: <strong>{BRL(r.reembolsoRegistrado)}</strong>
+            </p>
+          )}
           {comprovanteId === r.id && (
             <div style={{ marginTop: '.8rem', borderTop: '1px solid var(--borda, #e5e5e5)', paddingTop: '.8rem' }}>
               <ComprovanteQr lang={lang} reserva={r} />

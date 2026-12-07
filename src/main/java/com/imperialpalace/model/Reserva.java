@@ -33,7 +33,9 @@ import java.util.UUID;
 public class Reserva {
 
     public enum Status {
-        TRAVADA, AGUARDANDO_PIX, PAGA, CHECKIN_BLOQUEADO, CANCELADA, CONCLUIDA
+        TRAVADA, AGUARDANDO_PIX, PAGA, CHECKIN_BLOQUEADO, CANCELADA, CONCLUIDA,
+        /** Hóspede não compareceu no check-in: quarto liberado, multa de cancelamento tardio aplicada. */
+        NO_SHOW
     }
 
     /** Taxa de serviço sobre as diárias com desconto (10%). */
@@ -110,6 +112,22 @@ public class Reserva {
 
     /** Valor efetivamente pago na confirmação (diárias com desconto + taxa). */
     private BigDecimal valorPago = BigDecimal.ZERO;
+
+    // ---- política de cancelamento / no-show (história 1) ----
+    /** Multa aplicada no cancelamento tardio ou no No-Show (R$ 0 quando gratuito). */
+    private BigDecimal multaCancelamento = BigDecimal.ZERO;
+
+    /** Valor líquido devolvido/registrado como reembolso (total pago − multa). */
+    private BigDecimal reembolsoRegistrado = BigDecimal.ZERO;
+
+    /** Quando a reserva foi cancelada ou marcada como No-Show. */
+    private Instant canceladoEm;
+
+    /** Quando a reserva foi marcada como No-Show. */
+    private Instant noShowEm;
+
+    /** Quem marcou o No-Show (cargo + usuário). */
+    private String noShowPor;
 
     // ---- adicionais da reserva (história 2) ----
     /** Preços dos adicionais — calculados NO SERVIDOR, nunca no cliente. */
@@ -363,6 +381,16 @@ public class Reserva {
     public void setPontosUsados(long pontosUsados) { this.pontosUsados = pontosUsados; }
     public BigDecimal getValorPago() { return valorPago; }
     public void setValorPago(BigDecimal valorPago) { this.valorPago = valorPago; }
+    public BigDecimal getMultaCancelamento() { return multaCancelamento == null ? BigDecimal.ZERO : multaCancelamento; }
+    public void setMultaCancelamento(BigDecimal multaCancelamento) { this.multaCancelamento = multaCancelamento; }
+    public BigDecimal getReembolsoRegistrado() { return reembolsoRegistrado == null ? BigDecimal.ZERO : reembolsoRegistrado; }
+    public void setReembolsoRegistrado(BigDecimal reembolsoRegistrado) { this.reembolsoRegistrado = reembolsoRegistrado; }
+    public Instant getCanceladoEm() { return canceladoEm; }
+    public void setCanceladoEm(Instant canceladoEm) { this.canceladoEm = canceladoEm; }
+    public Instant getNoShowEm() { return noShowEm; }
+    public void setNoShowEm(Instant noShowEm) { this.noShowEm = noShowEm; }
+    public String getNoShowPor() { return noShowPor; }
+    public void setNoShowPor(String noShowPor) { this.noShowPor = noShowPor; }
     public int getHospedes() { return hospedes == null ? 2 : hospedes; }
     public void setHospedes(int hospedes) { this.hospedes = hospedes; }
     public boolean isAdicionalSpa() { return Boolean.TRUE.equals(adicionalSpa); }

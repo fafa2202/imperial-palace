@@ -289,6 +289,26 @@ public class AsaasPaymentProvider implements PaymentProvider {
     }
 
     /**
+     * Reembolso (total ou parcial) de uma cobrança paga — API v3
+     * POST /payments/{id}/refund. Best-effort: qualquer falha devolve
+     * false e quem chamou registra o valor como "a reembolsar".
+     */
+    @Override
+    public boolean reembolsar(String pagamentoExternoId, BigDecimal valor) {
+        if (pagamentoExternoId == null || pagamentoExternoId.isBlank()
+                || valor == null || valor.signum() <= 0) return false;
+        try {
+            ObjectNode corpo = json.createObjectNode();
+            corpo.put("value", valor.setScale(2, java.math.RoundingMode.HALF_UP).doubleValue());
+            JsonNode resp = post("/payments/" + pagamentoExternoId + "/refund", corpo, 30);
+            String status = resp.path("status").asText("");
+            return "REFUNDED".equals(status) || "PARTIALLY_REFUNDED".equals(status);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
      * Cria o cliente no Asaas (ou reutiliza o id já guardado na conta).
      * O Asaas aceita clientes duplicados — guardar o id evita criar um
      * novo a cada pagamento do mesmo hóspede.

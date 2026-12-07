@@ -83,6 +83,15 @@ public interface PaymentProvider {
     default void cancelarPagamento(String pagamentoExternoId) {
     }
 
+    /**
+     * Reembolsa (total ou parcial) uma cobrança externa já paga. Devolve
+     * true quando o provedor confirmou o reembolso. O padrão não reembolsa
+     * (o valor fica só registrado) — o Asaas reembolsa de verdade pela API.
+     */
+    default boolean reembolsar(String pagamentoExternoId, BigDecimal valor) {
+        return false;
+    }
+
     /** O PIX deste provedor confirma na hora (só a demonstração). */
     default boolean confirmacaoImediataPix() {
         return false;
