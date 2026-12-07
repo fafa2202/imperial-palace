@@ -100,9 +100,10 @@ class LimpezaDescontoTest {
         assertTrue(paga.getMotivoBloqueio() == null || paga.getMotivoBloqueio().isBlank(),
                 "a retentativa limpa o motivo do bloqueio");
         // Comprovante: os campos que o QR codifica estão na reserva paga.
+        // 402 × 2 noites (qui 780 + sex 936 = 1.716) + taxa 171,60 = 1.887,60.
         assertEquals(402, paga.getQuartoNumero());
-        assertEquals(new BigDecimal("1716.00"), paga.totalGeral());
-        assertEquals(new BigDecimal("1716.00"), paga.getValorPago());
+        assertEquals(new BigDecimal("1887.60"), paga.totalGeral());
+        assertEquals(new BigDecimal("1887.60"), paga.getValorPago());
         assertTrue(paga.getPagoCom().contains("1111"));
     }
 
@@ -201,10 +202,10 @@ class LimpezaDescontoTest {
         // Quem não é liderança não aplica desconto.
         assertThrows(AcessoNegadoException.class,
                 () -> hotel.aplicarDesconto("Recepcionista", 402, 10));
-        // A reserva usa a diária com desconto (2 noites × 624 + 10%).
+        // A reserva usa a diária com desconto: qui 624 + sex 748,80 = 1.372,80 + 10% = 1.510,08.
         Reserva r = criar(402, DIA, DIA.plusDays(2));
         assertEquals(new BigDecimal("624.00"), r.getDiaria());
-        assertEquals(new BigDecimal("1372.80"), r.totalAPagar());
+        assertEquals(new BigDecimal("1510.08"), r.totalAPagar());
         // O mapa mostra o preço com desconto.
         assertEquals(new BigDecimal("624.00"), hotel.mapaQuartos().stream()
                 .filter(m -> (int) m.get("numero") == 402)

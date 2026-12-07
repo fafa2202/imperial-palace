@@ -86,13 +86,14 @@ class CancelamentoManutencaoTest {
     @Test
     void cancelamentoMenosDe48hComMultaDeUmaDiaria() {
         // Check-in amanhã (13/11, 17h de antecedência): dentro da janela de 48h.
+        // Noites de sex/sáb a 1,2×: 936 + 936 = 1.872 + taxa 187,20 = 2.059,20 pagos.
         Reserva r = pagar(criar(402, DIA.plusDays(1), DIA.plusDays(3)));
         Reserva cancelada = hotel.cancelarReserva(r.getId(), hospedeEmail, "Cliente");
         assertEquals(Reserva.Status.CANCELADA, cancelada.getStatus());
         assertEquals(new BigDecimal("780.00"), cancelada.getMultaCancelamento(),
-                "a multa é 1 diária do quarto (R$ 780)");
-        assertEquals(new BigDecimal("936.00"), cancelada.getReembolsoRegistrado(),
-                "líquido = R$ 1.716 − R$ 780");
+                "a multa é 1 diária base do quarto (R$ 780)");
+        assertEquals(new BigDecimal("1279.20"), cancelada.getReembolsoRegistrado(),
+                "líquido = R$ 2.059,20 − R$ 780");
         assertTrue(cancelada.getMotivoBloqueio().contains("multa"),
                 "o motivo registra a multa: " + cancelada.getMotivoBloqueio());
     }
@@ -103,7 +104,7 @@ class CancelamentoManutencaoTest {
         HotelService.PrevisaoCancelamento p = hotel.previsaoCancelamento(r.getId());
         assertFalse(p.gratuita());
         assertEquals(new BigDecimal("780.00"), p.multa());
-        assertEquals(new BigDecimal("936.00"), p.valorLiquido());
+        assertEquals(new BigDecimal("1279.20"), p.valorLiquido());
         assertEquals(48, p.janelaHoras());
         assertEquals("DIARIA", p.modoMulta());
         // A reserva continua ativa — a prévia não cancela nada.
@@ -116,9 +117,9 @@ class CancelamentoManutencaoTest {
                 24, "PERCENTUAL", new BigDecimal("50"));
         Reserva r = pagar(criar(402, DIA.plusDays(1), DIA.plusDays(3)));
         Reserva cancelada = hotel.cancelarReserva(r.getId(), hospedeEmail, "Cliente");
-        assertEquals(new BigDecimal("858.00"), cancelada.getMultaCancelamento(),
-                "50% de R$ 1.716 = R$ 858");
-        assertEquals(new BigDecimal("858.00"), cancelada.getReembolsoRegistrado());
+        assertEquals(new BigDecimal("1029.60"), cancelada.getMultaCancelamento(),
+                "50% de R$ 2.059,20 = R$ 1.029,60");
+        assertEquals(new BigDecimal("1029.60"), cancelada.getReembolsoRegistrado());
     }
 
     @Test
@@ -214,8 +215,9 @@ class CancelamentoManutencaoTest {
 
     @Test
     void kpisPorPeriodoComDadosReais() {
-        // A: 402 entra hoje, 2 noites → R$ 1.716. B: 403 (Suíte Família, R$ 950),
-        // 06–13/11, 7 noites → R$ 7.315.
+        // A: 402 entra hoje, 2 noites (qui 780 + sex 936) → R$ 1.887,60.
+        // B: 403 (Suíte Família, R$ 950), 06–13/11, 7 noites (sex/sáb a
+        // 1,2×: 1.140 + 1.140 + 950 × 5 = 7.030) → R$ 7.733,00.
         pagar(criar(402, DIA, DIA.plusDays(2)));
         pagar(criar(403, DIA.minusDays(6), DIA.plusDays(1)));
         Map<String, Object> hoje = hotel.kpis("hoje");
@@ -223,19 +225,19 @@ class CancelamentoManutencaoTest {
         assertEquals(2, hoje.get("diariasOcupadas"));
         assertEquals(24, hoje.get("diariasPossiveis"));
         assertEquals(1, hoje.get("reservasAtivas"), "só a reserva A tem check-in hoje");
-        assertEquals(new BigDecimal("1716.00"), hoje.get("receita"));
+        assertEquals(new BigDecimal("1887.60"), hoje.get("receita"));
         Map<String, Object> semana = hotel.kpis("7dias");
         assertEquals(5, semana.get("taxaOcupacao"), "8 de 168 diárias possíveis = 4,76% → 5%");
         assertEquals(8, semana.get("diariasOcupadas"));
         assertEquals(168, semana.get("diariasPossiveis"));
         assertEquals(2, semana.get("reservasAtivas"));
-        assertEquals(new BigDecimal("9031.00"), semana.get("receita"));
+        assertEquals(new BigDecimal("9620.60"), semana.get("receita"));
         Map<String, Object> mes = hotel.kpis("mes");
         assertEquals(3, mes.get("taxaOcupacao"), "8 de 288 diárias possíveis = 2,78% → 3%");
         assertEquals(8, mes.get("diariasOcupadas"));
         assertEquals(288, mes.get("diariasPossiveis"));
         assertEquals(2, mes.get("reservasAtivas"));
-        assertEquals(new BigDecimal("9031.00"), mes.get("receita"));
+        assertEquals(new BigDecimal("9620.60"), mes.get("receita"));
     }
 
     @Test
@@ -245,7 +247,7 @@ class CancelamentoManutencaoTest {
         Map<String, Object> hoje = hotel.kpis("hoje");
         assertEquals(1, hoje.get("reservasCanceladas"), "o cancelamento de hoje conta no período");
         assertEquals(new BigDecimal("780.00"), hoje.get("multas"));
-        assertEquals(new BigDecimal("936.00"), hoje.get("reembolsos"));
+        assertEquals(new BigDecimal("1279.20"), hoje.get("reembolsos"));
         assertEquals(new BigDecimal("0.00"), hoje.get("receita"), "reserva cancelada não é receita");
     }
 

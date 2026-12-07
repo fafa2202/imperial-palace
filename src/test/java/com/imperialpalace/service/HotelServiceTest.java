@@ -6,14 +6,17 @@ import com.imperialpalace.payment.BrCode;
 import com.imperialpalace.payment.DemoPaymentProvider;
 import com.imperialpalace.repository.AlertaRepository;
 import com.imperialpalace.repository.CartaoSalvoRepository;
+import com.imperialpalace.repository.ConfigPrecoRepository;
 import com.imperialpalace.repository.ConsumoRepository;
 import com.imperialpalace.repository.ContaRepository;
+import com.imperialpalace.repository.CupomRepository;
 import com.imperialpalace.repository.NotificacaoRepository;
 import com.imperialpalace.repository.AuditoriaRepository;
 import com.imperialpalace.repository.PainelDocRepository;
 import com.imperialpalace.repository.PoliticaCancelamentoRepository;
 import com.imperialpalace.repository.QuartoRepository;
 import com.imperialpalace.repository.ReservaRepository;
+import com.imperialpalace.repository.TemporadaRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -68,6 +71,12 @@ class HotelServiceTest {
     private AuditoriaRepository auditorias;
     @Autowired
     private PoliticaCancelamentoRepository politicas;
+    @Autowired
+    private ConfigPrecoRepository configPreco;
+    @Autowired
+    private TemporadaRepository temporadas;
+    @Autowired
+    private CupomRepository cupons;
 
     private static final LocalDate DIA = LocalDate.of(2026, 11, 12);
 
@@ -177,7 +186,7 @@ class HotelServiceTest {
         HotelService hotelDepois = new HotelService(
                 Clock.fixed(TestClockConfig.AGORA.plusSeconds(16 * 60), TestClockConfig.ZONE),
                 new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
-                notificacoes, contas, cartoes, paineis, auditorias, politicas);
+                notificacoes, contas, cartoes, paineis, auditorias, politicas, configPreco, temporadas, cupons);
         Map<String, Object> linha404 = hotelDepois.mapaQuartos().stream()
                 .filter(m -> (int) m.get("numero") == 404).findFirst().orElseThrow();
         assertFalse(Boolean.TRUE.equals(linha404.get("ocupado")),
@@ -198,7 +207,7 @@ class HotelServiceTest {
         HotelService hotelDepois = new HotelService(
                 Clock.fixed(TestClockConfig.AGORA.plusSeconds(31 * 60), TestClockConfig.ZONE),
                 new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
-                notificacoes, contas, cartoes, paineis, auditorias, politicas);
+                notificacoes, contas, cartoes, paineis, auditorias, politicas, configPreco, temporadas, cupons);
         Map<String, Object> linha403 = hotelDepois.mapaQuartos().stream()
                 .filter(m -> (int) m.get("numero") == 403).findFirst().orElseThrow();
         assertFalse(Boolean.TRUE.equals(linha403.get("ocupado")),
@@ -225,6 +234,9 @@ class HotelServiceTest {
         Reserva reserva = hotel.criarReserva(402, "Fabiano", dia, dia.plusDays(2));
         hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
         hotel.lancarConsumo(reserva.getId(), "Água — frigobar", new java.math.BigDecimal("8.00"));
+        // O check-out só conclui com o saldo zerado (lote 2, história 1):
+        // quita os R$ 8,00 antes de concluir.
+        hotel.quitarSaldo(reserva.getId(), "CARTAO", "4111111111111111", null);
         hotel.checkout(reserva.getId());
 
         assertTrue(hotel.listarAlertas().stream()
@@ -257,7 +269,7 @@ class HotelServiceTest {
         HotelService hotelTarde = new HotelService(
                 Clock.fixed(Instant.parse("2026-11-12T14:00:00Z"), TestClockConfig.ZONE),
                 new DemoPaymentProvider(), quartos, reservas, consumos, alertas,
-                notificacoes, contas, cartoes, paineis, auditorias, politicas);
+                notificacoes, contas, cartoes, paineis, auditorias, politicas, configPreco, temporadas, cupons);
         Reserva liberada = hotelTarde.liberarChave(reserva.getId());
         assertTrue(liberada.isChaveLiberada());
         assertTrue(liberada.getChaveDigital() != null && !liberada.getChaveDigital().isBlank());

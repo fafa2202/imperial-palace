@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
-  BRL, aplicarDesconto, atualizarQuarto, chegadasHoje, checkinRecepcao, checkoutRecepcao, concluirLimpeza, criarQuarto,
-  encerrarManutencao, getKpis, getNotificacoes, getOcupacao, getPoliticaCancelamento, hojeMais, iniciarManutencao,
-  listarAuditoria, listarQuartos, listarUsuarios, marcarNoShow, meuPainel,
-  painelAdmin, painelEquipe, removerQuarto, saidasHoje, salvarPainelAdmin, salvarPoliticaCancelamento,
-  type Auditoria, type Kpis, type LimpezaPendente, type Manutencao, type Ocupacao, type PainelEquipeLinha,
-  type PeriodoKpi, type Quarto, type Sessao, type UsuarioAdmin,
+  BRL, aplicarDesconto, atualizarCupom, atualizarQuarto, chegadasHoje, checkinRecepcao, checkoutRecepcao, concluirLimpeza,
+  criarCupom, criarQuarto, encerrarManutencao, getKpis, getNotificacoes, getOcupacao, getPoliticaCancelamento, getPrecificacao,
+  hojeMais, iniciarManutencao, lancarConsumo, listarAuditoria, listarCupons, listarQuartos, listarUsuarios, marcarNoShow,
+  meuPainel, painelAdmin, painelEquipe, quitarSaldo, realocarReserva, realocacaoOpcoes, removerCupom, removerQuarto,
+  saidasHoje, salvarPainelAdmin, salvarPoliticaCancelamento, salvarPrecificacao,
+  type Auditoria, type Cupom, type Kpis, type LimpezaPendente, type Manutencao, type Ocupacao, type PainelEquipeLinha,
+  type PeriodoKpi, type Precificacao, type Quarto, type RealocacaoOpcao, type Reserva, type Sessao, type Temporada, type UsuarioAdmin,
 } from './api';
 import type { Lang } from './i18n';
 import { t } from './i18n';
@@ -598,7 +599,7 @@ export function AdminPanel({
         )}
 
         {aba === 'gerencial' && podeVerGerencial && (
-          <GerencialTab lang={lang} />
+          <GerencialTab lang={lang} sessao={sessao} />
         )}
 
         {aba === 'relatorios' && podeVerFinanceiro && (
@@ -817,11 +818,13 @@ function PoliticaCancelamentoForm({ lang, sessao, notify }: { lang: Lang; sessao
 
 // ---- Painel gerencial (história 3): KPIs por período com dados reais ----
 // ---- das reservas + trilha de auditoria. Só Gerente Geral e Proprietário.
-function GerencialTab({ lang }: { lang: Lang }) {
+function GerencialTab({ lang, sessao }: { lang: Lang; sessao: Sessao }) {
   const [periodo, setPeriodo] = useState<PeriodoKpi>('hoje');
   const [kpis, setKpis] = useState<Kpis | null>(null);
   const [auditoria, setAuditoria] = useState<Auditoria[]>([]);
   const [erro, setErro] = useState('');
+  /** Precificação e cupons: só o Gerente Geral (o Proprietário vê os KPIs e a auditoria). */
+  const ehGG = sessao.cargo === 'Gerente Geral';
   useEffect(() => {
     getKpis(periodo).then(setKpis).catch((e) => setErro(e instanceof Error ? e.message : 'Não consegui carregar os KPIs.'));
   }, [periodo]);
@@ -897,6 +900,214 @@ function GerencialTab({ lang }: { lang: Lang }) {
           </tbody>
         </table>
       )}
+      {ehGG && (
+        <>
+          <PrecificacaoForm lang={lang} />
+          <CuponsForm lang={lang} />
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---- Precificação dinâmica (lote 2, história 3): só o Gerente Geral ----
+function PrecificacaoForm({ lang }: { lang: Lang }) {
+  const [prec, setPrec] = useState<Precificacao | null>(null);
+  const [ativo, setAtivo] = useState(true);
+  const [mult, setMult] = useState('1.20');
+  const [temps, setTemps] = useState<Temporada[]>([]);
+  const [erro, setErro] = useState('');
+  const [msg, setMsg] = useState('');
+  useEffect(() => {
+    getPrecificacao().then((p) => {
+      setPrec(p);
+      setAtivo(p.fimSemanaAtivo);
+      setMult(String(p.multiplicadorFimSemana));
+      setTemps(p.temporadas ?? []);
+    }).catch((e) => setErro(e instanceof Error ? e.message : ''));
+  }, []);
+  async function salvar() {
+    setErro(''); setMsg('');
+    try {
+      const p = await salvarPrecificacao(ativo, Number(mult) || 1.2, temps);
+      setPrec(p);
+      setMsg(t(lang, 'precificacaoSalva'));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui salvar a precificação.');
+    }
+  }
+  function mudarTemp(i: number, campo: keyof Temporada, valor: string | number) {
+    setTemps((ts) => ts.map((tp, j) => (j === i ? { ...tp, [campo]: valor } : tp)));
+  }
+  if (!prec) return <p className="muted">{t(lang, 'carregando')}</p>;
+  return (
+    <div style={{ marginTop: '1.6rem' }}>
+      <h3>{t(lang, 'precificacao')}</h3>
+      {erro && <p className="msg erro">{erro}</p>}
+      {msg && <p className="msg ok">{msg}</p>}
+      <div className="campo-row">
+        <label className="check-list">
+          <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} />
+          {t(lang, 'fimSemanaAtivo')}
+        </label>
+        <div className="campo">
+          <label>{t(lang, 'multiplicadorFimSemana')}</label>
+          <input type="number" min={1} max={3} step={0.05} value={mult} onChange={(e) => setMult(e.target.value)} />
+        </div>
+      </div>
+      <h4 style={{ marginTop: '1rem' }}>{t(lang, 'temporadas')}</h4>
+      {temps.length === 0 && <p className="muted">{t(lang, 'nenhumaTemporada')}</p>}
+      {temps.map((tp, i) => (
+        <div className="campo-row" key={i}>
+          <div className="campo">
+            <label>{t(lang, 'nomeTemporada')}</label>
+            <input value={tp.nome} onChange={(e) => mudarTemp(i, 'nome', e.target.value)} />
+          </div>
+          <div className="campo">
+            <label>{t(lang, 'inicio')}</label>
+            <input type="date" value={tp.inicio} onChange={(e) => mudarTemp(i, 'inicio', e.target.value)} />
+          </div>
+          <div className="campo">
+            <label>{t(lang, 'fim')}</label>
+            <input type="date" value={tp.fim} onChange={(e) => mudarTemp(i, 'fim', e.target.value)} />
+          </div>
+          <div className="campo">
+            <label>{t(lang, 'multiplicador')}</label>
+            <input type="number" min={1} max={3} step={0.05} value={tp.multiplicador} onChange={(e) => mudarTemp(i, 'multiplicador', Number(e.target.value) || 1)} />
+          </div>
+          <button className="btn btn-outline btn-sm" style={{ alignSelf: 'end' }} onClick={() => setTemps((ts) => ts.filter((_, j) => j !== i))}>
+            {t(lang, 'remover')}
+          </button>
+        </div>
+      ))}
+      <div className="linha" style={{ marginTop: '.6rem' }}>
+        <button className="btn btn-outline btn-sm" onClick={() => setTemps((ts) => [...ts, { nome: '', inicio: hojeMais(0), fim: hojeMais(7), multiplicador: 1.5 }])}>
+          + {t(lang, 'adicionarTemporada')}
+        </button>
+        <button className="btn btn-gold btn-sm" onClick={() => void salvar()}>{t(lang, 'salvarPrecificacao')}</button>
+      </div>
+    </div>
+  );
+}
+
+// ---- Cupons promocionais (lote 2, história 3): só o Gerente Geral ----
+function CuponsForm({ lang }: { lang: Lang }) {
+  const [cupons, setCupons] = useState<Cupom[]>([]);
+  const [codigo, setCodigo] = useState('');
+  const [tipo, setTipo] = useState<'PERCENTUAL' | 'FIXO'>('PERCENTUAL');
+  const [valor, setValor] = useState('10');
+  const [ini, setIni] = useState(hojeMais(0));
+  const [fim, setFim] = useState(hojeMais(30));
+  const [limite, setLimite] = useState('');
+  const [minimo, setMinimo] = useState('0');
+  const [erro, setErro] = useState('');
+  const [msg, setMsg] = useState('');
+  const carregar = () => listarCupons().then(setCupons).catch((e) => setErro(e instanceof Error ? e.message : ''));
+  useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  async function criar() {
+    setErro(''); setMsg('');
+    try {
+      await criarCupom({
+        codigo: codigo.trim().toUpperCase(), tipo, valor: Number(valor) || 0,
+        validadeInicio: ini, validadeFim: fim,
+        limiteUsos: limite ? Number(limite) : null, valorMinimo: Number(minimo) || 0, ativo: true,
+      });
+      setMsg(t(lang, 'cupomCriado'));
+      setCodigo(''); setValor('10'); setLimite(''); setMinimo('0');
+      carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui criar o cupom.');
+    }
+  }
+  async function alternar(c: Cupom) {
+    setErro('');
+    try {
+      await atualizarCupom(c.id!, { ...c, ativo: !c.ativo });
+      carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui mudar o cupom.');
+    }
+  }
+  async function remover(c: Cupom) {
+    setErro('');
+    if (!window.confirm(`${t(lang, 'removerCupom')} ${c.codigo}?`)) return;
+    try {
+      await removerCupom(c.id!);
+      carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui remover o cupom.');
+    }
+  }
+  return (
+    <div style={{ marginTop: '1.6rem' }}>
+      <h3>{t(lang, 'cupons')}</h3>
+      {erro && <p className="msg erro">{erro}</p>}
+      {msg && <p className="msg ok">{msg}</p>}
+      {cupons.length === 0 ? (
+        <p className="muted">{t(lang, 'nenhumCupom')}</p>
+      ) : (
+        <table className="tabela">
+          <thead>
+            <tr><th>{t(lang, 'codigo')}</th><th>{t(lang, 'tipo')}</th><th>{t(lang, 'valor')}</th><th>{t(lang, 'validade')}</th><th>{t(lang, 'usos')}</th><th>{t(lang, 'ativo')}</th><th></th></tr>
+          </thead>
+          <tbody>
+            {cupons.map((c) => (
+              <tr key={c.id}>
+                <td><strong>{c.codigo}</strong></td>
+                <td>{c.tipo === 'PERCENTUAL' ? t(lang, 'cupomPercentual') : t(lang, 'cupomFixo')}</td>
+                <td>{c.tipo === 'PERCENTUAL' ? `${c.valor}%` : BRL(c.valor)}</td>
+                <td>{c.validadeInicio} → {c.validadeFim}</td>
+                <td>{c.usos ?? 0}{c.limiteUsos ? ` / ${c.limiteUsos}` : ''}</td>
+                <td>{c.ativo ? t(lang, 'sim') : t(lang, 'nao')}</td>
+                <td>
+                  <button className="btn btn-outline btn-sm" onClick={() => void alternar(c)}>
+                    {c.ativo ? t(lang, 'desativar') : t(lang, 'ativar')}
+                  </button>{' '}
+                  <button className="btn btn-outline btn-sm" onClick={() => void remover(c)}>{t(lang, 'remover')}</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="campo-row" style={{ marginTop: '.8rem' }}>
+        <div className="campo">
+          <label>{t(lang, 'codigo')}</label>
+          <input value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Ex.: BEMVINDO10" />
+        </div>
+        <div className="campo">
+          <label>{t(lang, 'tipo')}</label>
+          <select value={tipo} onChange={(e) => setTipo(e.target.value as 'PERCENTUAL' | 'FIXO')}>
+            <option value="PERCENTUAL">{t(lang, 'cupomPercentual')}</option>
+            <option value="FIXO">{t(lang, 'cupomFixo')}</option>
+          </select>
+        </div>
+        <div className="campo">
+          <label>{t(lang, 'valor')}</label>
+          <input type="number" min={0} value={valor} onChange={(e) => setValor(e.target.value)} />
+        </div>
+        <div className="campo">
+          <label>{t(lang, 'valorMinimo')}</label>
+          <input type="number" min={0} value={minimo} onChange={(e) => setMinimo(e.target.value)} />
+        </div>
+      </div>
+      <div className="campo-row">
+        <div className="campo">
+          <label>{t(lang, 'validadeInicio')}</label>
+          <input type="date" value={ini} onChange={(e) => setIni(e.target.value)} />
+        </div>
+        <div className="campo">
+          <label>{t(lang, 'validadeFim')}</label>
+          <input type="date" value={fim} onChange={(e) => setFim(e.target.value)} />
+        </div>
+        <div className="campo">
+          <label>{t(lang, 'limiteUsos')}</label>
+          <input type="number" min={0} value={limite} onChange={(e) => setLimite(e.target.value)} placeholder="Ilimitado" />
+        </div>
+        <button className="btn btn-gold btn-sm" style={{ alignSelf: 'end' }} onClick={() => void criar()} disabled={!codigo.trim()}>
+          {t(lang, 'criarCupom')}
+        </button>
+      </div>
     </div>
   );
 }
@@ -1166,6 +1377,11 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   const [expandido, setExpandido] = useState<string | null>(null);
   const [erro, setErro] = useState('');
   const [msg, setMsg] = useState('');
+  /** Lançamento de consumo e realocação (lote 2, histórias 1 e 2). */
+  const [consumoReserva, setConsumoReserva] = useState<PainelEquipeLinha | null>(null);
+  const [realocarLinha, setRealocarLinha] = useState<PainelEquipeLinha | null>(null);
+  /** Check-out bloqueado por saldo: guarda a reserva para o "Pagar agora". */
+  const [saldoBloqueado, setSaldoBloqueado] = useState<{ id: string; mensagem: string } | null>(null);
 
   const carregar = () => {
     painelEquipe().then((p) => {
@@ -1208,7 +1424,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
     }
   }
   async function fazerCheckout(id: string) {
-    setErro(''); setMsg('');
+    setErro(''); setMsg(''); setSaldoBloqueado(null);
     try {
       await checkoutRecepcao(id);
       setMsg('Check-out feito — o quarto entrou em limpeza.');
@@ -1216,7 +1432,26 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       carregar();
       saidasHoje().then(setSaidas).catch(() => undefined);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Não consegui fazer o check-out.');
+      const mensagem = e instanceof Error ? e.message : 'Não consegui fazer o check-out.';
+      setErro(mensagem);
+      // Saldo pendente: o check-out só conclui com o saldo zerado — oferece
+      // o "Pagar agora" (PIX) e conclui em seguida (lote 2, história 1).
+      if (mensagem.toLowerCase().includes('saldo')) setSaldoBloqueado({ id, mensagem });
+    }
+  }
+  /** Quita o saldo (PIX) e conclui o check-out que estava bloqueado. */
+  async function pagarSaldoEConcluir(id: string) {
+    setErro(''); setMsg('');
+    try {
+      await quitarSaldo(id, 'PIX');
+      await checkoutRecepcao(id);
+      setMsg('Saldo quitado e check-out feito — o quarto entrou em limpeza.');
+      notify('Saldo quitado e check-out feito.');
+      setSaldoBloqueado(null);
+      carregar();
+      saidasHoje().then(setSaidas).catch(() => undefined);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui quitar o saldo.');
     }
   }
   async function concluir(id: number) {
@@ -1237,6 +1472,13 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   /** Quem pode marcar No-Show: Recepção e a direção. */
   const podeNoShow = sessao.cargo === 'Recepcionista' || sessao.cargo === 'Gerente Geral'
     || sessao.cargo === 'Proprietário';
+  /** Quem pode lançar consumo no fólio: Recepção, Spa, Concierge e a direção. */
+  const podeConsumo = ['Recepcionista', 'Massoterapeuta', 'Concierge', 'Gerente Spa', 'Gerente Geral', 'Proprietário']
+    .includes(sessao.cargo);
+  /** Quem pode realocar hóspede: Recepção e a direção. */
+  const podeRealocar = sessao.cargo === 'Recepcionista' || sessao.cargo === 'Gerente Geral'
+    || sessao.cargo === 'Proprietário';
+  const mostrarAcoes = podeNoShow || podeConsumo || podeRealocar;
   const hoje = hojeMais(0);
 
   async function iniciarManutencaoQuarto() {
@@ -1281,9 +1523,17 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       <p className="muted">Sua fila: <strong>{perfil || '—'}</strong></p>
       {erro && <p className="msg erro">{erro}</p>}
       {msg && <p className="msg ok">{msg}</p>}
+      {saldoBloqueado && (
+        <div className="msg erro" style={{ display: 'flex', gap: '.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <span>{saldoBloqueado.mensagem}</span>
+          <button className="btn btn-gold btn-sm" onClick={() => void pagarSaldoEConcluir(saldoBloqueado.id)}>
+            {t(lang, 'pagarAgora')}
+          </button>
+        </div>
+      )}
       <table className="tabela">
         <thead>
-          <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{mostrarTotal && <th>Total</th>}<th>{t(lang, 'preferencias')}</th>{podeNoShow && <th>Ações</th>}</tr>
+          <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{mostrarTotal && <th>Total</th>}<th>{t(lang, 'preferencias')}</th>{mostrarAcoes && <th>Ações</th>}</tr>
         </thead>
         <tbody>
           {linhas.map((r) => (
@@ -1306,11 +1556,21 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                     <span className="muted">—</span>
                   )}
                 </td>
-                {podeNoShow && (
+                {mostrarAcoes && (
                   <td>
-                    {r.status === 'PAGA' && !r.checkinFeito && r.checkin < hoje && (
+                    {r.status === 'PAGA' && !r.checkinFeito && r.checkin < hoje && podeNoShow && (
                       <button className="btn btn-outline btn-sm" onClick={() => void fazerNoShow(r.reservaId)}>
                         {t(lang, 'noShow')}
+                      </button>
+                    )}
+                    {podeConsumo && r.pago && r.checkinFeito && (
+                      <button className="btn btn-outline btn-sm" onClick={() => setConsumoReserva(r)}>
+                        {t(lang, 'lancarConsumo')}
+                      </button>
+                    )}
+                    {podeRealocar && r.status === 'PAGA' && (
+                      <button className="btn btn-outline btn-sm" onClick={() => setRealocarLinha(r)}>
+                        {t(lang, 'realocar')}
                       </button>
                     )}
                   </td>
@@ -1318,14 +1578,14 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
               </tr>
               {expandido === r.reservaId && r.preferencias && (
                 <tr key={`${r.reservaId}-prefs`}>
-                  <td colSpan={(mostrarTotal ? 6 : 5) + (podeNoShow ? 1 : 0)}>
+                  <td colSpan={(mostrarTotal ? 6 : 5) + (mostrarAcoes ? 1 : 0)}>
                     <PrefsResumo prefs={r.preferencias} lang={lang} />
                   </td>
                 </tr>
               )}
             </>
           ))}
-          {linhas.length === 0 && <tr><td colSpan={6 + (podeNoShow ? 1 : 0)} className="muted">Nenhuma reserva.</td></tr>}
+          {linhas.length === 0 && <tr><td colSpan={6 + (mostrarAcoes ? 1 : 0)} className="muted">Nenhuma reserva.</td></tr>}
         </tbody>
       </table>
       <p className="muted" style={{ marginTop: '.5rem' }}>
@@ -1449,6 +1709,165 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       </div>
 
       {sessao.podeGerenciarQuartos && <GestaoQuartos lang={lang} sessao={sessao} notify={notify} />}
+      {consumoReserva && (
+        <ConsumoModal
+          lang={lang} sessao={sessao} linha={consumoReserva}
+          onFechar={() => setConsumoReserva(null)}
+          onFeito={(r) => {
+            setConsumoReserva(null);
+            setMsg(`${t(lang, 'consumoLancado')} — ${t(lang, 'saldoRestante')}: ${BRL(r.saldoRestante)}`);
+            notify(t(lang, 'consumoLancado'));
+            carregar();
+          }}
+        />
+      )}
+      {realocarLinha && (
+        <RealocarModal
+          lang={lang} sessao={sessao} linha={realocarLinha}
+          onFechar={() => setRealocarLinha(null)}
+          onFeito={(r, isenta) => {
+            setRealocarLinha(null);
+            setMsg(isenta
+              ? `${t(lang, 'realocacaoFeita')} — ${t(lang, 'diferencaIsenta')}`
+              : `${t(lang, 'realocacaoFeita')} — ${t(lang, 'diferencaPagar')}: ${BRL(r.diferencaPendente)}`);
+            notify(t(lang, 'realocacaoFeita'));
+            carregar();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---- Lançar consumo no fólio (lote 2, história 1): só em reserva hospedada ----
+function ConsumoModal({ lang, sessao, linha, onFechar, onFeito }: {
+  lang: Lang; sessao: Sessao; linha: PainelEquipeLinha;
+  onFechar: () => void; onFeito: (r: Reserva) => void;
+}) {
+  const setorPadrao = sessao.cargo === 'Massoterapeuta' || sessao.setor === 'Spa e Massagem' ? 'Spa'
+    : sessao.cargo === 'Concierge' ? 'Concierge' : 'Recepção';
+  const [descricao, setDescricao] = useState('');
+  const [valor, setValor] = useState('');
+  const [setor, setSetor] = useState(setorPadrao);
+  const [erro, setErro] = useState('');
+  const [carregando, setCarregando] = useState(false);
+  async function salvar() {
+    setErro('');
+    const v = Number(valor);
+    if (!descricao.trim() || !(v > 0)) { setErro(t(lang, 'consumoInvalido')); return; }
+    setCarregando(true);
+    try {
+      const r = await lancarConsumo(linha.reservaId, descricao.trim(), v, setor);
+      onFeito(r);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui lançar o consumo.');
+    } finally {
+      setCarregando(false);
+    }
+  }
+  return (
+    <div className="modal-fundo" onClick={onFechar}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <h3>{t(lang, 'lancarConsumo')} — {linha.hospede} · Quarto {linha.quarto}</h3>
+        <div className="campo">
+          <label>{t(lang, 'descricao')}</label>
+          <input value={descricao} onChange={(e) => setDescricao(e.target.value)} placeholder="Ex.: Massagem relaxante" />
+        </div>
+        <div className="campo-row">
+          <div className="campo">
+            <label>{t(lang, 'valor')}</label>
+            <input type="number" min={0} step={0.01} value={valor} onChange={(e) => setValor(e.target.value)} placeholder="0,00" />
+          </div>
+          <div className="campo">
+            <label>{t(lang, 'setor')}</label>
+            <select value={setor} onChange={(e) => setSetor(e.target.value)}>
+              <option value="Recepção">Recepção</option>
+              <option value="Spa">Spa</option>
+              <option value="Concierge">Concierge</option>
+            </select>
+          </div>
+        </div>
+        {erro && <p className="msg erro">{erro}</p>}
+        <div className="linha">
+          <button className="btn btn-gold" onClick={() => void salvar()} disabled={carregando}>{t(lang, 'lancarConsumo')}</button>
+          <button className="btn btn-outline" onClick={onFechar}>{t(lang, 'cancelar')}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- Realocar hóspede (lote 2, história 2): só quartos livres e limpos ----
+function RealocarModal({ lang, sessao, linha, onFechar, onFeito }: {
+  lang: Lang; sessao: Sessao; linha: PainelEquipeLinha;
+  onFechar: () => void; onFeito: (r: Reserva, isenta: boolean) => void;
+}) {
+  const [opcoes, setOpcoes] = useState<RealocacaoOpcao[] | null>(null);
+  const [novoQuarto, setNovoQuarto] = useState(0);
+  const [isentar, setIsentar] = useState(false);
+  const [motivo, setMotivo] = useState('');
+  const [erro, setErro] = useState('');
+  const [carregando, setCarregando] = useState(false);
+  const ehGG = sessao.cargo === 'Gerente Geral';
+  useEffect(() => {
+    realocacaoOpcoes(linha.reservaId)
+      .then((o) => { setOpcoes(o); if (o.length > 0) setNovoQuarto(o[0].numero); })
+      .catch((e) => setErro(e instanceof Error ? e.message : ''));
+  }, [linha.reservaId]);
+  async function confirmar() {
+    setErro('');
+    if (!novoQuarto) return;
+    setCarregando(true);
+    try {
+      const r = await realocarReserva(linha.reservaId, novoQuarto, isentar, isentar ? motivo : null);
+      onFeito(r, isentar);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui realocar.');
+    } finally {
+      setCarregando(false);
+    }
+  }
+  return (
+    <div className="modal-fundo" onClick={onFechar}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <h3>{t(lang, 'realocar')} — {linha.hospede} · Quarto {linha.quarto} → ?</h3>
+        {erro && <p className="msg erro">{erro}</p>}
+        {opcoes === null && !erro && <p className="muted">{t(lang, 'carregando')}</p>}
+        {opcoes && opcoes.length === 0 && <p className="muted">{t(lang, 'nenhumQuartoLivre')}</p>}
+        {opcoes && opcoes.length > 0 && (
+          <>
+            <div className="campo">
+              <label>{t(lang, 'novoQuarto')}</label>
+              <select value={novoQuarto} onChange={(e) => setNovoQuarto(+e.target.value)}>
+                {opcoes.map((o) => (
+                  <option key={o.numero} value={o.numero}>
+                    Quarto {o.numero} — {o.nome} · {o.capacidade} hóspedes · {BRL(o.diariaEfetiva ?? o.diaria)}/noite
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="muted">{t(lang, 'realocarAviso')}</p>
+            {ehGG && (
+              <>
+                <label className="check-list">
+                  <input type="checkbox" checked={isentar} onChange={(e) => setIsentar(e.target.checked)} />
+                  {t(lang, 'isentarDiferenca')}
+                </label>
+                {isentar && (
+                  <div className="campo">
+                    <label>{t(lang, 'motivo')}</label>
+                    <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: ar-condicionado quebrou" />
+                  </div>
+                )}
+              </>
+            )}
+            <div className="linha">
+              <button className="btn btn-gold" onClick={() => void confirmar()} disabled={carregando}>{t(lang, 'confirmarRealocacao')}</button>
+              <button className="btn btn-outline" onClick={onFechar}>{t(lang, 'cancelar')}</button>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

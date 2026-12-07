@@ -159,11 +159,27 @@ class ConsultaReservaTest {
                         .content("{\"checkin\":\"" + ci + "\",\"checkout\":\"" + novaCo + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conflito").value(false))
-                // 3 noites: 2340 + 234 = 2574; diferença 858 a pagar.
-                .andExpect(jsonPath("$.novoTotal").value(2574.00))
-                .andExpect(jsonPath("$.diferenca").value(858.00))
+                // Total esperado com a precificação por noite (sex/sáb × 1,2)
+                // + taxa de 10%; a diferença é o novo total menos o pago.
+                .andExpect(jsonPath("$.novoTotal").value(totalEsperado(780, ci, novaCo)))
+                .andExpect(jsonPath("$.diferenca").value(
+                        Math.round((totalEsperado(780, ci, novaCo) - totalEsperado(780, ci, co)) * 100.0) / 100.0))
                 .andExpect(jsonPath("$.reserva.checkout").value(novaCo.toString()))
-                .andExpect(jsonPath("$.reserva.diferencaPendente").value(858.00));
+                .andExpect(jsonPath("$.reserva.diferencaPendente").value(
+                        Math.round((totalEsperado(780, ci, novaCo) - totalEsperado(780, ci, co)) * 100.0) / 100.0));
+    }
+
+    /** Total esperado de uma estadia (regra do servidor: sex/sáb × 1,2,
+     *  + taxa de 10% sobre as diárias) — espelha a precificação para o
+     *  teste não depender do dia da semana em que roda. */
+    private static double totalEsperado(double diaria, LocalDate ci, LocalDate co) {
+        double total = 0;
+        for (LocalDate d = ci; d.isBefore(co); d = d.plusDays(1)) {
+            boolean fimDeSemana = d.getDayOfWeek() == java.time.DayOfWeek.FRIDAY
+                    || d.getDayOfWeek() == java.time.DayOfWeek.SATURDAY;
+            total += diaria * (fimDeSemana ? 1.2 : 1.0);
+        }
+        return Math.round(total * 1.1 * 100.0) / 100.0;
     }
 
     @Test

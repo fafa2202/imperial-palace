@@ -515,6 +515,25 @@ const pt: Dict = {
   prefsHospede: 'Preferências do hóspede', prefsVer: 'Ver preferências', prefsOcultar: 'Ocultar preferências',
   prefsSecBebidas: 'Bebidas', prefsSecComidas: 'Comidas', prefsSecQuarto: 'Quarto', prefsSecRotina: 'Rotina', prefsSecLazer: 'Lazer',
   prefsAlergia: 'Alergia', prefsSemPreferencias: 'Sem preferências informadas.',
+  // Lote 2 — consumo no fólio, realocação, precificação e cupons.
+  tarifaFimSemana: 'Fim de semana', cupom: 'Cupom promocional', aplicarCupom: 'Aplicar',
+  cupomAplicado: 'Cupom aplicado', cupomInvalido: 'Cupom inválido.', descontoCupom: 'Desconto do cupom',
+  pagarAgora: 'Pagar agora (PIX)', lancarConsumo: 'Lançar consumo', consumoLancado: 'Consumo lançado no fólio.',
+  consumoInvalido: 'Informe a descrição e um valor maior que zero.', descricao: 'Descrição', valor: 'Valor',
+  codigo: 'Código', motivo: 'Motivo', ativo: 'Ativo', sim: 'Sim', nao: 'Não',
+  fim: 'Fim', validade: 'Validade', usos: 'Usos',
+  realocar: 'Realocar', realocacaoFeita: 'Hóspede realocado.', diferencaIsenta: 'Diferença isenta.',
+  novoQuarto: 'Novo quarto', nenhumQuartoLivre: 'Nenhum quarto livre e limpo para esta reserva.',
+  realocarAviso: 'O quarto antigo vai para limpeza se o hóspede já fez check-in; senão, volta a ficar livre.',
+  isentarDiferenca: 'Isentar a diferença (cortesia/manutenção)', confirmarRealocacao: 'Confirmar realocação',
+  precificacao: 'Precificação dinâmica', fimSemanaAtivo: 'Tarifa de fim de semana ativa',
+  multiplicadorFimSemana: 'Multiplicador de fim de semana', temporadas: 'Temporadas',
+  nenhumaTemporada: 'Nenhuma temporada configurada.', nomeTemporada: 'Nome', multiplicador: 'Multiplicador',
+  adicionarTemporada: 'Adicionar temporada', salvarPrecificacao: 'Salvar precificação',
+  precificacaoSalva: 'Precificação salva.', cupons: 'Cupons promocionais', nenhumCupom: 'Nenhum cupom cadastrado.',
+  valorMinimo: 'Valor mínimo', validadeInicio: 'Válido de', validadeFim: 'Válido até', limiteUsos: 'Limite de usos',
+  criarCupom: 'Criar cupom', cupomCriado: 'Cupom criado.', removerCupom: 'Remover o cupom',
+  desativar: 'Desativar', ativar: 'Ativar', cupomPercentual: 'Percentual', cupomFixo: 'Fixo',
 };
 
 const en: Dict = {
@@ -1012,6 +1031,25 @@ const en: Dict = {
   prefsHospede: 'Guest preferences', prefsVer: 'View preferences', prefsOcultar: 'Hide preferences',
   prefsSecBebidas: 'Drinks', prefsSecComidas: 'Food', prefsSecQuarto: 'Room', prefsSecRotina: 'Routine', prefsSecLazer: 'Leisure',
   prefsAlergia: 'Allergy', prefsSemPreferencias: 'No preferences given.',
+  // Batch 2 — folio charges, relocation, dynamic pricing and coupons.
+  tarifaFimSemana: 'Weekend', cupom: 'Promo code', aplicarCupom: 'Apply',
+  cupomAplicado: 'Coupon applied', cupomInvalido: 'Invalid coupon.', descontoCupom: 'Coupon discount',
+  pagarAgora: 'Pay now (PIX)', lancarConsumo: 'Add charge', consumoLancado: 'Charge added to the folio.',
+  consumoInvalido: 'Enter a description and an amount greater than zero.', descricao: 'Description', valor: 'Amount',
+  codigo: 'Code', motivo: 'Reason', ativo: 'Active', sim: 'Yes', nao: 'No',
+  fim: 'End', validade: 'Validity', usos: 'Uses',
+  realocar: 'Move', realocacaoFeita: 'Guest moved.', diferencaIsenta: 'Difference waived.',
+  novoQuarto: 'New room', nenhumQuartoLivre: 'No clean, available room for this reservation.',
+  realocarAviso: 'The old room goes to cleaning if the guest already checked in; otherwise it becomes available again.',
+  isentarDiferenca: 'Waive the difference (courtesy/maintenance)', confirmarRealocacao: 'Confirm move',
+  precificacao: 'Dynamic pricing', fimSemanaAtivo: 'Weekend rate active',
+  multiplicadorFimSemana: 'Weekend multiplier', temporadas: 'Seasons',
+  nenhumaTemporada: 'No season configured.', nomeTemporada: 'Name', multiplicador: 'Multiplier',
+  adicionarTemporada: 'Add season', salvarPrecificacao: 'Save pricing',
+  precificacaoSalva: 'Pricing saved.', cupons: 'Promo coupons', nenhumCupom: 'No coupons yet.',
+  valorMinimo: 'Minimum amount', validadeInicio: 'Valid from', validadeFim: 'Valid until', limiteUsos: 'Use limit',
+  criarCupom: 'Create coupon', cupomCriado: 'Coupon created.', removerCupom: 'Remove coupon',
+  desativar: 'Deactivate', ativar: 'Activate', cupomPercentual: 'Percentage', cupomFixo: 'Fixed',
 };
 
 const es: Dict = {
@@ -1510,6 +1548,25 @@ const es: Dict = {
   prefsSecBebidas: 'Bebidas', prefsSecComidas: 'Comidas', prefsSecQuarto: 'Habitación', prefsSecRotina: 'Rutina', prefsSecLazer: 'Ocio',
   prefsAlergia: 'Alergia', prefsSemPreferencias: 'Sin preferencias informadas.',
 
+  // Lote 2 — consumos en la cuenta, traslado, precios dinámicos y cupones.
+  tarifaFimSemana: 'Fin de semana', cupom: 'Cupón promocional', aplicarCupom: 'Aplicar',
+  cupomAplicado: 'Cupón aplicado', cupomInvalido: 'Cupón inválido.', descontoCupom: 'Descuento del cupón',
+  pagarAgora: 'Pagar ahora (PIX)', lancarConsumo: 'Cargar consumo', consumoLancado: 'Consumo cargado en la cuenta.',
+  consumoInvalido: 'Informe la descripción y un valor mayor que cero.', descricao: 'Descripción', valor: 'Valor',
+  codigo: 'Código', motivo: 'Motivo', ativo: 'Activo', sim: 'Sí', nao: 'No',
+  fim: 'Fin', validade: 'Validez', usos: 'Usos',
+  realocar: 'Trasladar', realocacaoFeita: 'Huésped trasladado.', diferencaIsenta: 'Diferencia exenta.',
+  novoQuarto: 'Nueva habitación', nenhumQuartoLivre: 'Ninguna habitación libre y limpia para esta reserva.',
+  realocarAviso: 'La habitación anterior pasa a limpieza si el huésped ya hizo check-in; si no, vuelve a estar libre.',
+  isentarDiferenca: 'Eximir la diferencia (cortesía/mantenimiento)', confirmarRealocacao: 'Confirmar traslado',
+  precificacao: 'Precios dinámicos', fimSemanaAtivo: 'Tarifa de fin de semana activa',
+  multiplicadorFimSemana: 'Multiplicador de fin de semana', temporadas: 'Temporadas',
+  nenhumaTemporada: 'Ninguna temporada configurada.', nomeTemporada: 'Nombre', multiplicador: 'Multiplicador',
+  adicionarTemporada: 'Agregar temporada', salvarPrecificacao: 'Guardar precios',
+  precificacaoSalva: 'Precios guardados.', cupons: 'Cupones promocionales', nenhumCupom: 'Ningún cupón registrado.',
+  valorMinimo: 'Valor mínimo', validadeInicio: 'Válido desde', validadeFim: 'Válido hasta', limiteUsos: 'Límite de usos',
+  criarCupom: 'Crear cupón', cupomCriado: 'Cupón creado.', removerCupom: 'Eliminar el cupón',
+  desativar: 'Desactivar', ativar: 'Activar', cupomPercentual: 'Porcentual', cupomFixo: 'Fijo',
 };
 
 const fr: Dict = {
@@ -2008,6 +2065,25 @@ const fr: Dict = {
   prefsSecBebidas: 'Boissons', prefsSecComidas: 'Repas', prefsSecQuarto: 'Chambre', prefsSecRotina: 'Routine', prefsSecLazer: 'Loisirs',
   prefsAlergia: 'Allergie', prefsSemPreferencias: 'Aucune préférence indiquée.',
 
+  // Lot 2 — consommations sur la note, déplacement, tarifs dynamiques et coupons.
+  tarifaFimSemana: 'Week-end', cupom: 'Code promo', aplicarCupom: 'Appliquer',
+  cupomAplicado: 'Coupon appliqué', cupomInvalido: 'Coupon invalide.', descontoCupom: 'Remise du coupon',
+  pagarAgora: 'Payer maintenant (PIX)', lancarConsumo: 'Ajouter une consommation', consumoLancado: 'Consommation ajoutée à la note.',
+  consumoInvalido: 'Indiquez une description et un montant supérieur à zéro.', descricao: 'Description', valor: 'Montant',
+  codigo: 'Code', motivo: 'Motif', ativo: 'Actif', sim: 'Oui', nao: 'Non',
+  fim: 'Fin', validade: 'Validité', usos: 'Utilisations',
+  realocar: 'Déplacer', realocacaoFeita: 'Client déplacé.', diferencaIsenta: 'Différence exonérée.',
+  novoQuarto: 'Nouvelle chambre', nenhumQuartoLivre: 'Aucune chambre libre et propre pour cette réservation.',
+  realocarAviso: 'L’ancienne chambre part au nettoyage si le client a déjà fait son check-in ; sinon, elle redevient disponible.',
+  isentarDiferenca: 'Exonérer la différence (courtoisie/maintenance)', confirmarRealocacao: 'Confirmer le déplacement',
+  precificacao: 'Tarification dynamique', fimSemanaAtivo: 'Tarif week-end actif',
+  multiplicadorFimSemana: 'Multiplicateur week-end', temporadas: 'Saisons',
+  nenhumaTemporada: 'Aucune saison configurée.', nomeTemporada: 'Nom', multiplicador: 'Multiplicateur',
+  adicionarTemporada: 'Ajouter une saison', salvarPrecificacao: 'Enregistrer les tarifs',
+  precificacaoSalva: 'Tarifs enregistrés.', cupons: 'Coupons promotionnels', nenhumCupom: 'Aucun coupon enregistré.',
+  valorMinimo: 'Montant minimum', validadeInicio: 'Valable du', validadeFim: 'Valable jusqu’au', limiteUsos: 'Limite d’utilisations',
+  criarCupom: 'Créer un coupon', cupomCriado: 'Coupon créé.', removerCupom: 'Supprimer le coupon',
+  desativar: 'Désactiver', ativar: 'Activer', cupomPercentual: 'Pourcentage', cupomFixo: 'Fixe',
 };
 
 const de: Dict = {
@@ -2506,6 +2582,25 @@ const de: Dict = {
   prefsSecBebidas: 'Getränke', prefsSecComidas: 'Essen', prefsSecQuarto: 'Zimmer', prefsSecRotina: 'Routine', prefsSecLazer: 'Freizeit',
   prefsAlergia: 'Allergie', prefsSemPreferencias: 'Keine Vorlieben angegeben.',
 
+  // Los 2 — Verbrauch auf der Rechnung, Umzug, dynamische Preise und Gutscheine.
+  tarifaFimSemana: 'Wochenende', cupom: 'Gutscheincode', aplicarCupom: 'Einlösen',
+  cupomAplicado: 'Gutschein eingelöst', cupomInvalido: 'Ungültiger Gutschein.', descontoCupom: 'Gutscheinrabatt',
+  pagarAgora: 'Jetzt zahlen (PIX)', lancarConsumo: 'Verbrauch buchen', consumoLancado: 'Verbrauch auf die Rechnung gebucht.',
+  consumoInvalido: 'Bitte Beschreibung und einen Betrag über null angeben.', descricao: 'Beschreibung', valor: 'Betrag',
+  codigo: 'Code', motivo: 'Grund', ativo: 'Aktiv', sim: 'Ja', nao: 'Nein',
+  fim: 'Ende', validade: 'Gültigkeit', usos: 'Verwendungen',
+  realocar: 'Umziehen', realocacaoFeita: 'Gast umgezogen.', diferencaIsenta: 'Differenz erlassen.',
+  novoQuarto: 'Neues Zimmer', nenhumQuartoLivre: 'Kein freies und sauberes Zimmer für diese Reservierung.',
+  realocarAviso: 'Das alte Zimmer geht in die Reinigung, wenn der Gast bereits eingecheckt hat; sonst wird es wieder frei.',
+  isentarDiferenca: 'Differenz erlassen (Kulanz/Wartung)', confirmarRealocacao: 'Umzug bestätigen',
+  precificacao: 'Dynamische Preise', fimSemanaAtivo: 'Wochenendtarif aktiv',
+  multiplicadorFimSemana: 'Wochenend-Multiplikator', temporadas: 'Saisons',
+  nenhumaTemporada: 'Keine Saison eingerichtet.', nomeTemporada: 'Name', multiplicador: 'Multiplikator',
+  adicionarTemporada: 'Saison hinzufügen', salvarPrecificacao: 'Preise speichern',
+  precificacaoSalva: 'Preise gespeichert.', cupons: 'Gutscheine', nenhumCupom: 'Keine Gutscheine vorhanden.',
+  valorMinimo: 'Mindestbetrag', validadeInicio: 'Gültig ab', validadeFim: 'Gültig bis', limiteUsos: 'Nutzungslimit',
+  criarCupom: 'Gutschein erstellen', cupomCriado: 'Gutschein erstellt.', removerCupom: 'Gutschein entfernen',
+  desativar: 'Deaktivieren', ativar: 'Aktivieren', cupomPercentual: 'Prozentual', cupomFixo: 'Festbetrag',
 };
 
 export const DICTS: Record<Lang, Dict> = { pt, en, es, fr, de };

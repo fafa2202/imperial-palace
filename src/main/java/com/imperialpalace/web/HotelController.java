@@ -7,10 +7,12 @@ import com.imperialpalace.auth.Usuario;
 import com.imperialpalace.model.Alerta;
 import com.imperialpalace.model.CartaoSalvo;
 import com.imperialpalace.model.Conta;
+import com.imperialpalace.model.Cupom;
 import com.imperialpalace.model.Plano;
 import com.imperialpalace.model.PoliticaCancelamento;
 import com.imperialpalace.model.Quarto;
 import com.imperialpalace.model.Reserva;
+import com.imperialpalace.model.Temporada;
 import com.imperialpalace.payment.PaymentProvider;
 import com.imperialpalace.service.CpfValidator;
 import com.imperialpalace.service.HotelService;
@@ -464,7 +466,8 @@ public class HotelController {
                                   String plano, Long pontosUsados,
                                   String documento, String documentoTipo,
                                   Integer hospedes, Boolean adicionalSpa,
-                                  Boolean adicionalTransfer, Boolean adicionalCafe) {}
+                                  Boolean adicionalTransfer, Boolean adicionalCafe,
+                                  String cupomCodigo) {}
 
     /** Disponibilidade de verdade para um período (a assistente usa para
      *  conferir antes de pedir o resto; a criação da reserva confirma). */
@@ -477,6 +480,35 @@ public class HotelController {
         return ResponseEntity.ok(Map.of(
                 "quarto", d.quarto(), "disponivel", d.disponivel(),
                 "quartoSugerido", d.quartoSugerido()));
+    }
+
+    /** Preço de cada noite de uma estadia (lote 2, história 3): público —
+     *  a revisão mostra o detalhamento antes de fechar a reserva. */
+    @GetMapping("/reservas/preco-noites")
+    public List<Map<String, Object>> precoNoites(@RequestParam int quarto,
+                                                 @RequestParam LocalDate checkin,
+                                                 @RequestParam LocalDate checkout) {
+        return hotel.precosNoite(quarto, checkin, checkout);
+    }
+
+    /** Validação de cupom para a revisão da reserva (lote 2, história 3):
+     *  público — devolve se vale, o desconto e a mensagem de erro. */
+    @GetMapping("/cupons/validar")
+    public Map<String, Object> validarCupom(@RequestParam String codigo,
+                                            @RequestParam int quarto,
+                                            @RequestParam LocalDate checkin,
+                                            @RequestParam LocalDate checkout,
+                                            @RequestParam(required = false) String plano) {
+        HotelService.ValidacaoCupom v = hotel.validarCupomParaReserva(codigo, quarto, checkin, checkout, plano);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("valido", v.valido());
+        out.put("codigo", v.codigo());
+        out.put("tipo", v.tipo());
+        out.put("valor", v.valor());
+        out.put("desconto", v.desconto());
+        out.put("subtotal", v.subtotal());
+        out.put("mensagem", v.mensagem());
+        return out;
     }
 
     // ---- assistente: ocupação, próxima data livre, papéis da equipe --------
@@ -557,7 +589,8 @@ public class HotelController {
                     req.hospedes() == null ? 2 : req.hospedes(),
                     Boolean.TRUE.equals(req.adicionalSpa()),
                     Boolean.TRUE.equals(req.adicionalTransfer()),
-                    Boolean.TRUE.equals(req.adicionalCafe()));
+                    Boolean.TRUE.equals(req.adicionalCafe()),
+                    req.cupomCodigo());
             // Documento informado na conversa com a assistente (ou em outro
             // canal): fica guardado na reserva para o check-in online já
             // vir preenchido. Validado como no check-in.
@@ -697,6 +730,29 @@ public class HotelController {
                                           @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirEquipe(token);
         return ResponseEntity.ok(reservaView(hotel.marcarNoShow(id, u.cargo(), u.setor(), u.usuario())));
+    }
+
+    public record RealocarReq(Integer novoQuarto, Boolean isentarDiferenca, String motivo) {}
+
+    /** Upgrade / realocação de quarto (lote 2, história 2): só a Recepção
+     *  (e o Gerente Geral). A isenção da diferença é só do Gerente Geral. */
+    @PostMapping("/reservas/{id}/realocar")
+    public ResponseEntity<?> realocar(@PathVariable String id,
+                                      @RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                      @RequestBody RealocarReq req) {
+        Usuario u = exigirEquipe(token);
+        Reserva r = hotel.realocarReserva(id, req.novoQuarto() == null ? 0 : req.novoQuarto(),
+                Boolean.TRUE.equals(req.isentarDiferenca()), req.motivo(),
+                u.cargo(), u.setor(), u.usuario());
+        return ResponseEntity.ok(reservaView(r));
+    }
+
+    /** Quartos livres e limpos que comportam a reserva (para a realocação). */
+    @GetMapping("/reservas/{id}/realocacao-opcoes")
+    public List<Map<String, Object>> realocacaoOpcoes(@PathVariable String id,
+                                                      @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirEquipe(token);
+        return hotel.realocacaoOpcoes(id, u.cargo(), u.setor());
     }
 
     public record PagamentoCartaoReq(String numeroCartao, int parcelas, Boolean salvarCartao, Long cartaoSalvoId,
@@ -904,15 +960,17 @@ public class HotelController {
         return extrato(id, token);
     }
 
-    public record ConsumoReq(String descricao, BigDecimal valor) {}
+    public record ConsumoReq(String descricao, BigDecimal valor, String setor) {}
 
+    /** Lançamento de consumo no fólio (lote 2, história 1): só a equipe
+     *  (Recepção, Spa, Concierge) e só em reserva hospedada. */
     @PostMapping("/hospede/{id}/consumo")
     public Map<String, Object> lancarConsumo(@PathVariable String id,
                                              @RequestHeader(value = "X-Auth-Token", required = false) String token,
                                              @RequestBody ConsumoReq req) {
-        Usuario u = exigirLogin(token);
-        exigirReservaDonoOuEquipe(id, u);
-        return reservaView(hotel.lancarConsumo(id, req.descricao(), req.valor()));
+        Usuario u = exigirEquipe(token);
+        return reservaView(hotel.lancarConsumo(id, req.descricao(), req.valor(), req.setor(),
+                u.cargo(), u.setor(), u.usuario()));
     }
 
     public record PedidoReq(String item, int quantidade) {}
@@ -985,6 +1043,7 @@ public class HotelController {
             linha.put("status", r.getStatus().name());
             linha.put("pago", r.isPago());
             linha.put("checkinFeito", r.isCheckinFeito());
+            linha.put("checkinRecepcaoFeito", r.isCheckinRecepcaoFeito());
             if (comValores) {
                 linha.put("total", r.totalGeral());
                 linha.put("pagoCom", r.getPagoCom() == null ? "" : r.getPagoCom());
@@ -1236,6 +1295,112 @@ public class HotelController {
                 "percentualMulta", p.getPercentualMulta()));
     }
 
+    // ---- precificação dinâmica e cupons (lote 2, história 3) ----
+
+    /** Precificação vigente (fim de semana + temporadas): leitura para
+     *  quem vê o gerencial; a escrita é só do Gerente Geral. */
+    @GetMapping("/admin/precificacao")
+    public Map<String, Object> precificacao(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLogin(token);
+        if (!AuthService.podeVerGerencial(u.cargo())) {
+            throw new AcessoNegadoException(
+                    "Só o Gerente Geral e o Proprietário veem a precificação.");
+        }
+        return hotel.precificacao();
+    }
+
+    public record TemporadaReq(String nome, LocalDate inicio, LocalDate fim, BigDecimal multiplicador) {}
+    public record PrecificacaoReq(Boolean fimSemanaAtivo, BigDecimal multiplicadorFimSemana,
+                                  List<TemporadaReq> temporadas) {}
+
+    /** Salva a precificação — só o Gerente Geral (as temporadas enviadas
+     *  substituem as vigentes por inteiro). */
+    @PutMapping("/admin/precificacao")
+    public Map<String, Object> salvarPrecificacao(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @RequestBody PrecificacaoReq req) {
+        Usuario u = exigirLogin(token);
+        List<Temporada> temps = req.temporadas() == null ? List.of() : req.temporadas().stream().map(t -> {
+            Temporada tp = new Temporada();
+            tp.setNome(t.nome());
+            tp.setInicio(t.inicio());
+            tp.setFim(t.fim());
+            tp.setMultiplicador(t.multiplicador());
+            return tp;
+        }).toList();
+        return hotel.salvarPrecificacao(u.cargo(), u.usuario(),
+                req.fimSemanaAtivo() == null || req.fimSemanaAtivo(),
+                req.multiplicadorFimSemana() == null ? new BigDecimal("1.20") : req.multiplicadorFimSemana(),
+                temps);
+    }
+
+    /** Cupons promocionais — CRUD só do Gerente Geral. */
+    @GetMapping("/admin/cupons")
+    public List<Map<String, Object>> listarCupons(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        Usuario u = exigirLogin(token);
+        return hotel.listarCupons(u.cargo()).stream().map(this::cupomView).toList();
+    }
+
+    public record CupomReq(String codigo, String tipo, BigDecimal valor,
+                           LocalDate validadeInicio, LocalDate validadeFim,
+                           Integer limiteUsos, BigDecimal valorMinimo, Boolean ativo) {}
+
+    @PostMapping("/admin/cupons")
+    public ResponseEntity<?> criarCupom(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @RequestBody CupomReq req) {
+        Usuario u = exigirLogin(token);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(cupomView(hotel.criarCupom(u.cargo(), u.usuario(), cupomDe(req))));
+    }
+
+    @PutMapping("/admin/cupons/{id}")
+    public Map<String, Object> atualizarCupom(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @PathVariable long id, @RequestBody CupomReq req) {
+        Usuario u = exigirLogin(token);
+        return cupomView(hotel.atualizarCupom(u.cargo(), u.usuario(), id, cupomDe(req)));
+    }
+
+    @DeleteMapping("/admin/cupons/{id}")
+    public Map<String, String> removerCupom(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @PathVariable long id) {
+        Usuario u = exigirLogin(token);
+        hotel.removerCupom(u.cargo(), u.usuario(), id);
+        return Map.of("status", "ok");
+    }
+
+    private Cupom cupomDe(CupomReq req) {
+        Cupom c = new Cupom();
+        c.setCodigo(req.codigo());
+        c.setTipo(req.tipo() == null ? "PERCENTUAL" : req.tipo());
+        c.setValor(req.valor());
+        c.setValidadeInicio(req.validadeInicio());
+        c.setValidadeFim(req.validadeFim());
+        c.setLimiteUsos(req.limiteUsos());
+        c.setValorMinimo(req.valorMinimo());
+        c.setAtivo(req.ativo() == null || req.ativo());
+        return c;
+    }
+
+    private Map<String, Object> cupomView(Cupom c) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", c.getId());
+        view.put("codigo", c.getCodigo());
+        view.put("tipo", c.getTipo());
+        view.put("valor", c.getValor());
+        view.put("validadeInicio", c.getValidadeInicio() == null ? "" : c.getValidadeInicio().toString());
+        view.put("validadeFim", c.getValidadeFim() == null ? "" : c.getValidadeFim().toString());
+        view.put("limiteUsos", c.getLimiteUsos());
+        view.put("valorMinimo", c.getValorMinimo());
+        view.put("ativo", c.isAtivo());
+        view.put("usos", c.getUsos());
+        return view;
+    }
+
     @GetMapping("/admin/usuarios")
     public ResponseEntity<?> listarUsuarios(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
         exigirLideranca(token);
@@ -1301,6 +1466,9 @@ public class HotelController {
         view.put("diarias", r.diarias());
         view.put("diaria", r.getDiaria());
         view.put("totalDiarias", r.totalDiarias());
+        view.put("precosNoite", r.precosNoiteView());
+        view.put("descontoCupom", r.getDescontoCupom());
+        view.put("cupomCodigo", r.getCupomCodigo() == null ? "" : r.getCupomCodigo());
         view.put("hospedes", r.getHospedes());
         view.put("adicionais", r.adicionais());
         view.put("totalAdicionais", r.totalAdicionais());
@@ -1337,6 +1505,7 @@ public class HotelController {
         view.put("pagoCom", r.getPagoCom() == null ? "" : r.getPagoCom());
         view.put("motivoBloqueio", r.getMotivoBloqueio() == null ? "" : r.getMotivoBloqueio());
         view.put("checkinFeito", r.isCheckinFeito());
+        view.put("checkinRecepcaoFeito", r.isCheckinRecepcaoFeito());
         view.put("documento", r.getDocumento() == null ? "" : r.getDocumento());
         view.put("documentoTipo", r.getDocumentoTipo() == null ? "" : r.getDocumentoTipo());
         view.put("checkoutFeito", r.isCheckoutFeito());
@@ -1356,6 +1525,9 @@ public class HotelController {
         view.put("hospede", r.getHospedeNome());
         view.put("quarto", r.getQuartoNumero());
         view.put("totalDiarias", r.totalDiarias());
+        view.put("precosNoite", r.precosNoiteView());
+        view.put("descontoCupom", r.getDescontoCupom());
+        view.put("cupomCodigo", r.getCupomCodigo() == null ? "" : r.getCupomCodigo());
         view.put("hospedes", r.getHospedes());
         view.put("adicionais", r.adicionais());
         view.put("totalAdicionais", r.totalAdicionais());
@@ -1367,12 +1539,17 @@ public class HotelController {
         view.put("totalAPagar", r.totalAPagar());
         view.put("valorPago", r.getValorPago());
         view.put("saldoRestante", r.saldoRestante());
-        view.put("consumos", r.getConsumos().stream().map(c -> Map.of(
-                "descricao", c.getDescricao(),
-                "precoUnitario", c.getPrecoUnitario(),
-                "quantidade", c.getQuantidade(),
-                "valor", c.valor(),
-                "quando", c.getQuando() == null ? "" : c.getQuando().toString())).toList());
+        view.put("consumos", r.getConsumos().stream().map(c -> {
+            Map<String, Object> linha = new LinkedHashMap<>();
+            linha.put("descricao", c.getDescricao());
+            linha.put("precoUnitario", c.getPrecoUnitario());
+            linha.put("quantidade", c.getQuantidade());
+            linha.put("valor", c.valor());
+            linha.put("quando", c.getQuando() == null ? "" : c.getQuando().toString());
+            linha.put("setor", c.getSetor() == null ? "" : c.getSetor());
+            linha.put("responsavel", c.getResponsavel() == null ? "" : c.getResponsavel());
+            return linha;
+        }).toList());
         view.put("totalConsumos", r.totalConsumos());
         view.put("totalGeral", r.totalGeral());
         view.put("status", r.getStatus().name());

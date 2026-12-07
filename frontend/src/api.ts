@@ -76,6 +76,18 @@ export interface Consumo {
   quantidade: number;
   valor: number;
   quando: string;
+  /** Setor que lançou (Recepção, Spa ou Concierge) — lote 2, história 1. */
+  setor?: string;
+  /** Quem lançou (cargo + conta) — lote 2, história 1. */
+  responsavel?: string;
+}
+
+/** Preço de uma noite da estadia (lote 2, história 3). */
+export interface PrecoNoite {
+  data: string;
+  valor: number;
+  fimDeSemana?: boolean;
+  temporada?: string | null;
 }
 
 /** Adicional da reserva (história 2): preço calculado no servidor. */
@@ -98,6 +110,11 @@ export interface Reserva {
   diarias: number;
   diaria: number;
   totalDiarias: number;
+  /** Detalhamento do preço de cada noite (lote 2, história 3). */
+  precosNoite?: PrecoNoite[];
+  /** Desconto do cupom aplicado (lote 2, história 3). */
+  descontoCupom?: number;
+  cupomCodigo?: string;
   hospedes: number;
   adicionais: Adicional[];
   totalAdicionais: number;
@@ -158,6 +175,11 @@ export interface Extrato {
   hospede: string;
   quarto: number;
   totalDiarias: number;
+  /** Detalhamento do preço de cada noite (lote 2, história 3). */
+  precosNoite?: PrecoNoite[];
+  /** Desconto do cupom aplicado (lote 2, história 3). */
+  descontoCupom?: number;
+  cupomCodigo?: string;
   hospedes: number;
   adicionais: Adicional[];
   totalAdicionais: number;
@@ -437,10 +459,10 @@ export interface AdicionaisReserva {
   adicionalTransfer?: boolean;
   adicionalCafe?: boolean;
 }
-export const criarReserva = (quartoNumero: number, hospedeNome: string, checkin: string, checkout: string, plano?: string | null, pontosUsados?: number, documento?: string | null, documentoTipo?: string | null, adicionais?: AdicionaisReserva) =>
+export const criarReserva = (quartoNumero: number, hospedeNome: string, checkin: string, checkout: string, plano?: string | null, pontosUsados?: number, documento?: string | null, documentoTipo?: string | null, adicionais?: AdicionaisReserva, cupomCodigo?: string | null) =>
   api<Reserva>('/api/reservas', {
     method: 'POST',
-    body: JSON.stringify({ quartoNumero, hospedeNome, checkin, checkout, plano: plano || null, pontosUsados: pontosUsados || 0, documento: documento || null, documentoTipo: documentoTipo || null, hospedes: adicionais?.hospedes ?? 2, adicionalSpa: !!adicionais?.adicionalSpa, adicionalTransfer: !!adicionais?.adicionalTransfer, adicionalCafe: !!adicionais?.adicionalCafe }),
+    body: JSON.stringify({ quartoNumero, hospedeNome, checkin, checkout, plano: plano || null, pontosUsados: pontosUsados || 0, documento: documento || null, documentoTipo: documentoTipo || null, hospedes: adicionais?.hospedes ?? 2, adicionalSpa: !!adicionais?.adicionalSpa, adicionalTransfer: !!adicionais?.adicionalTransfer, adicionalCafe: !!adicionais?.adicionalCafe, cupomCodigo: cupomCodigo || null }),
   });
 export const buscarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}`);
 export const cancelarReserva = (id: string) => api<Reserva>(`/api/reservas/${id}/cancelar`, { method: 'POST', body: '{}' });
@@ -558,13 +580,84 @@ export const pedirNoQuarto = (id: string, item: string, quantidade: number) =>
   api<Reserva>(`/api/reservas/${id}/pedido`, { method: 'POST', body: JSON.stringify({ item, quantidade }) });
 export const removerConsumo = (id: string, item: string) =>
   api<Reserva>(`/api/reservas/${id}/consumo-remover`, { method: 'POST', body: JSON.stringify({ item }) });
-export const lancarConsumo = (id: string, descricao: string, valor: number) =>
-  api<Reserva>(`/api/hospede/${id}/consumo`, { method: 'POST', body: JSON.stringify({ descricao, valor }) });
+export const lancarConsumo = (id: string, descricao: string, valor: number, setor?: string | null) =>
+  api<Reserva>(`/api/hospede/${id}/consumo`, { method: 'POST', body: JSON.stringify({ descricao, valor, setor: setor || null }) });
 export const ficarMaisDias = (id: string, dias: number, aceitarTrocaPara?: number | null) =>
   api<{ conflito: boolean; mensagem: string; quartoSugerido: number | null; reserva: Reserva }>(
     `/api/hospede/${id}/ficar-mais-dias`,
     { method: 'POST', body: JSON.stringify({ dias, aceitarTrocaPara: aceitarTrocaPara ?? null }) },
   );
+
+// ---- precificação por noite e cupons (lote 2, história 3) ----
+/** Preço de cada noite de uma estadia (público — a revisão mostra antes de fechar). */
+export const precoNoites = (quartoNumero: number, checkin: string, checkout: string) =>
+  api<PrecoNoite[]>(`/api/reservas/preco-noites?quarto=${quartoNumero}&checkin=${checkin}&checkout=${checkout}`);
+export interface ValidacaoCupom {
+  valido: boolean;
+  codigo: string;
+  tipo: string;
+  valor: number;
+  desconto: number;
+  subtotal: number;
+  mensagem: string;
+}
+export const validarCupom = (codigo: string, quartoNumero: number, checkin: string, checkout: string, plano?: string | null) =>
+  api<ValidacaoCupom>(`/api/cupons/validar?codigo=${encodeURIComponent(codigo)}&quarto=${quartoNumero}&checkin=${checkin}&checkout=${checkout}${plano ? `&plano=${encodeURIComponent(plano)}` : ''}`);
+
+// ---- realocação de quarto (lote 2, história 2) ----
+export interface RealocacaoOpcao {
+  numero: number;
+  tipo: string;
+  nome: string;
+  capacidade: number;
+  diaria: number;
+  diariaEfetiva: number;
+}
+export const realocacaoOpcoes = (id: string) =>
+  api<RealocacaoOpcao[]>(`/api/reservas/${id}/realocacao-opcoes`);
+export const realocarReserva = (id: string, novoQuarto: number, isentarDiferenca?: boolean, motivo?: string | null) =>
+  api<Reserva>(`/api/reservas/${id}/realocar`, {
+    method: 'POST',
+    body: JSON.stringify({ novoQuarto, isentarDiferenca: !!isentarDiferenca, motivo: motivo || null }),
+  });
+
+// ---- precificação e cupons (só o Gerente Geral) ----
+export interface Temporada {
+  id?: number;
+  nome: string;
+  inicio: string;
+  fim: string;
+  multiplicador: number;
+}
+export interface Precificacao {
+  fimSemanaAtivo: boolean;
+  multiplicadorFimSemana: number;
+  temporadas: Temporada[];
+}
+export const getPrecificacao = () => api<Precificacao>('/api/admin/precificacao');
+export const salvarPrecificacao = (fimSemanaAtivo: boolean, multiplicadorFimSemana: number, temporadas: Temporada[]) =>
+  api<Precificacao>('/api/admin/precificacao', {
+    method: 'PUT',
+    body: JSON.stringify({ fimSemanaAtivo, multiplicadorFimSemana, temporadas }),
+  });
+export interface Cupom {
+  id?: number;
+  codigo: string;
+  tipo: 'PERCENTUAL' | 'FIXO';
+  valor: number;
+  validadeInicio: string;
+  validadeFim: string;
+  limiteUsos?: number | null;
+  valorMinimo: number;
+  ativo: boolean;
+  usos?: number;
+}
+export const listarCupons = () => api<Cupom[]>('/api/admin/cupons');
+export const criarCupom = (c: Cupom) =>
+  api<Cupom>('/api/admin/cupons', { method: 'POST', body: JSON.stringify(c) });
+export const atualizarCupom = (id: number, c: Cupom) =>
+  api<Cupom>(`/api/admin/cupons/${id}`, { method: 'PUT', body: JSON.stringify(c) });
+export const removerCupom = (id: number) => api(`/api/admin/cupons/${id}`, { method: 'DELETE' });
 
 // ---- equipe / admin ----
 /**

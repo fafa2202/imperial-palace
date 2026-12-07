@@ -63,19 +63,19 @@ class ClubeImperialTest {
     @Test
     void pontosCreditadosNoCheckinOnlineSobreValorPago() {
         Conta conta = novaConta("clube1@email.com", "Clube Um");
-        // 402 × 2 noites: 2 × 780 = 1.560 + taxa 156 = 1.716 pagos.
+        // 402 × 2 noites (qui 780 + sex 936 = 1.716) + taxa 171,60 = 1.887,60 pagos.
         Reserva reserva = reservaPaga(conta.getEmail(), 402, DIA, DIA.plusDays(2), null, 0);
-        assertEquals(new BigDecimal("1716.00"), reserva.totalAPagar());
+        assertEquals(new BigDecimal("1887.60"), reserva.totalAPagar());
 
         HotelService.CheckinResult resultado = hotel.checkinOnline(reserva.getId(),
                 "Hóspede Teste", "52998224725", "CPF", null, null, null, List.of(), "14h", null, true);
 
-        assertEquals(1716, resultado.pontosGanhos(), "1 ponto por R$ 1 do valor pago");
+        assertEquals(1888, resultado.pontosGanhos(), "1 ponto por R$ 1 do valor pago");
         Conta atualizada = contas.findById(conta.getEmail()).orElseThrow();
-        assertEquals(1716, atualizada.getPontos());
+        assertEquals(1888, atualizada.getPontos());
         assertEquals("Prata", com.imperialpalace.model.ClubeImperial.nivel(atualizada.getPontosVitalicios()),
-                "1.716 pontos na vida = Prata");
-        assertEquals(1716, reserva.getPontosCreditadosBase());
+                "1.888 pontos na vida = Prata");
+        assertEquals(1888, reserva.getPontosCreditadosBase());
     }
 
     @Test
@@ -132,12 +132,12 @@ class ClubeImperialTest {
         conta.setPontosVitalicios(1000); // Prata (×1,25)
         contas.save(conta);
 
-        // 402 × 2 noites Premium: 1.560 − 468 (30%) − 50 (1.000 pts) = 1.042 + taxa 104,20 = 1.146,20.
+        // 402 × 2 noites Premium (qui 780 + sex 936 = 1.716): 1.716 − 514,80 (30%) − 50 (1.000 pts) = 1.151,20 + taxa 115,12 = 1.266,32.
         Reserva reserva = hotel.criarReserva(402, "Hóspede Teste", DIA, DIA.plusDays(2),
                 conta.getEmail(), "PREMIUM", 1000);
-        assertEquals(new BigDecimal("468.00"), reserva.getDescontoPlano());
+        assertEquals(new BigDecimal("514.80"), reserva.getDescontoPlano());
         assertEquals(new BigDecimal("50.00"), reserva.getDescontoPontos());
-        assertEquals(new BigDecimal("1146.20"), reserva.totalAPagar());
+        assertEquals(new BigDecimal("1266.32"), reserva.totalAPagar());
 
         hotel.pagarCartao(reserva.getId(), "4111111111111111", 1);
         assertEquals(0, contas.findById(conta.getEmail()).orElseThrow().getPontos(),
@@ -145,7 +145,7 @@ class ClubeImperialTest {
 
         HotelService.CheckinResult resultado = hotel.checkinOnline(reserva.getId(),
                 "Hóspede Teste", "52998224725", "CPF", null, null, null, List.of(), "14h", null, true);
-        assertEquals(1433, resultado.pontosGanhos(), "1.146,20 × 1,25 (Prata) = 1.432,75 → 1.433");
+        assertEquals(1583, resultado.pontosGanhos(), "1.266,32 × 1,25 (Prata) = 1.582,90 → 1.583");
         assertTrue(hotel.clubeDe(conta.getEmail()).get("nivel").equals("Prata"));
     }
 
@@ -154,6 +154,6 @@ class ClubeImperialTest {
         Conta conta = novaConta("clube5@email.com", "Clube Cinco");
         Reserva reserva = hotel.criarReserva(402, "Hóspede Teste", DIA, DIA.plusDays(2),
                 conta.getEmail(), null, 0);
-        assertEquals(1716, hotel.previaPontos(reserva));
+        assertEquals(1888, hotel.previaPontos(reserva));
     }
 }

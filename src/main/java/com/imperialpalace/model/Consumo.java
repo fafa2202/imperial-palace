@@ -39,6 +39,13 @@ public class Consumo {
 
     private Instant quando;
 
+    /** Setor de origem do lançamento (Recepção, Spa ou Concierge) — vazio
+     *  nos consumos antigos e nos pedidos do hóspede (frigobar/room service). */
+    private String setor;
+
+    /** Quem lançou (cargo + usuário logado) — vazio nos consumos antigos. */
+    private String responsavel;
+
     public Consumo() {}
 
     public Consumo(String descricao, BigDecimal valor, Instant quando) {
@@ -72,6 +79,10 @@ public class Consumo {
     public BigDecimal getValor() { return valor(); }
     public Instant getQuando() { return quando; }
     public void setQuando(Instant quando) { this.quando = quando; }
+    public String getSetor() { return setor; }
+    public void setSetor(String setor) { this.setor = setor; }
+    public String getResponsavel() { return responsavel; }
+    public void setResponsavel(String responsavel) { this.responsavel = responsavel; }
 
     /** Acessores no estilo do modelo antigo. */
     public String descricao() { return descricao; }

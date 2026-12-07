@@ -512,6 +512,8 @@ function ExtratoTab({
               {c.descricao}
               <small>
                 {BRL(c.precoUnitario)} / un. × {c.quantidade}
+                {c.setor ? ` · ${c.setor}` : ''}
+                {c.responsavel ? ` · ${c.responsavel}` : ''}
               </small>
             </div>
             <span className="qty">
@@ -530,8 +532,15 @@ function ExtratoTab({
       <table className="tabela" style={{ marginTop: '.8rem' }}>
         <tbody>
           <tr><td>{t(lang, 'diarias')}</td><td>{BRL(extrato.totalDiarias)}</td></tr>
+          {(extrato.precosNoite ?? []).map((n) => (
+            <tr key={n.data}>
+              <td className="muted">↳ {new Date(`${n.data}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</td>
+              <td>{BRL(n.valor)}</td>
+            </tr>
+          ))}
           {extrato.descontoPlano > 0 && <tr><td>{t(lang, 'descontoPlano')}</td><td>− {BRL(extrato.descontoPlano)}</td></tr>}
           {extrato.descontoPontos > 0 && <tr><td>{t(lang, 'descontoPontos')}</td><td>− {BRL(extrato.descontoPontos)}</td></tr>}
+          {(extrato.descontoCupom ?? 0) > 0 && <tr><td>{t(lang, 'descontoCupom')} ({extrato.cupomCodigo})</td><td>− {BRL(extrato.descontoCupom)}</td></tr>}
           {(extrato.totalAdicionais ?? 0) > 0 && <tr><td>{t(lang, 'adicionais')}</td><td>{BRL(extrato.totalAdicionais)}</td></tr>}
           <tr><td>Consumos</td><td>{BRL(extrato.totalConsumos)}</td></tr>
           <tr><td>{t(lang, 'taxaServico')}</td><td>{BRL(extrato.taxaServico)}</td></tr>

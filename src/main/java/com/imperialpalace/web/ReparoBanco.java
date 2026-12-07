@@ -36,5 +36,22 @@ public class ReparoBanco implements CommandLineRunner {
         } catch (Exception e) {
             LOG.warn("ReparoBanco: conversão de reservas.status não aplicada ({}).", e.getMessage());
         }
+        // Lote 2: o ddl-auto=update do Hibernate não consegue adicionar
+        // colunas booleanas NOT NULL numa tabela que já tem linhas (as
+        // linhas antigas ficariam com NULL) — o mapa quebrava com
+        // "Column CHECKIN_RECEPCAO_FEITO not found". Com DEFAULT FALSE as
+        // linhas antigas nascem com false, que é o valor certo para elas.
+        try {
+            jdbc.execute("ALTER TABLE reservas ADD COLUMN IF NOT EXISTS checkin_recepcao_feito BOOLEAN DEFAULT FALSE NOT NULL");
+            LOG.info("ReparoBanco: coluna reservas.checkin_recepcao_feito garantida.");
+        } catch (Exception e) {
+            LOG.warn("ReparoBanco: coluna reservas.checkin_recepcao_feito não aplicada ({}).", e.getMessage());
+        }
+        try {
+            jdbc.execute("ALTER TABLE reservas ADD COLUMN IF NOT EXISTS cupom_uso_contabilizado BOOLEAN DEFAULT FALSE NOT NULL");
+            LOG.info("ReparoBanco: coluna reservas.cupom_uso_contabilizado garantida.");
+        } catch (Exception e) {
+            LOG.warn("ReparoBanco: coluna reservas.cupom_uso_contabilizado não aplicada ({}).", e.getMessage());
+        }
     }
 }

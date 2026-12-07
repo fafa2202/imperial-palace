@@ -109,6 +109,21 @@ public class AuthService {
         return "recepcao".equals(perfilEquipe(cargo, setor));
     }
 
+    /** Lançar consumo no fólio: Recepção, Spa e Concierge (e a direção). */
+    public static boolean podeLancarConsumo(String cargo, String setor) {
+        if (cargo == null) return false;
+        if ("Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)) return true;
+        String perfil = perfilEquipe(cargo, setor);
+        return "recepcao".equals(perfil) || "spa".equals(perfil) || "concierge".equals(perfil);
+    }
+
+    /** Realocação de quarto: só a Recepção (e a direção). */
+    public static boolean podeRealocar(String cargo, String setor) {
+        if (cargo == null) return false;
+        if ("Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)) return true;
+        return "recepcao".equals(perfilEquipe(cargo, setor));
+    }
+
     public static boolean podeMarcarLimpeza(String cargo) {
         return cargo != null && LIMPEZA_CARGOS.contains(cargo);
     }

@@ -182,7 +182,7 @@ class GerencialTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.gratuita").value(false))
                 .andExpect(jsonPath("$.multa").value(780.0))
-                .andExpect(jsonPath("$.valorLiquido").value(936.0));
+                .andExpect(jsonPath("$.valorLiquido").value(1279.2));
         mock.perform(get("/api/reservas/consultar/previsao-cancelamento?codigo=" + id + "&email=errado@exemplo.com"))
                 .andExpect(status().isNotFound());
     }

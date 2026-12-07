@@ -2,14 +2,18 @@ package com.imperialpalace.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.CascadeType;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Lob;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
@@ -107,6 +111,22 @@ public class Reserva {
     /** Desconto de pontos do Clube Imperial nas diárias (R$). */
     private BigDecimal descontoPontos = BigDecimal.ZERO;
 
+    /** Desconto do cupom promocional nas diárias (R$), após o desconto do plano. */
+    private BigDecimal descontoCupom = BigDecimal.ZERO;
+
+    /** Código do cupom aplicado (ex.: BEMVINDO10), vazio quando nenhum. */
+    private String cupomCodigo;
+
+    /** O uso do cupom já foi contabilizado no pagamento (só conta uma vez). */
+    private boolean cupomUsoContabilizado = false;
+
+    /** Preço travado de cada noite (diária base × fim de semana/temporada).
+     *  Vazio em reservas antigas — aí vale diária × noites (compatibilidade). */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "reserva_precos_noite", joinColumns = @JoinColumn(name = "reserva_id"))
+    @OrderBy("data")
+    private List<PrecoNoite> precosNoite = new ArrayList<>();
+
     /** Pontos usados para o desconto (múltiplo de 1.000). */
     private long pontosUsados = 0;
 
@@ -163,6 +183,12 @@ public class Reserva {
 
     // ---- check-in online ----
     private boolean checkinFeito = false;
+
+    /** Check-in registrado pela Recepção (sem o formulário online).
+     *  Não credita pontos do Clube Imperial nem libera a chave — isso
+     *  continua sendo do check-in online — mas a reserva passa a contar
+     *  como HOSPEDADA (consumos, realocação e chave continuam valendo). */
+    private boolean checkinRecepcaoFeito = false;
 
     private Instant checkinFeitoEm;
 
@@ -228,16 +254,43 @@ public class Reserva {
         return Math.max(1, java.time.temporal.ChronoUnit.DAYS.between(checkin, checkout));
     }
 
+    /** Total das diárias: soma dos preços travados por noite; reservas
+     *  antigas, sem detalhamento, usam diária × noites (compatibilidade). */
     public BigDecimal totalDiarias() {
+        if (precosNoite != null && !precosNoite.isEmpty()) {
+            return precosNoite.stream().map(PrecoNoite::getValor)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .setScale(2, RoundingMode.HALF_UP);
+        }
         return diaria.multiply(BigDecimal.valueOf(diarias()));
     }
 
-    /** Diárias depois dos descontos de plano e de pontos. */
+    /** Diárias depois dos descontos de plano, de pontos e de cupom. */
     public BigDecimal subtotalDiarias() {
         BigDecimal subtotal = totalDiarias()
                 .subtract(descontoPlano == null ? BigDecimal.ZERO : descontoPlano)
-                .subtract(descontoPontos == null ? BigDecimal.ZERO : descontoPontos);
+                .subtract(descontoPontos == null ? BigDecimal.ZERO : descontoPontos)
+                .subtract(descontoCupom == null ? BigDecimal.ZERO : descontoCupom);
         return subtotal.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** Detalhamento por noite, ordenado por data, para a revisão e o extrato. */
+    @JsonIgnore
+    public java.util.List<java.util.Map<String, Object>> precosNoiteView() {
+        java.util.List<java.util.Map<String, Object>> out = new ArrayList<>();
+        if (precosNoite == null) return out;
+        java.util.List<PrecoNoite> ordenadas = new ArrayList<>(precosNoite);
+        ordenadas.sort(java.util.Comparator.comparing(PrecoNoite::getData));
+        for (PrecoNoite p : ordenadas) {
+            out.add(java.util.Map.of("data", p.getData().toString(), "valor", p.getValor()));
+        }
+        return out;
+    }
+
+    /** Reserva hospedada: paga E com check-in feito (online ou na recepção). */
+    @JsonIgnore
+    public boolean isHospedada() {
+        return status == Status.PAGA && (checkinFeito || checkinRecepcaoFeito);
     }
 
     /** Taxa de serviço de 10% sobre as diárias com desconto. */
@@ -377,6 +430,14 @@ public class Reserva {
     public void setDescontoPlano(BigDecimal descontoPlano) { this.descontoPlano = descontoPlano; }
     public BigDecimal getDescontoPontos() { return descontoPontos; }
     public void setDescontoPontos(BigDecimal descontoPontos) { this.descontoPontos = descontoPontos; }
+    public BigDecimal getDescontoCupom() { return descontoCupom == null ? BigDecimal.ZERO : descontoCupom; }
+    public void setDescontoCupom(BigDecimal descontoCupom) { this.descontoCupom = descontoCupom; }
+    public String getCupomCodigo() { return cupomCodigo; }
+    public void setCupomCodigo(String cupomCodigo) { this.cupomCodigo = cupomCodigo; }
+    public boolean isCupomUsoContabilizado() { return cupomUsoContabilizado; }
+    public void setCupomUsoContabilizado(boolean cupomUsoContabilizado) { this.cupomUsoContabilizado = cupomUsoContabilizado; }
+    public List<PrecoNoite> getPrecosNoite() { return precosNoite; }
+    public void setPrecosNoite(List<PrecoNoite> precosNoite) { this.precosNoite = precosNoite; }
     public long getPontosUsados() { return pontosUsados; }
     public void setPontosUsados(long pontosUsados) { this.pontosUsados = pontosUsados; }
     public BigDecimal getValorPago() { return valorPago; }
@@ -409,6 +470,8 @@ public class Reserva {
     public void setPixDiferencaExpiraEm(Instant pixDiferencaExpiraEm) { this.pixDiferencaExpiraEm = pixDiferencaExpiraEm; }
     public boolean isCheckinFeito() { return checkinFeito; }
     public void setCheckinFeito(boolean checkinFeito) { this.checkinFeito = checkinFeito; }
+    public boolean isCheckinRecepcaoFeito() { return checkinRecepcaoFeito; }
+    public void setCheckinRecepcaoFeito(boolean checkinRecepcaoFeito) { this.checkinRecepcaoFeito = checkinRecepcaoFeito; }
     public Instant getCheckinFeitoEm() { return checkinFeitoEm; }
     public void setCheckinFeitoEm(Instant checkinFeitoEm) { this.checkinFeitoEm = checkinFeitoEm; }
     public String getDocumento() { return documento; }

@@ -3,8 +3,8 @@ import QRCode from 'qrcode';
 import {
   BRL, buscarReserva, cancelarReserva, checkinOnline, checkoutDigital, comprovanteQrTexto,
   consultarStatusPagamento, cpfValido, criarReserva, gerarPix, getClube, getExtrato, getInfo, hojeMais, listarCartoes, luhnValido,
-  pagarCartao, quitarSaldo, simularPixPago,
-  type CartaoSalvo, type Extrato, type QuartoMapa, type Reserva, type Sessao,
+  pagarCartao, precoNoites, quitarSaldo, simularPixPago, validarCupom,
+  type CartaoSalvo, type Extrato, type PrecoNoite, type QuartoMapa, type Reserva, type Sessao, type ValidacaoCupom,
 } from './api';
 import { Modal, Campo, Timer } from './components';
 import type { Lang } from './i18n';
@@ -46,6 +46,13 @@ export function BookingModal({
   const [addCafe, setAddCafe] = useState(false);
   const [pontosUsar, setPontosUsar] = useState(0);
   const [pontosDisp, setPontosDisp] = useState(0);
+  // Preço de cada noite + cupom (lote 2, história 3): a revisão mostra o
+  // detalhamento por noite e cada linha do total antes de fechar.
+  const [noitesPreco, setNoitesPreco] = useState<PrecoNoite[] | null>(null);
+  const [cupom, setCupom] = useState('');
+  const [cupomValidado, setCupomValidado] = useState<ValidacaoCupom | null>(null);
+  const [cupomMsg, setCupomMsg] = useState('');
+  const [cupomCarregando, setCupomCarregando] = useState(false);
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
   const [reserva, setReserva] = useState<Reserva | null>(reservaPronta ?? null);
@@ -57,17 +64,56 @@ export function BookingModal({
 
   const quarto = mapa.find((q) => q.numero === quartoSel);
 
-  // Totais da estadia (mesma conta do cartão de detalhe do mapa: diárias
-  // + 10% de taxa de serviço; desconto de plano/pontos é aplicado pelo
-  // servidor ao travar e aparece no pagamento). A taxa NÃO incide sobre
-  // os adicionais; o café é R$ 45 por pessoa, por diária.
+  // Totais da estadia (mesma conta do servidor: diárias por noite — sexta
+  // e sábado na tarifa de fim de semana — menos desconto do plano, dos
+  // pontos e do cupom; taxa de 10% só sobre esse subtotal; a taxa NÃO
+  // incide sobre os adicionais; o café é R$ 45 por pessoa, por diária).
   const noites = Math.max(1, Math.round((new Date(co).getTime() - new Date(ci).getTime()) / 86400000));
-  const totalDiarias = quarto ? quarto.diaria * noites : 0;
-  const taxa = totalDiarias * 0.1;
+  const totalDiarias = noitesPreco && noitesPreco.length === noites
+    ? noitesPreco.reduce((s, n) => s + n.valor, 0)
+    : quarto ? quarto.diaria * noites : 0;
+  const taxaPlano = sessao?.plano === 'PLUS' ? 0.2 : sessao?.plano === 'PREMIUM' ? 0.3 : sessao?.plano ? 0.1 : 0;
+  const descontoPlanoPrev = Math.round(totalDiarias * taxaPlano * 100) / 100;
+  const descontoPontosPrev = Math.floor(pontosUsar / 1000) * 50;
+  const descontoCupomPrev = cupomValidado?.desconto ?? 0;
+  const subtotalPrev = Math.max(0, totalDiarias - descontoPlanoPrev - descontoPontosPrev - descontoCupomPrev);
+  const taxa = Math.round(subtotalPrev * 0.1 * 100) / 100;
   const hosp = Math.min(Math.max(1, hospedes), quarto?.capacidade ?? hospedes);
   const valorCafe = addCafe ? 45 * hosp * noites : 0;
   const valorAdicionais = (addSpa ? 150 : 0) + (addTransfer ? 180 : 0) + valorCafe;
-  const total = totalDiarias + taxa + valorAdicionais;
+  const total = Math.round((subtotalPrev + taxa + valorAdicionais) * 100) / 100;
+
+  useEffect(() => {
+    setNoitesPreco(null);
+    if (!quartoSel || !ci || !co || co <= ci) return;
+    let vivo = true;
+    precoNoites(quartoSel, ci, co)
+      .then((ns) => { if (vivo) setNoitesPreco(ns); })
+      .catch(() => { if (vivo) setNoitesPreco(null); });
+    return () => { vivo = false; };
+  }, [quartoSel, ci, co]);
+
+  async function aplicarCupom() {
+    const codigo = cupom.trim();
+    if (!codigo) return;
+    setCupomMsg('');
+    setCupomCarregando(true);
+    try {
+      const v = await validarCupom(codigo, quartoSel, ci, co, sessao?.plano || null);
+      if (!v.valido) {
+        // Cupom expirado ou inexistente: erro sem alterar o valor.
+        setCupomValidado(null);
+        setCupomMsg(v.mensagem || t(lang, 'cupomInvalido'));
+        return;
+      }
+      setCupomValidado(v);
+    } catch (err) {
+      setCupomValidado(null);
+      setCupomMsg(err instanceof Error ? err.message : t(lang, 'cupomInvalido'));
+    } finally {
+      setCupomCarregando(false);
+    }
+  }
 
   function irParaMapa() {
     if (onAbrirMapa) onAbrirMapa();
@@ -89,6 +135,7 @@ export function BookingModal({
         pontosUsar > 0 ? pontosUsar : 0,
         null, null,
         { hospedes: hosp, adicionalSpa: addSpa, adicionalTransfer: addTransfer, adicionalCafe: addCafe },
+        cupomValidado ? cupomValidado.codigo : null,
       );
       setReserva(r);
       setEtapa('pagamento');
@@ -215,13 +262,45 @@ export function BookingModal({
         </div>
       </div>
       <div className="totais">
+        {noitesPreco && noitesPreco.length === noites ? (
+          <>
+            {noitesPreco.map((n) => (
+              <div key={n.data}>
+                <span>
+                  {new Date(`${n.data}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}
+                  {n.fimDeSemana ? ` · ${t(lang, 'tarifaFimSemana')}` : ''}
+                  {n.temporada ? ` · ${n.temporada}` : ''}
+                </span>
+                <b>{BRL(n.valor)}</b>
+              </div>
+            ))}
+          </>
+        ) : null}
         <div><span>{t(lang, 'diariaX').replace('{n}', String(noites)).replace('(s)', noites === 1 ? '' : 's')}</span><b>{BRL(totalDiarias)}</b></div>
+        {descontoPlanoPrev > 0 && <div><span>{t(lang, 'descontoPlano')}</span><b>− {BRL(descontoPlanoPrev)}</b></div>}
+        {descontoPontosPrev > 0 && <div><span>{t(lang, 'descontoPontos')}</span><b>− {BRL(descontoPontosPrev)}</b></div>}
+        {descontoCupomPrev > 0 && <div><span>{t(lang, 'descontoCupom')} ({cupomValidado?.codigo})</span><b>− {BRL(descontoCupomPrev)}</b></div>}
         <div><span>{t(lang, 'taxaServico')} (10%)</span><b>{BRL(taxa)}</b></div>
         {addSpa && <div><span>{t(lang, 'adicionalSpa')}</span><b>{BRL(150)}</b></div>}
         {addTransfer && <div><span>{t(lang, 'adicionalTransfer')}</span><b>{BRL(180)}</b></div>}
         {addCafe && <div><span>{t(lang, 'adicionalCafe')} × {hosp} {hosp === 1 ? t(lang, 'adulto') : t(lang, 'adultos')} × {noites} {noites === 1 ? 'noite' : 'noites'}</span><b>{BRL(valorCafe)}</b></div>}
         <div className="total"><span>{t(lang, 'totalEstadiaMapa')}</span><b>{BRL(total)}</b></div>
       </div>
+      <Campo label={t(lang, 'cupom')}>
+        <div style={{ display: 'flex', gap: '.5rem' }}>
+          <input
+            value={cupom}
+            onChange={(e) => { setCupom(e.target.value.toUpperCase()); setCupomValidado(null); setCupomMsg(''); }}
+            placeholder="Ex.: BEMVINDO10"
+            style={{ textTransform: 'uppercase', flex: 1 }}
+          />
+          <button className="btn btn-outline" type="button" onClick={aplicarCupom} disabled={cupomCarregando || !cupom.trim()}>
+            {t(lang, 'aplicarCupom')}
+          </button>
+        </div>
+        {cupomValidado && <p className="msg ok" style={{ margin: '.4rem 0 0' }}>{t(lang, 'cupomAplicado')} — {cupomValidado.codigo} (− {BRL(cupomValidado.desconto)})</p>}
+        {cupomMsg && <p className="msg erro" style={{ margin: '.4rem 0 0' }}>{cupomMsg}</p>}
+      </Campo>
       <p className="muted">
         Ao reservar, o quarto fica travado por <strong>15 minutos</strong> para você pagar —
         ninguém mais consegue reservá-lo nesse tempo.
@@ -694,8 +773,15 @@ export function PagamentoModal({
               ) : (
                 <>
                   <tr><td>{t(lang, 'diarias')} ({reserva.diarias} × {BRL(reserva.diaria)})</td><td>{BRL(reserva.totalDiarias)}</td></tr>
+                  {(reserva.precosNoite ?? []).map((n) => (
+                    <tr key={n.data}>
+                      <td className="muted">↳ {new Date(`${n.data}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</td>
+                      <td>{BRL(n.valor)}</td>
+                    </tr>
+                  ))}
                   {reserva.descontoPlano > 0 && <tr><td>{t(lang, 'descontoPlano')}</td><td>− {BRL(reserva.descontoPlano)}</td></tr>}
                   {reserva.descontoPontos > 0 && <tr><td>{t(lang, 'descontoPontos')}</td><td>− {BRL(reserva.descontoPontos)}</td></tr>}
+                  {(reserva.descontoCupom ?? 0) > 0 && <tr><td>{t(lang, 'descontoCupom')} ({reserva.cupomCodigo})</td><td>− {BRL(reserva.descontoCupom)}</td></tr>}
                   <tr><td>{t(lang, 'taxaServico')}</td><td>{BRL(reserva.taxaServico)}</td></tr>
                   {(reserva.adicionais ?? []).map((a) => (
                     <tr key={a.codigo}><td>{a.descricao}</td><td>{BRL(a.valor)}</td></tr>
