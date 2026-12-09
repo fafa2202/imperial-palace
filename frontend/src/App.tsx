@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BRL, CONFIG_PADRAO, aplicarAcessibilidade, ehHospede, getConta, getNotificacoes, getPresenca, guardarSessao,
   heartbeatPresenca, hojeMais, lerSessao, listarQuartos,
-  logout, mapaQuartos, marcarNotificacoesLidas, trocarPlano,
+  logout, mapaQuartos, marcarNotificacoesLidas, meuCanalChat, trocarPlano,
   type Notificacao, type Presenca, type Quarto, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
 import { AuthModal } from './Auth';
 import { Assistente } from './Assistant';
+import { ChatAoVivo } from './ChatAoVivo';
 import { BookingModal, CheckinModal, CheckoutModal } from './Booking';
 import { ConfigModal } from './Config';
 import { ConsultarReservaModal } from './Consulta';
@@ -132,6 +133,12 @@ export default function App() {
   const [tour, setTour] = useState<{ numero: number; tipo: string } | null>(null);
   /** Consulta pública por código + e-mail (história 3a): sem login. */
   const [consultaAberta, setConsultaAberta] = useState(false);
+  /** Chat ao vivo do hóspede (tela cheia, desenho do print de referência). */
+  const [chatAberto, setChatAberto] = useState(false);
+  /** Aba inicial do painel da equipe quando aberto pelo menu (ex.: Chat). */
+  const [adminAbaInicial, setAdminAbaInicial] = useState<'chat' | null>(null);
+  /** Canal de chat do cargo logado ('' = o cargo não atende o chat). */
+  const [canalChat, setCanalChat] = useState<string | null>(null);
 
   const [notifs, setNotifs] = useState<Notificacao[]>([]);
   const [naoLidas, setNaoLidas] = useState(0);
@@ -288,6 +295,7 @@ export default function App() {
     setAdminAberto(false);
     setStayAberto(false);
     setConfigAberto(false);
+    setChatAberto(false);
     aplicarAcessibilidade(CONFIG_PADRAO);
     notify('Você saiu. Até logo!');
   }
@@ -298,6 +306,20 @@ export default function App() {
     if (!sessao) { setAuthAberto(true); return; }
     if (ehHospede(sessao)) { setStayAba('config'); setStayAberto(true); }
     else setConfigAberto(true);
+  }
+
+  /** Canal de chat do cargo logado: decide se o menu mostra "Chat ao vivo". */
+  useEffect(() => {
+    if (!sessao || ehHospede(sessao)) { setCanalChat(null); return; }
+    meuCanalChat().then((r) => setCanalChat(r.canal || null)).catch(() => setCanalChat(null));
+  }, [sessao]);
+
+  /** Abre o Chat ao vivo: hóspede vai para a tela do chat; equipe vai para
+   *  a aba Chat do painel (só quem tem canal); sem login, pede login. */
+  function abrirChat() {
+    if (!sessao) { notify(t(lang, 'chatSemLogin')); setAuthAberto(true); return; }
+    if (ehHospede(sessao)) { setChatAberto(true); return; }
+    if (canalChat) { setAdminAbaInicial('chat'); setAdminAberto(true); }
   }
 
   /** Acessibilidade da conta (fonte, contraste, animações, idioma):
@@ -343,6 +365,9 @@ export default function App() {
           )}
           {sessao && (
             <a className="so-mobile" onClick={() => { fecharMenu(); abrirConfig(); }}>{t(lang, 'configuracoes')}</a>
+          )}
+          {(!sessao || ehHospede(sessao) || canalChat) && (
+            <a className="so-mobile" onClick={() => { fecharMenu(); abrirChat(); }}>{t(lang, 'chatAoVivo')}</a>
           )}
           <a className="so-mobile" onClick={() => { fecharMenu(); setConsultaAberta(true); }}>{t(lang, 'consultarReserva')}</a>
           {sessao && !ehHospede(sessao) && (
@@ -393,6 +418,9 @@ export default function App() {
                       <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setStayAberto(true); }}>{t(lang, 'minhaEstadia')}</button>
                     ) : (
                       <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setAdminAberto(true); }}>{t(lang, 'areaAdmin')}</button>
+                    )}
+                    {(ehHospede(sessao) || canalChat) && (
+                      <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); abrirChat(); }}>{t(lang, 'chatAoVivo')}</button>
                     )}
                     <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); abrirConfig(); }}>{t(lang, 'configuracoes')}</button>
                     <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setConsultaAberta(true); }}>{t(lang, 'consultarReserva')}</button>
@@ -1160,14 +1188,25 @@ export default function App() {
         <AdminPanel
           lang={lang}
           sessao={sessao}
-          onVoltar={() => setAdminAberto(false)}
+          abaInicial={adminAbaInicial ?? undefined}
+          onVoltar={() => { setAdminAberto(false); setAdminAbaInicial(null); }}
+          notify={notify}
+        />
+      )}
+
+      {chatAberto && sessao && ehHospede(sessao) && (
+        <ChatAoVivo
+          lang={lang}
+          sessao={sessao}
+          onFechar={() => setChatAberto(false)}
           notify={notify}
         />
       )}
 
       {/* A assistente some enquanto o painel administrativo está aberto: o botão
-          flutuante dela cobria os botões do cartão escuro no canto inferior direito. */}
-      {!adminAberto && (
+          flutuante dela cobria os botões do cartão escuro no canto inferior direito.
+          Some também com o Chat ao vivo aberto, para não cobrir o campo de envio. */}
+      {!adminAberto && !chatAberto && (
         <Assistente
           lang={lang}
           sessao={sessao}

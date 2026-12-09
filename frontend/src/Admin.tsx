@@ -3,7 +3,7 @@ import {
   BRL, aplicarDesconto, atualizarCupom, atualizarQuarto, chegadasHoje, checkinRecepcao, checkoutRecepcao, concluirLimpeza,
   criarCupom, criarQuarto, encerrarManutencao, getKpis, getNotificacoes, getOcupacao, getPoliticaCancelamento, getPrecificacao,
   hojeMais, iniciarManutencao, lancarConsumo, listarAuditoria, listarCupons, listarQuartos, listarUsuarios, marcarNoShow,
-  meuPainel, painelAdmin, painelEquipe, quitarSaldo, realocarReserva, realocacaoOpcoes, removerCupom, removerQuarto,
+  meuCanalChat, meuPainel, painelAdmin, painelEquipe, quitarSaldo, realocarReserva, realocacaoOpcoes, removerCupom, removerQuarto,
   saidasHoje, salvarPainelAdmin, salvarPoliticaCancelamento, salvarPrecificacao,
   type Auditoria, type Cupom, type Kpis, type LimpezaPendente, type Manutencao, type Ocupacao, type PainelEquipeLinha,
   type PeriodoKpi, type Precificacao, type Quarto, type RealocacaoOpcao, type Reserva, type Sessao, type Temporada, type UsuarioAdmin,
@@ -11,8 +11,9 @@ import {
 import type { Lang } from './i18n';
 import { t } from './i18n';
 import { PrefsResumo } from './components';
+import { ChatEquipe } from './ChatAoVivo';
 
-type AbaAdmin = 'visao' | 'reservas' | 'alertas' | 'equipe' | 'financeiro' | 'relatorios' | 'gerencial';
+type AbaAdmin = 'visao' | 'reservas' | 'alertas' | 'equipe' | 'financeiro' | 'relatorios' | 'gerencial' | 'chat';
 
 interface Movimento {
   reservaId: string;
@@ -29,14 +30,20 @@ interface Movimento {
 }
 
 export function AdminPanel({
-  lang, sessao, onVoltar, notify,
+  lang, sessao, abaInicial, onVoltar, notify,
 }: {
   lang: Lang;
   sessao: Sessao;
+  abaInicial?: AbaAdmin;
   onVoltar: () => void;
   notify: (m: string) => void;
 }) {
-  const [aba, setAba] = useState<AbaAdmin>('visao');
+  const [aba, setAba] = useState<AbaAdmin>(abaInicial ?? 'visao');
+  /** Aba inicial pode mudar com o painel já aberto (ex.: menu "Chat ao vivo"
+   *  clicado duas vezes) — acompanha a prop, não só a montagem. */
+  useEffect(() => { if (abaInicial) setAba(abaInicial); }, [abaInicial]);
+  /** Canal de chat do cargo logado ('' = o cargo não atende o chat). */
+  const [canalChat, setCanalChat] = useState<string | null>(null);
   const [doc, setDoc] = useState<Record<string, unknown> | null>(null);
   const [painel, setPainel] = useState<Record<string, unknown> | null>(null);
   const [erro, setErro] = useState('');
@@ -65,6 +72,7 @@ export function AdminPanel({
       setCarregando(false);
     });
     getNotificacoes().then((n) => setNaoLidas(n.naoLidas)).catch(() => undefined);
+    meuCanalChat().then((r) => setCanalChat(r.canal || null)).catch(() => setCanalChat(null));
     // O perfil vem do cargo de quem chamou — não há mais seletor de perfil
     // (um usuário do Spa não pode pedir a fila da Recepção).
     painelEquipe().then((p) => {
@@ -84,6 +92,7 @@ export function AdminPanel({
     if (!n.trim()) return;
     if (/reserva|quarto|hospede|chegada|saida|movimento/.test(n)) setAba('reservas');
     else if (/alerta/.test(n)) setAba('alertas');
+    else if (/chat|conversa|mensagem|story/.test(n)) setAba(canalChat ? 'chat' : 'visao');
     else if (/equipe|funcionario|cargo|usuario|pessoa/.test(n)) setAba('equipe');
     else if (/finan|lucro|receita|despesa/.test(n)) setAba('financeiro');
     else if (/relatorio/.test(n)) setAba('relatorios');
@@ -97,6 +106,7 @@ export function AdminPanel({
     { id: 'visao', label: t(lang, 'visaoGeral') },
     { id: 'reservas', label: t(lang, 'reservasMovimento') },
     { id: 'alertas', label: t(lang, 'alertas') },
+    ...(canalChat ? [{ id: 'chat', label: t(lang, 'chatAoVivo') } as const] : []),
     ...(lideranca ? [{ id: 'equipe', label: t(lang, 'equipe') } as const] : []),
     ...(podeVerFinanceiro
       ? [
@@ -236,7 +246,7 @@ export function AdminPanel({
           ✦ IMPERIAL <span>PALACE</span>
         </a>
         <p className="admin-secao">Menu</p>
-        {abas.filter((a) => a.id === 'visao' || a.id === 'reservas' || a.id === 'alertas' || a.id === 'equipe').map(botaoAba)}
+        {abas.filter((a) => a.id === 'visao' || a.id === 'reservas' || a.id === 'alertas' || a.id === 'chat' || a.id === 'equipe').map(botaoAba)}
         {podeVerFinanceiro && (
           <>
             <p className="admin-secao">Financial</p>
@@ -483,6 +493,8 @@ export function AdminPanel({
         )}
 
         {aba === 'reservas' && <ReservasMovimento lang={lang} sessao={sessao} notify={notify} />}
+
+        {aba === 'chat' && canalChat && <ChatEquipe lang={lang} notify={notify} />}
 
         {aba === 'alertas' && (
           <div>
@@ -1278,6 +1290,10 @@ function IconeAdmin({ id }: { id: string }) {
           <path d="M3 17l5-6 4 3 6-8" />
           <path d="M18 6h3v3" />
         </>,
+      );
+    case 'chat':
+      return svg(
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />,
       );
     case 'voltar':
       return svg(<path d="M15 5l-7 7 7 7" />);

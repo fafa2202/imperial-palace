@@ -547,6 +547,18 @@ const pt: Dict = {
   valorMinimo: 'Valor mínimo', validadeInicio: 'Válido de', validadeFim: 'Válido até', limiteUsos: 'Limite de usos',
   criarCupom: 'Criar cupom', cupomCriado: 'Cupom criado.', removerCupom: 'Remover o cupom',
   desativar: 'Desativar', ativar: 'Ativar', cupomPercentual: 'Percentual', cupomFixo: 'Fixo',
+  chatAoVivo: 'Chat ao vivo', chatSuasConversas: 'Suas conversas', chatOla: 'Olá',
+  chatBuscar: 'Buscar conversas', chatStories: 'Stories', chatSeuStory: 'Seu story',
+  chatPostarStory: 'Postar story', chatLegenda: 'Legenda (opcional)', chatEscolherFoto: 'Escolher foto',
+  chatRecepcao: 'Recepção', chatConcierge: 'Concierge', chatSpa: 'Spa', chatRestaurante: 'Restaurante',
+  chatOnline: 'on-line', chatDigite: 'Escreva uma mensagem…', chatEnviar: 'Enviar', chatFoto: 'Foto',
+  chatSemMensagens: 'Nenhuma mensagem ainda — diga olá!', chatSemConversas: 'Nenhuma conversa ainda.',
+  chatRemoverMensagem: 'Remover mensagem', chatMensagemRemovida: 'Mensagem removida.',
+  chatRemoverStory: 'Remover story', chatStoryRemovido: 'Story removido.', chatStoryPostado: 'Story publicado!',
+  chatSemLogin: 'Faça login para usar o chat ao vivo.', chatFechar: 'Fechar', chatVoltar: 'Voltar',
+  chatConversas: 'Conversas', chatStoriesAtivos: 'Stories ativos', chatNenhumStory: 'Nenhum story no momento.',
+  chatResponder: 'Responder…', chatHospede: 'Hóspede', chatVoce: 'Você', chatApagar: 'Apagar',
+  chatFotoObrigatoria: 'Escolha uma foto para o story.',
 };
 
 const en: Dict = {
@@ -1076,6 +1088,18 @@ const en: Dict = {
   valorMinimo: 'Minimum amount', validadeInicio: 'Valid from', validadeFim: 'Valid until', limiteUsos: 'Use limit',
   criarCupom: 'Create coupon', cupomCriado: 'Coupon created.', removerCupom: 'Remove coupon',
   desativar: 'Deactivate', ativar: 'Activate', cupomPercentual: 'Percentage', cupomFixo: 'Fixed',
+  chatAoVivo: 'Live chat', chatSuasConversas: 'Your chats', chatOla: 'Hello',
+  chatBuscar: 'Search chats', chatStories: 'Stories', chatSeuStory: 'Your story',
+  chatPostarStory: 'Post story', chatLegenda: 'Caption (optional)', chatEscolherFoto: 'Choose photo',
+  chatRecepcao: 'Reception', chatConcierge: 'Concierge', chatSpa: 'Spa', chatRestaurante: 'Restaurant',
+  chatOnline: 'online', chatDigite: 'Write a message…', chatEnviar: 'Send', chatFoto: 'Photo',
+  chatSemMensagens: 'No messages yet — say hello!', chatSemConversas: 'No chats yet.',
+  chatRemoverMensagem: 'Remove message', chatMensagemRemovida: 'Message removed.',
+  chatRemoverStory: 'Remove story', chatStoryRemovido: 'Story removed.', chatStoryPostado: 'Story posted!',
+  chatSemLogin: 'Sign in to use the live chat.', chatFechar: 'Close', chatVoltar: 'Back',
+  chatConversas: 'Chats', chatStoriesAtivos: 'Active stories', chatNenhumStory: 'No stories right now.',
+  chatResponder: 'Reply…', chatHospede: 'Guest', chatVoce: 'You', chatApagar: 'Delete',
+  chatFotoObrigatoria: 'Choose a photo for the story.',
 };
 
 const es: Dict = {
@@ -1606,6 +1630,18 @@ const es: Dict = {
   valorMinimo: 'Valor mínimo', validadeInicio: 'Válido desde', validadeFim: 'Válido hasta', limiteUsos: 'Límite de usos',
   criarCupom: 'Crear cupón', cupomCriado: 'Cupón creado.', removerCupom: 'Eliminar el cupón',
   desativar: 'Desactivar', ativar: 'Activar', cupomPercentual: 'Porcentual', cupomFixo: 'Fijo',
+  chatAoVivo: 'Chat en vivo', chatSuasConversas: 'Tus chats', chatOla: 'Hola',
+  chatBuscar: 'Buscar chats', chatStories: 'Historias', chatSeuStory: 'Tu historia',
+  chatPostarStory: 'Publicar historia', chatLegenda: 'Leyenda (opcional)', chatEscolherFoto: 'Elegir foto',
+  chatRecepcao: 'Recepción', chatConcierge: 'Conserjería', chatSpa: 'Spa', chatRestaurante: 'Restaurante',
+  chatOnline: 'en línea', chatDigite: 'Escribe un mensaje…', chatEnviar: 'Enviar', chatFoto: 'Foto',
+  chatSemMensagens: 'Aún no hay mensajes — ¡saluda!', chatSemConversas: 'Aún no hay chats.',
+  chatRemoverMensagem: 'Eliminar mensaje', chatMensagemRemovida: 'Mensaje eliminado.',
+  chatRemoverStory: 'Eliminar historia', chatStoryRemovido: 'Historia eliminada.', chatStoryPostado: '¡Historia publicada!',
+  chatSemLogin: 'Inicia sesión para usar el chat en vivo.', chatFechar: 'Cerrar', chatVoltar: 'Atrás',
+  chatConversas: 'Chats', chatStoriesAtivos: 'Historias activas', chatNenhumStory: 'No hay historias por ahora.',
+  chatResponder: 'Responder…', chatHospede: 'Huésped', chatVoce: 'Tú', chatApagar: 'Eliminar',
+  chatFotoObrigatoria: 'Elige una foto para la historia.',
 };
 
 const fr: Dict = {
@@ -2136,6 +2172,18 @@ const fr: Dict = {
   valorMinimo: 'Montant minimum', validadeInicio: 'Valable du', validadeFim: 'Valable jusqu’au', limiteUsos: 'Limite d’utilisations',
   criarCupom: 'Créer un coupon', cupomCriado: 'Coupon créé.', removerCupom: 'Supprimer le coupon',
   desativar: 'Désactiver', ativar: 'Activer', cupomPercentual: 'Pourcentage', cupomFixo: 'Fixe',
+  chatAoVivo: 'Chat en direct', chatSuasConversas: 'Vos discussions', chatOla: 'Bonjour',
+  chatBuscar: 'Rechercher', chatStories: 'Stories', chatSeuStory: 'Votre story',
+  chatPostarStory: 'Publier une story', chatLegenda: 'Légende (facultatif)', chatEscolherFoto: 'Choisir une photo',
+  chatRecepcao: 'Réception', chatConcierge: 'Concierge', chatSpa: 'Spa', chatRestaurante: 'Restaurant',
+  chatOnline: 'en ligne', chatDigite: 'Écrivez un message…', chatEnviar: 'Envoyer', chatFoto: 'Photo',
+  chatSemMensagens: 'Aucun message pour l’instant — dites bonjour !', chatSemConversas: 'Aucune discussion pour l’instant.',
+  chatRemoverMensagem: 'Supprimer le message', chatMensagemRemovida: 'Message supprimé.',
+  chatRemoverStory: 'Supprimer la story', chatStoryRemovido: 'Story supprimée.', chatStoryPostado: 'Story publiée !',
+  chatSemLogin: 'Connectez-vous pour utiliser le chat en direct.', chatFechar: 'Fermer', chatVoltar: 'Retour',
+  chatConversas: 'Discussions', chatStoriesAtivos: 'Stories actives', chatNenhumStory: 'Aucune story pour le moment.',
+  chatResponder: 'Répondre…', chatHospede: 'Client', chatVoce: 'Vous', chatApagar: 'Supprimer',
+  chatFotoObrigatoria: 'Choisissez une photo pour la story.',
 };
 
 const de: Dict = {
@@ -2666,6 +2714,18 @@ const de: Dict = {
   valorMinimo: 'Mindestbetrag', validadeInicio: 'Gültig ab', validadeFim: 'Gültig bis', limiteUsos: 'Nutzungslimit',
   criarCupom: 'Gutschein erstellen', cupomCriado: 'Gutschein erstellt.', removerCupom: 'Gutschein entfernen',
   desativar: 'Deaktivieren', ativar: 'Aktivieren', cupomPercentual: 'Prozentual', cupomFixo: 'Festbetrag',
+  chatAoVivo: 'Live-Chat', chatSuasConversas: 'Deine Chats', chatOla: 'Hallo',
+  chatBuscar: 'Chats suchen', chatStories: 'Stories', chatSeuStory: 'Deine Story',
+  chatPostarStory: 'Story posten', chatLegenda: 'Bildunterschrift (optional)', chatEscolherFoto: 'Foto wählen',
+  chatRecepcao: 'Rezeption', chatConcierge: 'Concierge', chatSpa: 'Spa', chatRestaurante: 'Restaurant',
+  chatOnline: 'online', chatDigite: 'Nachricht schreiben…', chatEnviar: 'Senden', chatFoto: 'Foto',
+  chatSemMensagens: 'Noch keine Nachrichten — sag Hallo!', chatSemConversas: 'Noch keine Chats.',
+  chatRemoverMensagem: 'Nachricht entfernen', chatMensagemRemovida: 'Nachricht entfernt.',
+  chatRemoverStory: 'Story entfernen', chatStoryRemovido: 'Story entfernt.', chatStoryPostado: 'Story gepostet!',
+  chatSemLogin: 'Melde dich an, um den Live-Chat zu nutzen.', chatFechar: 'Schließen', chatVoltar: 'Zurück',
+  chatConversas: 'Chats', chatStoriesAtivos: 'Aktive Stories', chatNenhumStory: 'Momentan keine Stories.',
+  chatResponder: 'Antworten…', chatHospede: 'Gast', chatVoce: 'Du', chatApagar: 'Löschen',
+  chatFotoObrigatoria: 'Wähle ein Foto für die Story.',
 };
 
 export const DICTS: Record<Lang, Dict> = { pt, en, es, fr, de };

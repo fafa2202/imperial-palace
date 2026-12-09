@@ -879,3 +879,70 @@ export function cpfValido(cpf: string): boolean {
   };
   return dig(s.slice(0, 9), 10) === +s[9] && dig(s.slice(0, 10), 11) === +s[10];
 }
+
+// ---- Chat ao vivo (§44) ----
+// O hóspede conversa com a equipe (Recepção, Concierge, Spa, Restaurante),
+// uma conversa por canal; a equipe responde pela fila do seu canal.
+// Polling curto (a tela repete a leitura) — sem WebSocket, como o resto.
+
+export type CanalChat = 'RECEPCAO' | 'CONCIERGE' | 'SPA' | 'RESTAURANTE';
+
+export interface ConversaChatResumo {
+  conversaId: string | null;
+  canal: CanalChat;
+  hospedeEmail?: string;
+  hospedeNome?: string;
+  hospedeFoto?: string;
+  ultimaMensagem: string;
+  ultimaHora: string;
+  naoLidas: number;
+}
+
+export interface MensagemChat {
+  id: number;
+  conversaId: string;
+  remetenteNome: string;
+  remetenteTipo: 'HOSPEDE' | 'EQUIPE';
+  texto: string;
+  foto: string;
+  criadoEm: string;
+  lida: boolean;
+}
+
+export interface ConversaChatDetalhe extends ConversaChatResumo {
+  mensagens: MensagemChat[];
+}
+
+export interface StoryChat {
+  id: string;
+  autorEmail: string;
+  autorNome: string;
+  autorFoto?: string;
+  foto: string;
+  legenda: string;
+  criadoEm: string;
+  expiraEm: string;
+  meu: boolean;
+}
+
+export const listarConversasChat = () => api<ConversaChatResumo[]>('/api/chat/conversas');
+export const abrirConversaChat = (canal: CanalChat) => api<ConversaChatDetalhe>(`/api/chat/conversas/${canal}`);
+export const enviarMensagemChat = (canal: CanalChat, texto: string, foto: string) =>
+  api<MensagemChat>(`/api/chat/conversas/${canal}/mensagens`, { method: 'POST', body: JSON.stringify({ texto, foto }) });
+export const marcarChatLido = (conversaId: string) =>
+  api<{ lidas: number }>(`/api/chat/conversas/${conversaId}/ler`, { method: 'POST', body: '{}' });
+export const meuCanalChat = () => api<{ canal: string }>('/api/chat/meu-canal');
+export const listarConversasEquipe = () => api<ConversaChatResumo[]>('/api/chat/equipe/conversas');
+export const abrirConversaEquipe = (conversaId: string) =>
+  api<ConversaChatDetalhe>(`/api/chat/equipe/conversas/${conversaId}`);
+export const enviarMensagemEquipe = (conversaId: string, texto: string, foto: string) =>
+  api<MensagemChat>(`/api/chat/equipe/conversas/${conversaId}/mensagens`, { method: 'POST', body: JSON.stringify({ texto, foto }) });
+export const marcarChatLidoEquipe = (conversaId: string) =>
+  api<{ lidas: number }>(`/api/chat/equipe/conversas/${conversaId}/ler`, { method: 'POST', body: '{}' });
+export const removerMensagemChat = (mensagemId: number) =>
+  api(`/api/chat/mensagens/${mensagemId}`, { method: 'DELETE' });
+export const listarStories = () => api<StoryChat[]>('/api/chat/stories');
+export const postarStory = (foto: string, legenda: string) =>
+  api<StoryChat>('/api/chat/stories', { method: 'POST', body: JSON.stringify({ foto, legenda }) });
+export const removerStory = (storyId: string) =>
+  api(`/api/chat/stories/${storyId}`, { method: 'DELETE' });

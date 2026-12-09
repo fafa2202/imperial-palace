@@ -7,8 +7,11 @@ import com.imperialpalace.model.Conta;
 import com.imperialpalace.model.Reserva;
 import com.imperialpalace.repository.CartaoSalvoRepository;
 import com.imperialpalace.repository.ContaRepository;
+import com.imperialpalace.repository.ConversaChatRepository;
+import com.imperialpalace.repository.MensagemChatRepository;
 import com.imperialpalace.repository.NotificacaoRepository;
 import com.imperialpalace.repository.ReservaRepository;
+import com.imperialpalace.repository.StoryChatRepository;
 import com.imperialpalace.service.CpfValidator;
 import com.imperialpalace.service.HotelService;
 import jakarta.transaction.Transactional;
@@ -153,16 +156,23 @@ public class AuthService {
     private final ReservaRepository reservas;
     private final CartaoSalvoRepository cartoes;
     private final NotificacaoRepository notificacoes;
+    private final ConversaChatRepository conversasChat;
+    private final MensagemChatRepository mensagensChat;
+    private final StoryChatRepository storiesChat;
     private final PasswordEncoder senhas;
     private final Map<String, Usuario> sessoes = new ConcurrentHashMap<>();
 
     public AuthService(ContaRepository contas, ReservaRepository reservas,
                        CartaoSalvoRepository cartoes, NotificacaoRepository notificacoes,
-                       PasswordEncoder senhas) {
+                       ConversaChatRepository conversasChat, MensagemChatRepository mensagensChat,
+                       StoryChatRepository storiesChat, PasswordEncoder senhas) {
         this.contas = contas;
         this.reservas = reservas;
         this.cartoes = cartoes;
         this.notificacoes = notificacoes;
+        this.conversasChat = conversasChat;
+        this.mensagensChat = mensagensChat;
+        this.storiesChat = storiesChat;
         this.senhas = senhas;
         semearContasEquipe();
     }
@@ -378,12 +388,15 @@ public class AuthService {
      * ~512px antes de enviar). String vazia remove a foto. Só aceita
      * image/jpeg, image/png ou image/webp, com no máximo 5 MB decodificados.
      */
-    public Conta salvarFoto(String email, String foto) {
-        Conta conta = contas.findById(email)
-                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+    /**
+     * Valida uma foto em data URL (JPG, PNG ou WebP, até 5 MB decodificados,
+     * pelo menos 100 bytes) — a mesma regra da foto de perfil e das fotos
+     * do Chat ao vivo. Devolve os bytes decodificados; null/vazia devolve
+     * null (sem foto). Erro de regra é IllegalArgumentException (400).
+     */
+    public static byte[] validarFoto(String foto) {
         if (foto == null || foto.isBlank()) {
-            conta.setFotoUrl(null);
-            return contas.save(conta);
+            return null;
         }
         String prefixo = null;
         for (String p : new String[]{"data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"}) {
@@ -404,6 +417,17 @@ public class AuthService {
         if (bytes.length < 100) {
             throw new IllegalArgumentException("Imagem inválida — escolha outra foto.");
         }
+        return bytes;
+    }
+
+    public Conta salvarFoto(String email, String foto) {
+        Conta conta = contas.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (foto == null || foto.isBlank()) {
+            conta.setFotoUrl(null);
+            return contas.save(conta);
+        }
+        validarFoto(foto);
         conta.setFotoUrl(foto);
         return contas.save(conta);
     }
@@ -542,11 +566,12 @@ public class AuthService {
 
     /**
      * Exclui a conta e os dados ligados a ela (reservas, cartões,
-     * notificações) e invalida as sessões. Regra: bloqueia se houver reserva
-     * ativa — TRAVADA, AGUARDANDO_PIX, PAGA ou CHECKIN_BLOQUEADO — e diz
-     * qual é, para o hóspede cancelar antes. Reservas CANCELADA, CONCLUIDA
-     * e NO_SHOW são terminais (o No-Show já liberou o quarto e aplicou a
-     * multa) e não bloqueiam — são apagadas junto com a conta.
+     * notificações, conversas e stories do Chat ao vivo) e invalida as
+     * sessões. Regra: bloqueia se houver reserva ativa — TRAVADA,
+     * AGUARDANDO_PIX, PAGA ou CHECKIN_BLOQUEADO — e diz qual é, para o
+     * hóspede cancelar antes. Reservas CANCELADA, CONCLUIDA e NO_SHOW são
+     * terminais (o No-Show já liberou o quarto e aplicou a multa) e não
+     * bloqueiam — são apagadas junto com a conta.
      */
     @Transactional
     public void excluirConta(String email) {
@@ -566,6 +591,14 @@ public class AuthService {
         }
         cartoes.findByContaEmailOrderByCriadoEmDesc(email).forEach(cartoes::delete);
         notificacoes.findByDestinatarioInOrderByCriadoEmDesc(List.of(email)).forEach(notificacoes::delete);
+        // Chat ao vivo (§44): as conversas do hóspede (com as mensagens dos
+        // dois lados) e os stories dele somem junto com a conta — senão as
+        // mensagens e fotos ficariam órfãs no banco.
+        conversasChat.findByHospedeEmail(email).forEach(c -> {
+            mensagensChat.findByConversaId(c.getId()).forEach(mensagensChat::delete);
+            conversasChat.delete(c);
+        });
+        storiesChat.findByAutorEmail(email).forEach(storiesChat::delete);
         todas.forEach(reservas::delete);
         contas.delete(conta);
         sessoes.entrySet().removeIf(e -> e.getValue().usuario().equals(email));
