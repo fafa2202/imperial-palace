@@ -355,18 +355,23 @@ html.reduzir-animacoes *,html.reduzir-animacoes *::before,html.reduzir-animacoes
 .prefs-detalhe p{margin:.15rem 0}
 .prefs-linhas{display:flex;flex-wrap:wrap;gap:.3rem 1.2rem}
 .prefs-alergia{border:1px solid var(--red);background:#fdeceb;color:#7b1f16;border-radius:10px;padding:.6rem .8rem;margin:.2rem 0 .5rem;font-weight:600}
-/* Quiz — layout da referência (print do Fabiano): topo com voltar,
-   contador e pular; barra de progresso; cartão branco com a pergunta
-   e as respostas em pílulas; botão verde grande embaixo. O verde do
-   botão é #22a355 (o verde claro da referência com texto branco tem
-   contraste fraco); a pílula escolhida fica verde clara com check. */
+/* Quiz — dois desenhos (§42). Base = mobile, que segue o layout da
+   referência (print do Fabiano): topo com voltar, contador e pular;
+   barra de progresso; cartão branco com a pergunta e as respostas em
+   pílulas; botão verde grande embaixo, fixo enquanto rola. Desktop
+   (a partir de 1024px): duas colunas — painel esquerdo verde-escuro
+   com a etapa, a pergunta, os 8 passos e foto do hotel; painel direito
+   claro com as respostas em grade. Tablet (861–1023px): uma coluna,
+   cartão centralizado. Identidade verde escuro #0e3b2e e dourado #e9a13b;
+   sem timer e sem certo/errado (o verde + check marca a escolhida). */
+.quiz-lado{display:none}
 .quiz-topo{display:flex;align-items:center;justify-content:space-between;margin-bottom:.7rem}
-.quiz-voltar{width:44px;height:44px;border-radius:12px;border:1.5px solid var(--line);background:#fff;font-size:1.3rem;line-height:1;color:var(--navy);cursor:pointer;flex:none}
+.quiz-voltar{width:48px;height:48px;border-radius:12px;border:1.5px solid var(--line);background:#fff;font-size:1.3rem;line-height:1;color:var(--navy);cursor:pointer;flex:none}
 .quiz-voltar:disabled{opacity:.35;cursor:default}
 .quiz-contador{font-weight:700;font-size:1.05rem;color:var(--navy);margin:0}
 .quiz-pular{border:none;background:none;color:var(--muted);font-weight:600;font-size:.95rem;cursor:pointer;padding:.4rem .2rem}
 .quiz-pular:disabled{opacity:.5}
-.quiz-pular-vazio{width:44px;flex:none}
+.quiz-pular-vazio{width:48px;flex:none}
 .quiz-barra{height:10px;border-radius:999px;background:#dbe5ea;overflow:hidden;margin-bottom:1rem}
 .quiz-barra-preenchida{height:100%;border-radius:999px;background:#22a355;transition:width .3s ease}
 .quiz-cartao{background:#fff;border-radius:22px;box-shadow:var(--shadow);padding:1.4rem 1.4rem 1.2rem;margin-bottom:1rem}
@@ -375,11 +380,49 @@ html.reduzir-animacoes *,html.reduzir-animacoes *::before,html.reduzir-animacoes
 .quiz-next{width:100%;border:none;border-radius:22px;background:#22a355;color:#fff;font-size:1.15rem;font-weight:700;padding:.95rem;cursor:pointer;box-shadow:0 8px 18px rgba(34,163,85,.35)}
 .quiz-next:disabled{opacity:.6;cursor:default}
 .quiz-next:hover:not(:disabled){background:#1d8f4a}
-.quiz-opcoes label{position:relative;display:flex;align-items:center;justify-content:space-between;gap:.6rem;border:1.5px solid var(--line);border-radius:16px;padding:.75rem 1rem;margin:.45rem 0;cursor:pointer;font-size:1rem;background:#fff}
+.quiz-opcoes label{position:relative;display:flex;align-items:center;justify-content:space-between;gap:.6rem;border:1.5px solid var(--line);border-radius:16px;padding:.75rem 1rem;margin:.45rem 0;cursor:pointer;font-size:1rem;background:#fff;min-height:48px}
 .quiz-opcoes input{position:absolute;opacity:0;pointer-events:none}
 .quiz-opcoes label:has(input:checked){background:#e9f9ee;border-color:#22a355;font-weight:600}
 .quiz-opcoes label:has(input:checked)::after{content:'✓';flex:none;width:26px;height:26px;border-radius:50%;background:#22a355;color:#fff;display:flex;align-items:center;justify-content:center;font-size:.95rem;font-weight:700}
 .quiz-opcoes label:has(input:disabled){opacity:.45;cursor:default}
+/* Mobile: o botão grande fica fixo embaixo enquanto o cartão rola. */
+@media (max-width:860px){
+  .quiz-acoes{position:sticky;bottom:.6rem;z-index:2}
+}
+/* Tablet: uma coluna, cartão centralizado com respiro de desktop. */
+@media (min-width:861px) and (max-width:1023px){
+  .quiz{max-width:640px;margin:0 auto}
+  .quiz-cartao{padding:1.8rem}
+  .quiz-pergunta{font-size:1.5rem}
+  .quiz-next{padding:1.05rem}
+}
+/* Desktop: duas colunas — painel verde com foto + respostas em grade. */
+@media (min-width:1024px){
+  .quiz{display:grid;grid-template-columns:minmax(300px,340px) minmax(0,1fr);background:#fff;border-radius:22px;box-shadow:var(--shadow);overflow:hidden}
+  .quiz-lado{display:flex;flex-direction:column;gap:.85rem;background:linear-gradient(180deg,#0e3b2e,#0a2a20);color:#fff;padding:1.7rem 1.6rem}
+  .quiz-lado-marca{color:var(--gold);font-size:.72rem;font-weight:700;letter-spacing:.28em;text-transform:uppercase;margin:0}
+  .quiz-lado-passo{font-family:'Playfair Display',serif;font-size:2.1rem;line-height:1;margin:0}
+  .quiz-lado-pergunta{font-family:'Playfair Display',serif;font-size:1.65rem;line-height:1.2;color:#fff;margin:0}
+  .quiz-lado-sub{color:#cfe3d4;font-size:.95rem;margin:0}
+  .quiz-passos{display:flex;gap:.4rem;list-style:none;margin:.2rem 0 0;padding:0}
+  .quiz-passos li span{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;border:1.5px solid rgba(255,255,255,.45);color:rgba(255,255,255,.75);font-size:.85rem;font-weight:700}
+  .quiz-passos li.feito span{background:#22a355;border-color:#22a355;color:#fff}
+  .quiz-passos li.atual span{background:var(--gold);border-color:var(--gold);color:#241a05}
+  .quiz-lado .quiz-barra{background:rgba(255,255,255,.18);margin-bottom:0}
+  .quiz-lado .quiz-barra-preenchida{background:var(--gold)}
+  .quiz-lado-foto{margin:auto 0 0;border-radius:16px;overflow:hidden;border:1px solid rgba(233,161,59,.45)}
+  .quiz-lado-foto img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+  .quiz-principal{min-width:0;padding:1.9rem 2.1rem;display:flex;flex-direction:column}
+  .quiz-principal .quiz-topo{margin-bottom:1.1rem}
+  .quiz-principal .quiz-contador{display:none}
+  .quiz-principal .quiz-barra{display:none}
+  .quiz-principal .quiz-cartao{background:transparent;box-shadow:none;border-radius:0;padding:0;margin-bottom:0;flex:1}
+  .quiz-principal .quiz-categoria,.quiz-principal .quiz-pergunta,.quiz-principal .quiz-cartao>.quiz-sub{display:none}
+  .quiz-principal .quiz-opcoes{display:grid;grid-template-columns:1fr 1fr;gap:.55rem .7rem}
+  .quiz-principal .quiz-opcoes label{margin:0;font-size:1.02rem}
+  .quiz-acoes{display:flex;justify-content:flex-end;margin-top:1.3rem}
+  .quiz-acoes .quiz-next{width:auto;min-width:250px;padding:1rem 2.2rem;border-radius:16px;font-size:1.15rem}
+}
 
 /* admin */
 .admin{position:fixed;inset:0;background:#eceff1;z-index:200;display:flex;overflow:hidden;padding:14px;gap:14px}

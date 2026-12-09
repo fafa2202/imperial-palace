@@ -4,7 +4,11 @@
 // Cada etapa salva ao avançar (nada se perde se fechar no meio);
 // "Pular" avança sem salvar aquela etapa. Dá para voltar e mudar
 // depois em "Preferências".
+// Layout (§42): o mesmo assistente, dois desenhos — mobile segue o
+// layout da referência (fluxo em tela cheia); desktop tem duas colunas
+// (painel verde-escuro com a etapa e foto + respostas em grade).
 import { useState } from 'react';
+import { IMG } from './data';
 import {
   Campo, Modal,
   PREFS_OPCOES, PREFS_BEBIDAS, PREFS_BEBIDAS_ALCOOL,
@@ -326,62 +330,101 @@ export function PrefsWizard({
     }
   };
 
-  // Layout da referência (print do Fabiano): topo com voltar, contador
-  // "02 de 8" e pular; barra de progresso; cartão branco com a pergunta
-  // e as respostas em pílulas; botão verde grande embaixo. Sem timer
-  // (preferências não têm tempo limite) e sem certo/errado (não há
-  // resposta errada em preferências — o verde + check marca a opção
-  // escolhida). As abas clicáveis saíram; a navegação é voltar/avançar.
+  // Layout responsivo (§42): o mesmo assistente, dois desenhos.
+  // Mobile (até 860px): fluxo em tela cheia da referência — topo com
+  // voltar, contador e pular; barra de progresso; cartão branco com a
+  // pergunta e as respostas em pílulas; botão verde grande embaixo
+  // (fixo enquanto rola). Tablet (861–1023px): o mesmo fluxo, cartão
+  // centralizado com largura máxima. Desktop (a partir de 1024px):
+  // duas colunas — painel esquerdo verde-escuro com o número/título
+  // da etapa, a pergunta, os 8 passos e uma foto do hotel; painel
+  // direito claro com as respostas em grade de 2 colunas. Sem timer
+  // e sem certo/errado (o verde + check marca a escolhida).
+  const contador = t(lang, 'prefsPassoDe').replace('{n}', String(passo + 1).padStart(2, '0'));
   const corpo = (
     <div className="quiz">
-      <div className="quiz-topo">
-        <button
-          type="button"
-          className="quiz-voltar"
-          disabled={passo === 0 || salvando}
-          onClick={() => setPasso(passo - 1)}
-          aria-label={t(lang, 'prefsVoltar')}
-        >
-          ←
-        </button>
-        <p className="quiz-contador">
-          {t(lang, 'prefsPassoDe').replace('{n}', String(passo + 1).padStart(2, '0'))}
-        </p>
-        {!(ultimo && modo === 'aba') ? (
-          <button type="button" className="quiz-pular" disabled={salvando} onClick={pular}>
-            {t(lang, 'pular')}
-          </button>
-        ) : (
-          <span className="quiz-pular-vazio" aria-hidden="true" />
-        )}
-      </div>
-      <div
-        className="quiz-barra"
-        role="progressbar"
-        aria-valuenow={passo + 1}
-        aria-valuemin={1}
-        aria-valuemax={PASSOS.length}
-      >
+      <aside className="quiz-lado">
+        <p className="quiz-lado-marca">Imperial Palace</p>
+        <p className="quiz-lado-passo">{contador}</p>
+        <h3 className="quiz-lado-pergunta">{t(lang, PASSOS[passo].titulo)}</h3>
+        <p className="quiz-lado-sub">{t(lang, PASSOS[passo].sub)}</p>
+        <ol className="quiz-passos">
+          {PASSOS.map((p, i) => (
+            <li
+              key={p.aba}
+              className={i < passo ? 'feito' : i === passo ? 'atual' : ''}
+              aria-current={i === passo ? 'step' : undefined}
+            >
+              <span>{i + 1}</span>
+            </li>
+          ))}
+        </ol>
         <div
-          className="quiz-barra-preenchida"
-          style={{ width: `${((passo + 1) / PASSOS.length) * 100}%` }}
-        />
+          className="quiz-barra"
+          role="progressbar"
+          aria-valuenow={passo + 1}
+          aria-valuemin={1}
+          aria-valuemax={PASSOS.length}
+        >
+          <div
+            className="quiz-barra-preenchida"
+            style={{ width: `${((passo + 1) / PASSOS.length) * 100}%` }}
+          />
+        </div>
+        <figure className="quiz-lado-foto">
+          <img src={IMG.posterPiscina} alt="" loading="lazy" />
+        </figure>
+      </aside>
+      <div className="quiz-principal">
+        <div className="quiz-topo">
+          <button
+            type="button"
+            className="quiz-voltar"
+            disabled={passo === 0 || salvando}
+            onClick={() => setPasso(passo - 1)}
+            aria-label={t(lang, 'prefsVoltar')}
+          >
+            ←
+          </button>
+          <p className="quiz-contador">{contador}</p>
+          {!(ultimo && modo === 'aba') ? (
+            <button type="button" className="quiz-pular" disabled={salvando} onClick={pular}>
+              {t(lang, 'pular')}
+            </button>
+          ) : (
+            <span className="quiz-pular-vazio" aria-hidden="true" />
+          )}
+        </div>
+        <div
+          className="quiz-barra"
+          role="progressbar"
+          aria-valuenow={passo + 1}
+          aria-valuemin={1}
+          aria-valuemax={PASSOS.length}
+        >
+          <div
+            className="quiz-barra-preenchida"
+            style={{ width: `${((passo + 1) / PASSOS.length) * 100}%` }}
+          />
+        </div>
+        <div className="quiz-cartao">
+          <p className="quiz-categoria">{t(lang, PASSOS[passo].aba)}</p>
+          <h3 className="quiz-pergunta">{t(lang, PASSOS[passo].titulo)}</h3>
+          <p className="muted quiz-sub" style={{ marginBottom: '.6rem' }}>{t(lang, PASSOS[passo].sub)}</p>
+          {conteudoEtapa()}
+        </div>
+        <div className="quiz-acoes">
+          <button className="quiz-next" disabled={salvando} onClick={proximo}>
+            {ultimo ? t(lang, 'salvar') : t(lang, 'prefsProximo')}
+          </button>
+        </div>
       </div>
-      <div className="quiz-cartao">
-        <p className="quiz-categoria">{t(lang, PASSOS[passo].aba)}</p>
-        <h3 className="quiz-pergunta">{t(lang, PASSOS[passo].titulo)}</h3>
-        <p className="muted" style={{ marginBottom: '.6rem' }}>{t(lang, PASSOS[passo].sub)}</p>
-        {conteudoEtapa()}
-      </div>
-      <button className="quiz-next" disabled={salvando} onClick={proximo}>
-        {ultimo ? t(lang, 'salvar') : t(lang, 'prefsProximo')}
-      </button>
     </div>
   );
 
   if (modo === 'modal') {
     return (
-      <Modal onFechar={onPularTudo ?? (() => undefined)}>
+      <Modal onFechar={onPularTudo ?? (() => undefined)} grande>
         {corpo}
       </Modal>
     );
