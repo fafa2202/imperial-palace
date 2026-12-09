@@ -29,8 +29,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - configuração (fonte grande, alto contraste, idioma, notificações)
  *   salva na conta e volta no GET /conta;
  * - exportar traz perfil, reservas e cartões, sem senha nem hash;
- * - excluir conta bloqueia com reserva ativa (409) e apaga tudo depois
- *   de cancelar; sem confirmação, 400; sem token, 401.
+ * - excluir conta bloqueia com reserva ativa (409, nomeando a reserva) e
+ *   apaga tudo depois de cancelar; reservas NO_SHOW e CONCLUIDA são
+ *   terminais e não bloqueiam; sem confirmação, 400; sem token, 401.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -70,8 +71,10 @@ class ConfiguracoesTest {
     }
 
     private String criarReserva(String token, int quarto) throws Exception {
-        LocalDate ci = LocalDate.now();
-        LocalDate co = LocalDate.now().plusDays(2);
+        return criarReserva(token, quarto, LocalDate.now(), LocalDate.now().plusDays(2));
+    }
+
+    private String criarReserva(String token, int quarto, LocalDate ci, LocalDate co) throws Exception {
         MvcResult r = mock.perform(post("/api/reservas")
                         .header("X-Auth-Token", token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -80,6 +83,15 @@ class ConfiguracoesTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         return com.jayway.jsonpath.JsonPath.read(r.getResponse().getContentAsString(), "$.id");
+    }
+
+    private void pagarCartao(String token, String reservaId) throws Exception {
+        mock.perform(post("/api/reservas/" + reservaId + "/pagamento-cartao")
+                        .header("X-Auth-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"numeroCartao\":\"4111111111111111\",\"parcelas\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAGA"));
     }
 
     private void excluirConta(String token) throws Exception {
@@ -303,5 +315,77 @@ class ConfiguracoesTest {
         loginFalha(email, "senha123");
         mock.perform(get("/api/conta").header("X-Auth-Token", token))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void excluirContaPermiteComReservaNoShow() throws Exception {
+        String email = emailTeste();
+        String token = cadastrar(email, "senha123");
+        // Reserva paga com check-in vencido (ontem → hoje).
+        String reservaId = criarReserva(token, 406, LocalDate.now().minusDays(2), LocalDate.now());
+        pagarCartao(token, reservaId);
+        String recepcao = login("recepcionista@imperialpalace.com", "imperial123");
+        mock.perform(post("/api/reservas/" + reservaId + "/no-show")
+                        .header("X-Auth-Token", recepcao))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NO_SHOW"));
+        // No-Show é terminal: a conta exclui normalmente e o login falha.
+        excluirConta(token);
+        loginFalha(email, "senha123");
+        mock.perform(get("/api/conta").header("X-Auth-Token", token))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void excluirContaBloqueadaComReservaPaga() throws Exception {
+        String email = emailTeste();
+        String token = cadastrar(email, "senha123");
+        String reservaId = criarReserva(token, 407);
+        pagarCartao(token, reservaId);
+        try {
+            // Reserva PAGA ativa: 409 e a mensagem nomeia a reserva.
+            MvcResult r = mock.perform(delete("/api/conta")
+                            .header("X-Auth-Token", token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"confirmar\":true}"))
+                    .andExpect(status().isConflict())
+                    .andReturn();
+            String corpo = r.getResponse().getContentAsString();
+            org.junit.jupiter.api.Assertions.assertTrue(corpo.contains("quarto 407"),
+                    "O bloqueio tem que nomear a reserva: " + corpo);
+        } finally {
+            mock.perform(post("/api/reservas/" + reservaId + "/cancelar")
+                            .header("X-Auth-Token", token))
+                    .andExpect(status().isOk());
+            excluirConta(token);
+        }
+        loginFalha(email, "senha123");
+    }
+
+    @Test
+    void excluirContaPermiteComReservaConcluida() throws Exception {
+        String email = emailTeste();
+        String token = cadastrar(email, "senha123");
+        String reservaId = criarReserva(token, 408);
+        pagarCartao(token, reservaId);
+        String checkin = "{\"nomeCompleto\":\"Teste Config\",\"documento\":\"11144477735\","
+                + "\"documentoTipo\":\"CPF\",\"dataNascimento\":\"1990-05-10\",\"telefone\":\"(11) 90000-0000\","
+                + "\"endereco\":\"Rua Teste, 1\",\"acompanhantes\":[],\"horaChegadaPrevista\":\"14:00\","
+                + "\"pedidosEspeciais\":\"\",\"aceitouTermos\":true}";
+        mock.perform(post("/api/reservas/" + reservaId + "/checkin-online")
+                        .header("X-Auth-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(checkin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.checkinFeito").value(true));
+        mock.perform(post("/api/reservas/" + reservaId + "/checkout-digital")
+                        .header("X-Auth-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"meioPagamento\":\"CARTAO\",\"numeroCartao\":\"4111111111111111\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONCLUIDA"));
+        // Concluída é terminal: a conta exclui normalmente e o login falha.
+        excluirConta(token);
+        loginFalha(email, "senha123");
     }
 }

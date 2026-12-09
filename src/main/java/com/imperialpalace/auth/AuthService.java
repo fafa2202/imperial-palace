@@ -544,8 +544,9 @@ public class AuthService {
      * Exclui a conta e os dados ligados a ela (reservas, cartões,
      * notificações) e invalida as sessões. Regra: bloqueia se houver reserva
      * ativa — TRAVADA, AGUARDANDO_PIX, PAGA ou CHECKIN_BLOQUEADO — e diz
-     * qual é, para o hóspede cancelar antes. Reservas CANCELADA e CONCLUIDA
-     * não bloqueiam e são apagadas junto com a conta.
+     * qual é, para o hóspede cancelar antes. Reservas CANCELADA, CONCLUIDA
+     * e NO_SHOW são terminais (o No-Show já liberou o quarto e aplicou a
+     * multa) e não bloqueiam — são apagadas junto com a conta.
      */
     @Transactional
     public void excluirConta(String email) {
@@ -554,7 +555,8 @@ public class AuthService {
         List<Reserva> todas = reservas.findByContaEmailOrderByCriadoEmDesc(email);
         List<Reserva> ativas = todas.stream()
                 .filter(r -> r.getStatus() != Reserva.Status.CANCELADA
-                        && r.getStatus() != Reserva.Status.CONCLUIDA)
+                        && r.getStatus() != Reserva.Status.CONCLUIDA
+                        && r.getStatus() != Reserva.Status.NO_SHOW)
                 .toList();
         if (!ativas.isEmpty()) {
             Reserva r = ativas.get(0);

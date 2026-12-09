@@ -26,7 +26,7 @@ import java.util.UUID;
 
 /**
  * Reserva do hotel. O status é a fonte da verdade para todas as regras:
- * TRAVADA (15 min) -> AGUARDANDO_PIX (30 min) ou PAGA -> CONCLUIDA / CANCELADA.
+ * TRAVADA (15 min) -> AGUARDANDO_PIX (30 min) ou PAGA -> CONCLUIDA / CANCELADA / NO_SHOW.
  * CHECKIN_BLOQUEADO = trava de calote (cartão recusado ou PIX pendente).
  *
  * Preço: diárias com desconto do plano e de pontos, + taxa de serviço de 10%
