@@ -188,7 +188,7 @@ export function PrefsModal({
   onSalvar: (json: string) => void;
   onPular: () => void;
 }) {
-  // Assistente em 6 etapas. Cada etapa salva ao avançar (o cadastro já
+  // Assistente em 8 etapas. Cada etapa salva ao avançar (o cadastro já
   // criou a sessão, então o salvar funciona); "Pular" avança sem salvar.
   return (
     <PrefsWizard

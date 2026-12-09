@@ -1,7 +1,9 @@
-// Assistente de preferências do hóspede em 6 etapas (abas).
-// Etapa 1 é a original, sem mudar itens nem textos. Cada etapa salva
-// ao avançar (nada se perde se fechar no meio); "Pular" avança sem
-// salvar aquela etapa. Dá para voltar e mudar depois em "Preferências".
+// Assistente de preferências do hóspede em 8 etapas (abas).
+// Etapas 1 a 6 como antes; 7 e 8 (viagem, ocasião/acessibilidade)
+// foram anexadas no fim, sem mudar a ordem nem os textos das 6.
+// Cada etapa salva ao avançar (nada se perde se fechar no meio);
+// "Pular" avança sem salvar aquela etapa. Dá para voltar e mudar
+// depois em "Preferências".
 import { useState } from 'react';
 import {
   Campo, Modal,
@@ -9,6 +11,7 @@ import {
   PREFS_CAFE_MANHA, PREFS_DIETA,
   PREFS_TRAVESSEIRO, PREFS_TEMPERATURA, PREFS_ANDAR, PREFS_CAMA,
   PREFS_LAZER,
+  PREFS_MOTIVO_VIAGEM, PREFS_QUEM_VIAJA, PREFS_OCASIAO, PREFS_ACESSIBILIDADE, PREFS_CONTATO,
   prefsCompletasParaJson,
   type PrefsCompletas,
 } from './components';
@@ -21,9 +24,11 @@ const PASSOS = [
   { titulo: 'prefsPasso4Titulo', sub: 'prefsPasso4Sub', aba: 'prefsAbaQuarto' },
   { titulo: 'prefsPasso5Titulo', sub: 'prefsPasso5Sub', aba: 'prefsAbaRotina' },
   { titulo: 'prefsPasso6Titulo', sub: 'prefsPasso6Sub', aba: 'prefsAbaLazer' },
+  { titulo: 'prefsPasso7Titulo', sub: 'prefsPasso7Sub', aba: 'prefsAbaViagem' },
+  { titulo: 'prefsPasso8Titulo', sub: 'prefsPasso8Sub', aba: 'prefsAbaOcasiao' },
 ];
 
-type ListaCampo = 'preferencias' | 'bebidas' | 'cafeManha' | 'dieta' | 'lazer';
+type ListaCampo = 'preferencias' | 'bebidas' | 'cafeManha' | 'dieta' | 'lazer' | 'quemViaja' | 'acessibilidade';
 
 export function PrefsWizard({
   lang,
@@ -63,6 +68,20 @@ export function PrefsWizard({
       };
     });
 
+  // "Nenhuma" em acessibilidade é exclusiva: marca só ela, ou tira
+  // ela quando outra opção é marcada.
+  const toggleAcessibilidade = (id: string) =>
+    setDraft((d) => {
+      if (id === 'nenhuma') {
+        return { ...d, acessibilidade: d.acessibilidade.includes('nenhuma') ? [] : ['nenhuma'] };
+      }
+      const resto = d.acessibilidade.filter((x) => x !== 'nenhuma');
+      return {
+        ...d,
+        acessibilidade: resto.includes(id) ? resto.filter((x) => x !== id) : [...resto, id],
+      };
+    });
+
   async function proximo() {
     setSalvando(true);
     try {
@@ -92,7 +111,7 @@ export function PrefsWizard({
     campo: ListaCampo,
     desabilitados: string[] = [],
   ) => (
-    <div className="check-list">
+    <div className="check-list quiz-opcoes">
       {opcoes.map((o) => (
         <label key={o.id}>
           <input
@@ -110,9 +129,9 @@ export function PrefsWizard({
   const radios = (
     opcoes: { id: string; chave: string }[],
     valor: string,
-    campo: 'travesseiro' | 'temperatura' | 'andar' | 'cama',
+    campo: 'travesseiro' | 'temperatura' | 'andar' | 'cama' | 'motivoViagem' | 'ocasiao' | 'contatoPreferido',
   ) => (
-    <div className="prefs-radio">
+    <div className="prefs-radio quiz-opcoes">
       {opcoes.map((o) => (
         <label key={o.id}>
           <input
@@ -132,7 +151,7 @@ export function PrefsWizard({
       case 0:
         return (
           <>
-            <div className="check-list">
+            <div className="check-list quiz-opcoes">
               {PREFS_OPCOES.map((o) => (
                 <label key={o.id}>
                   <input
@@ -162,7 +181,7 @@ export function PrefsWizard({
               'bebidas',
               draft.semAlcool ? PREFS_BEBIDAS_ALCOOL : [],
             )}
-            <div className="check-list">
+            <div className="check-list quiz-opcoes">
               <label>
                 <input type="checkbox" checked={draft.semAlcool} onChange={toggleSemAlcool} />
                 {t(lang, 'bebSemAlcool')}
@@ -204,7 +223,7 @@ export function PrefsWizard({
             {radios(PREFS_ANDAR, draft.andar, 'andar')}
             <p className="prefs-grupo">{t(lang, 'prefsCama')}</p>
             {radios(PREFS_CAMA, draft.cama, 'cama')}
-            <div className="check-list" style={{ marginTop: '.6rem' }}>
+            <div className="check-list quiz-opcoes" style={{ marginTop: '.6rem' }}>
               <label>
                 <input type="checkbox" checked={draft.silencioso} onChange={() => set('silencioso', !draft.silencioso)} />
                 {t(lang, 'quartoSilencioso')}
@@ -229,7 +248,7 @@ export function PrefsWizard({
             <Campo label={t(lang, 'rotinaLimpeza')}>
               <input type="time" value={draft.limpezaHora} onChange={(e) => set('limpezaHora', e.target.value)} />
             </Campo>
-            <div className="check-list">
+            <div className="check-list quiz-opcoes">
               <label>
                 <input type="checkbox" checked={draft.naoPerturbe} onChange={() => set('naoPerturbe', !draft.naoPerturbe)} />
                 {t(lang, 'naoPerturbe')}
@@ -245,49 +264,124 @@ export function PrefsWizard({
             </div>
           </>
         );
+      case 6:
+        return (
+          <>
+            <p className="prefs-grupo">{t(lang, 'prefsMotivo')}</p>
+            {radios(PREFS_MOTIVO_VIAGEM, draft.motivoViagem, 'motivoViagem')}
+            <Campo label={t(lang, 'motivoObs')}>
+              <textarea
+                value={draft.motivoObs}
+                onChange={(e) => set('motivoObs', e.target.value)}
+                placeholder={t(lang, 'motivoObsPh')}
+              />
+            </Campo>
+            <p className="prefs-grupo">{t(lang, 'prefsQuemViaja')}</p>
+            {checkList(PREFS_QUEM_VIAJA, draft.quemViaja, 'quemViaja')}
+            {draft.quemViaja.includes('familia-criancas') && (
+              <Campo label={t(lang, 'idadesCriancas')}>
+                <input
+                  value={draft.idadesCriancas}
+                  onChange={(e) => set('idadesCriancas', e.target.value)}
+                  placeholder={t(lang, 'idadesCriancasPh')}
+                />
+              </Campo>
+            )}
+            <Campo label={t(lang, 'quemViajaObs')}>
+              <textarea
+                value={draft.quemViajaObs}
+                onChange={(e) => set('quemViajaObs', e.target.value)}
+                placeholder={t(lang, 'quemViajaObsPh')}
+              />
+            </Campo>
+          </>
+        );
+      case 7:
+        return (
+          <>
+            <p className="prefs-grupo">{t(lang, 'prefsOcasiao')}</p>
+            {radios(PREFS_OCASIAO, draft.ocasiao, 'ocasiao')}
+            {draft.ocasiao === 'aniversario' && (
+              <p className="muted">{t(lang, 'prefsAniversarioNota')}</p>
+            )}
+            <p className="prefs-grupo">{t(lang, 'prefsAcessibilidade')}</p>
+            <div className="check-list quiz-opcoes">
+              {PREFS_ACESSIBILIDADE.map((o) => (
+                <label key={o.id}>
+                  <input
+                    type="checkbox"
+                    checked={draft.acessibilidade.includes(o.id)}
+                    onChange={() => toggleAcessibilidade(o.id)}
+                  />
+                  {t(lang, o.chave)}
+                </label>
+              ))}
+            </div>
+            <p className="prefs-grupo">{t(lang, 'prefsContato')}</p>
+            {radios(PREFS_CONTATO, draft.contatoPreferido, 'contatoPreferido')}
+          </>
+        );
       default:
         return checkList(PREFS_LAZER, draft.lazer, 'lazer');
     }
   };
 
+  // Layout da referência (print do Fabiano): topo com voltar, contador
+  // "02 de 8" e pular; barra de progresso; cartão branco com a pergunta
+  // e as respostas em pílulas; botão verde grande embaixo. Sem timer
+  // (preferências não têm tempo limite) e sem certo/errado (não há
+  // resposta errada em preferências — o verde + check marca a opção
+  // escolhida). As abas clicáveis saíram; a navegação é voltar/avançar.
   const corpo = (
-    <div>
-      <div className="prefs-passos" role="tablist">
-        {PASSOS.map((p, i) => (
-          <button
-            key={p.aba}
-            type="button"
-            role="tab"
-            aria-selected={passo === i}
-            className={`prefs-passo${passo === i ? ' ativo' : ''}${i < passo ? ' feito' : ''}`}
-            onClick={() => setPasso(i)}
-          >
-            {t(lang, p.aba)}
-          </button>
-        ))}
-      </div>
-      <p className="prefs-progresso">{t(lang, 'prefsPassoDe').replace('{n}', String(passo + 1))}</p>
-      <p className="muted" style={{ marginBottom: '.6rem' }}>{t(lang, PASSOS[passo].sub)}</p>
-      {conteudoEtapa()}
-      <div className="linha">
-        <button className="btn btn-outline" disabled={passo === 0 || salvando} onClick={() => setPasso(passo - 1)}>
-          {t(lang, 'prefsVoltar')}
+    <div className="quiz">
+      <div className="quiz-topo">
+        <button
+          type="button"
+          className="quiz-voltar"
+          disabled={passo === 0 || salvando}
+          onClick={() => setPasso(passo - 1)}
+          aria-label={t(lang, 'prefsVoltar')}
+        >
+          ←
         </button>
-        {!(ultimo && modo === 'aba') && (
-          <button className="btn btn-outline" disabled={salvando} onClick={pular}>
+        <p className="quiz-contador">
+          {t(lang, 'prefsPassoDe').replace('{n}', String(passo + 1).padStart(2, '0'))}
+        </p>
+        {!(ultimo && modo === 'aba') ? (
+          <button type="button" className="quiz-pular" disabled={salvando} onClick={pular}>
             {t(lang, 'pular')}
           </button>
+        ) : (
+          <span className="quiz-pular-vazio" aria-hidden="true" />
         )}
-        <button className="btn btn-gold" disabled={salvando} onClick={proximo}>
-          {ultimo ? t(lang, 'salvar') : t(lang, 'prefsProximo')}
-        </button>
       </div>
+      <div
+        className="quiz-barra"
+        role="progressbar"
+        aria-valuenow={passo + 1}
+        aria-valuemin={1}
+        aria-valuemax={PASSOS.length}
+      >
+        <div
+          className="quiz-barra-preenchida"
+          style={{ width: `${((passo + 1) / PASSOS.length) * 100}%` }}
+        />
+      </div>
+      <div className="quiz-cartao">
+        <p className="quiz-categoria">{t(lang, PASSOS[passo].aba)}</p>
+        <h3 className="quiz-pergunta">{t(lang, PASSOS[passo].titulo)}</h3>
+        <p className="muted" style={{ marginBottom: '.6rem' }}>{t(lang, PASSOS[passo].sub)}</p>
+        {conteudoEtapa()}
+      </div>
+      <button className="quiz-next" disabled={salvando} onClick={proximo}>
+        {ultimo ? t(lang, 'salvar') : t(lang, 'prefsProximo')}
+      </button>
     </div>
   );
 
   if (modo === 'modal') {
     return (
-      <Modal onFechar={onPularTudo ?? (() => undefined)} titulo={t(lang, PASSOS[passo].titulo)}>
+      <Modal onFechar={onPularTudo ?? (() => undefined)}>
         {corpo}
       </Modal>
     );

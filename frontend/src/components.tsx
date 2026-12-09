@@ -74,7 +74,7 @@ export function Campo({
   );
 }
 
-// ---------- Preferências do hóspede (assistente em 6 etapas) ----------
+// ---------- Preferências do hóspede (assistente em 8 etapas) ----------
 // Etapa 1 (a original, sem mudar os itens nem os textos): massagens,
 // descontos, frigobar, café da manhã no quarto, alergias (+ o texto
 // das alergias). Etapas 2–6: bebidas, comidas, quarto, rotina, lazer.
@@ -145,6 +145,40 @@ export const PREFS_LAZER = [
   { id: 'passeios', chave: 'lazerPasseios' },
   { id: 'trabalho', chave: 'lazerTrabalho' },
 ];
+// Etapas 7 e 8 — viagem, ocasião, acessibilidade e contato.
+export const PREFS_MOTIVO_VIAGEM = [
+  { id: 'lazer', chave: 'motivoLazer' },
+  { id: 'trabalho', chave: 'motivoTrabalho' },
+  { id: 'lua-de-mel', chave: 'motivoLuaMel' },
+  { id: 'familia', chave: 'motivoFamilia' },
+  { id: 'evento', chave: 'motivoEvento' },
+];
+export const PREFS_QUEM_VIAJA = [
+  { id: 'sozinho', chave: 'quemSozinho' },
+  { id: 'casal', chave: 'quemCasal' },
+  { id: 'familia-criancas', chave: 'quemFamiliaCriancas' },
+  { id: 'pet', chave: 'quemPet' },
+];
+export const PREFS_OCASIAO = [
+  { id: 'aniversario', chave: 'ocasAniversario' },
+  { id: 'lua-de-mel', chave: 'ocasLuaMel' },
+  { id: 'aniversario-casamento', chave: 'ocasAnivCasamento' },
+  { id: 'pedido-casamento', chave: 'ocasPedidoCasamento' },
+  { id: 'nenhuma', chave: 'ocasNenhuma' },
+];
+export const PREFS_ACESSIBILIDADE = [
+  { id: 'cadeirante', chave: 'acesCadeirante' },
+  { id: 'mobilidade-reduzida', chave: 'acesMobilidade' },
+  { id: 'terreo', chave: 'acesTerreo' },
+  { id: 'banheiro-adaptado', chave: 'acesBanheiro' },
+  { id: 'nenhuma', chave: 'acesNenhuma' },
+];
+export const PREFS_CONTATO = [
+  { id: 'whatsapp', chave: 'contatoWhatsapp' },
+  { id: 'email', chave: 'contatoEmail' },
+  { id: 'sms', chave: 'contatoSms' },
+  { id: 'ligacao', chave: 'contatoLigacao' },
+];
 
 export interface PrefsCompletas {
   preferencias: string[];
@@ -168,6 +202,15 @@ export interface PrefsCompletas {
   earlyCheckin: boolean;
   lateCheckout: boolean;
   lazer: string[];
+  // Etapas 7 e 8 — viagem, ocasião, acessibilidade e contato.
+  motivoViagem: string;
+  motivoObs: string;
+  quemViaja: string[];
+  idadesCriancas: string;
+  quemViajaObs: string;
+  ocasiao: string;
+  acessibilidade: string[];
+  contatoPreferido: string;
 }
 
 export const PREFS_COMPLETAS_VAZIAS: PrefsCompletas = {
@@ -178,6 +221,8 @@ export const PREFS_COMPLETAS_VAZIAS: PrefsCompletas = {
   silencioso: false, cama: '', toalhasExtras: false, blackout: false,
   acordar: '', limpezaHora: '', naoPerturbe: false, earlyCheckin: false, lateCheckout: false,
   lazer: [],
+  motivoViagem: '', motivoObs: '', quemViaja: [], idadesCriancas: '', quemViajaObs: '',
+  ocasiao: '', acessibilidade: [], contatoPreferido: '',
 };
 
 export function jsonParaPrefsCompletas(json: string): PrefsCompletas {
@@ -208,6 +253,14 @@ export function jsonParaPrefsCompletas(json: string): PrefsCompletas {
       earlyCheckin: o.earlyCheckin === true,
       lateCheckout: o.lateCheckout === true,
       lazer: lista(o.lazer),
+      motivoViagem: texto(o.motivoViagem),
+      motivoObs: texto(o.motivoObs),
+      quemViaja: lista(o.quemViaja),
+      idadesCriancas: texto(o.idadesCriancas),
+      quemViajaObs: texto(o.quemViajaObs),
+      ocasiao: texto(o.ocasiao),
+      acessibilidade: lista(o.acessibilidade),
+      contatoPreferido: texto(o.contatoPreferido),
     };
   } catch {
     return { ...PREFS_COMPLETAS_VAZIAS };
@@ -245,7 +298,10 @@ export function PrefsResumo({ prefs, lang }: { prefs: PreferenciasEquipe; lang: 
     prefs.travesseiro || prefs.temperatura || prefs.andar || prefs.silencioso ||
     prefs.cama || prefs.toalhasExtras || prefs.blackout ||
     prefs.acordar || prefs.limpezaHora || prefs.naoPerturbe || prefs.earlyCheckin || prefs.lateCheckout ||
-    (prefs.lazer ?? []).length > 0;
+    (prefs.lazer ?? []).length > 0 ||
+    prefs.motivoViagem || (prefs.motivoObs ?? '') !== '' ||
+    (prefs.quemViaja ?? []).length > 0 || (prefs.idadesCriancas ?? '') !== '' || (prefs.quemViajaObs ?? '') !== '' ||
+    prefs.ocasiao || (prefs.acessibilidade ?? []).length > 0 || prefs.contatoPreferido;
   if (!temAlgo) return <p className="muted">{t(lang, 'prefsSemPreferencias')}</p>;
   return (
     <div className="prefs-detalhe">
@@ -302,6 +358,28 @@ export function PrefsResumo({ prefs, lang }: { prefs: PreferenciasEquipe; lang: 
         <div>
           <p className="prefs-grupo">{t(lang, 'prefsSecLazer')}</p>
           <p>{chips(PREFS_LAZER, prefs.lazer)}</p>
+        </div>
+      )}
+      {(prefs.motivoViagem || (prefs.quemViaja ?? []).length > 0 || (prefs.motivoObs ?? '') !== '' || (prefs.idadesCriancas ?? '') !== '' || (prefs.quemViajaObs ?? '') !== '') && (
+        <div>
+          <p className="prefs-grupo">{t(lang, 'prefsSecViagem')}</p>
+          <p className="prefs-linhas">
+            {prefs.motivoViagem && <span>{t(lang, 'prefsMotivo')}: <strong>{rotulo(PREFS_MOTIVO_VIAGEM, prefs.motivoViagem)}</strong></span>}
+          </p>
+          <p>{chips(PREFS_QUEM_VIAJA, prefs.quemViaja)}</p>
+          {(prefs.idadesCriancas ?? '') !== '' && <p className="muted">{t(lang, 'idadesCriancas')}: {prefs.idadesCriancas}</p>}
+          {(prefs.motivoObs ?? '') !== '' && <p className="muted">“{prefs.motivoObs}”</p>}
+          {(prefs.quemViajaObs ?? '') !== '' && <p className="muted">“{prefs.quemViajaObs}”</p>}
+        </div>
+      )}
+      {(prefs.ocasiao || (prefs.acessibilidade ?? []).length > 0 || prefs.contatoPreferido) && (
+        <div>
+          <p className="prefs-grupo">{t(lang, 'prefsSecOcasiao')}</p>
+          <p className="prefs-linhas">
+            {prefs.ocasiao && <span>{t(lang, 'prefsOcasiao')}: <strong>{rotulo(PREFS_OCASIAO, prefs.ocasiao)}</strong></span>}
+            {prefs.contatoPreferido && <span>{t(lang, 'prefsContato')}: <strong>{rotulo(PREFS_CONTATO, prefs.contatoPreferido)}</strong></span>}
+          </p>
+          <p>{chips(PREFS_ACESSIBILIDADE, prefs.acessibilidade)}</p>
         </div>
       )}
     </div>

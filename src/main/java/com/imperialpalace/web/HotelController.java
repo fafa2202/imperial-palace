@@ -1077,8 +1077,11 @@ public class HotelController {
      * perfis (segurança — quem atende o hóspede precisa saber);
      * bebidas/comidas para Concierge, Restaurante e Recepção;
      * quarto/rotina para Governança, Camareira e Recepção; lazer para
-     * Spa, Concierge e Recepção. A Recepção vê tudo. Devolve null quando
-     * não há conta, não há JSON ou ele não abre (o campo some da linha).
+     * Spa, Concierge e Recepção; viagem e ocasião para Concierge e
+     * Recepção; acessibilidade para Governança, Camareira e Recepção;
+     * contato preferido só para a Recepção. A Recepção vê tudo. Devolve
+     * null quando não há conta, não há JSON ou ele não abre (o campo
+     * some da linha).
      */
     private Map<String, Object> preferenciasParaPerfil(String json, String perfil) {
         if (json == null || json.isBlank()) return null;
@@ -1093,6 +1096,8 @@ public class HotelController {
         boolean comidas = "concierge".equals(perfil) || "restaurante".equals(perfil) || "recepcao".equals(perfil);
         boolean quarto = "governanca".equals(perfil) || "camareira".equals(perfil) || "recepcao".equals(perfil);
         boolean lazer = "spa".equals(perfil) || "concierge".equals(perfil) || "recepcao".equals(perfil);
+        boolean viagem = "concierge".equals(perfil) || "recepcao".equals(perfil);
+        boolean acessib = "governanca".equals(perfil) || "camareira".equals(perfil) || "recepcao".equals(perfil);
         if (comidas) {
             copiarLista(o, out, "bebidas");
             copiar(o, out, "semAlcool");
@@ -1116,6 +1121,16 @@ public class HotelController {
             copiar(o, out, "lateCheckout");
         }
         if (lazer) copiarLista(o, out, "lazer");
+        if (viagem) {
+            copiar(o, out, "motivoViagem");
+            copiar(o, out, "motivoObs");
+            copiarLista(o, out, "quemViaja");
+            copiar(o, out, "idadesCriancas");
+            copiar(o, out, "quemViajaObs");
+            copiar(o, out, "ocasiao");
+        }
+        if (acessib) copiarLista(o, out, "acessibilidade");
+        if ("recepcao".equals(perfil)) copiar(o, out, "contatoPreferido");
         return out;
     }
 

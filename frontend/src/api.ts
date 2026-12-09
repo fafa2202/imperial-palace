@@ -689,6 +689,15 @@ export interface PreferenciasEquipe {
   earlyCheckin?: boolean;
   lateCheckout?: boolean;
   lazer?: string[];
+  // Etapas 7 e 8 — viagem, ocasião, acessibilidade e contato.
+  motivoViagem?: string;
+  motivoObs?: string;
+  quemViaja?: string[];
+  idadesCriancas?: string;
+  quemViajaObs?: string;
+  ocasiao?: string;
+  acessibilidade?: string[];
+  contatoPreferido?: string;
 }
 
 export interface PainelEquipeLinha {

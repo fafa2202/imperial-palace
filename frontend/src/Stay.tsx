@@ -745,7 +745,7 @@ export function CartoesTab({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
 }
 
 // ---------------- Preferências ----------------
-// O mesmo assistente em 6 etapas do cadastro — aqui dá para voltar e
+// O mesmo assistente em 8 etapas do cadastro — aqui dá para voltar e
 // mudar todas as respostas depois. A data de nascimento fica em
 // Configurações → Perfil (já existia lá); aqui ficam só as preferências.
 function PrefsTab({ lang, notify }: { lang: Lang; notify: (m: string) => void }) {

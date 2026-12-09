@@ -18,16 +18,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Assistente de preferências em 6 etapas:
+ * Assistente de preferências em 8 etapas:
  * - salvar cada etapa persiste na conta (o JSON inteiro volta no
  *   GET /conta), pular uma etapa não apaga as outras, editar depois
  *   em "Preferências" grava a nova versão;
+ * - etapas 7 (viagem) e 8 (ocasião, acessibilidade, contato) salvam
+ *   como as demais; pular a 7 não apaga as outras;
  * - sem token, 401;
  * - o painel da equipe devolve as preferências filtradas pelo cargo:
  *   alergias para todos (segurança), bebidas/comidas para o Concierge,
- *   quarto/rotina para a Governança, lazer para o Spa — e nada do que
- *   não é do cargo (ex.: o Spa não vê bebidas, a Governança não vê
- *   bebidas); hóspede recebe 403 e sem token 401.
+ *   quarto/rotina para a Governança, lazer para o Spa, viagem/ocasião
+ *   para Concierge e Recepção, acessibilidade para Governança,
+ *   Camareira e Recepção, contato preferido só para a Recepção — e
+ *   nada do que não é do cargo (ex.: o Spa não vê bebidas, a
+ *   Governança não vê bebidas nem viagem); hóspede recebe 403 e sem
+ *   token 401.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -47,7 +52,12 @@ class PreferenciasWizardTest {
             + "\"silencioso\":true,\"cama\":\"king\",\"toalhasExtras\":true,\"blackout\":false,"
             + "\"acordar\":\"07:00\",\"limpezaHora\":\"10:00\",\"naoPerturbe\":true,"
             + "\"earlyCheckin\":false,\"lateCheckout\":true,"
-            + "\"lazer\":[\"spa\",\"piscina\"]}";
+            + "\"lazer\":[\"spa\",\"piscina\"],"
+            + "\"motivoViagem\":\"familia\",\"motivoObs\":\"aniversário da minha mãe\","
+            + "\"quemViaja\":[\"familia-criancas\",\"pet\"],\"idadesCriancas\":\"5 e 8 anos\","
+            + "\"quemViajaObs\":\"vamos com minha mãe\","
+            + "\"ocasiao\":\"aniversario\",\"acessibilidade\":[\"terreo\",\"banheiro-adaptado\"],"
+            + "\"contatoPreferido\":\"whatsapp\"}";
 
     private String hospedeToken;
 
@@ -117,7 +127,7 @@ class PreferenciasWizardTest {
     }
 
     @Test
-    void salvarSeisEtapasPersisteNaConta() throws Exception {
+    void salvarOitoEtapasPersisteNaConta() throws Exception {
         salvarPrefs(hospedeToken, PREFS_COMPLETAS);
         String salvo = lerPrefs();
         org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"bebidas\":[\"cafe\",\"suco\"]"), salvo);
@@ -125,6 +135,28 @@ class PreferenciasWizardTest {
         org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"acordar\":\"07:00\""), salvo);
         org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"lazer\":[\"spa\",\"piscina\"]"), salvo);
         org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"alergias\":\"sem glúten\""), salvo);
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"motivoViagem\":\"familia\""), salvo);
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"quemViaja\":[\"familia-criancas\",\"pet\"]"), salvo);
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"idadesCriancas\":\"5 e 8 anos\""), salvo);
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"ocasiao\":\"aniversario\""), salvo);
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"acessibilidade\":[\"terreo\",\"banheiro-adaptado\"]"), salvo);
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"contatoPreferido\":\"whatsapp\""), salvo);
+    }
+
+    @Test
+    void pularEtapa7NaoApagaAsOutras() throws Exception {
+        salvarPrefs(hospedeToken, "{\"preferencias\":[\"massagens\"],\"alergias\":\"sem amendoim\","
+                + "\"lazer\":[\"spa\"]}");
+        // Pula a 7 (viagem) e responde a 8: o cliente manda o JSON com
+        // as etapas respondidas até aqui — 1 e 6 continuam lá, 7 vazia.
+        salvarPrefs(hospedeToken, "{\"preferencias\":[\"massagens\"],\"alergias\":\"sem amendoim\","
+                + "\"lazer\":[\"spa\"],\"ocasiao\":\"aniversario\","
+                + "\"acessibilidade\":[\"terreo\"],\"contatoPreferido\":\"whatsapp\"}");
+        String salvo = lerPrefs();
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("sem amendoim"), salvo);
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"lazer\":[\"spa\"]"), salvo);
+        org.junit.jupiter.api.Assertions.assertTrue(salvo.contains("\"ocasiao\":\"aniversario\""), salvo);
+        org.junit.jupiter.api.Assertions.assertFalse(salvo.contains("motivoViagem"), salvo);
     }
 
     @Test
@@ -177,6 +209,13 @@ class PreferenciasWizardTest {
         org.junit.jupiter.api.Assertions.assertFalse(prefsConcierge.containsKey("acordar"));
         // O Concierge organiza o lazer (passeios, transfer): vê a seção.
         org.junit.jupiter.api.Assertions.assertTrue(((java.util.List<?>) prefsConcierge.get("lazer")).contains("spa"));
+        // Viagem e ocasião são do Concierge; acessibilidade e contato não.
+        org.junit.jupiter.api.Assertions.assertEquals("familia", prefsConcierge.get("motivoViagem"));
+        org.junit.jupiter.api.Assertions.assertTrue(((java.util.List<?>) prefsConcierge.get("quemViaja")).contains("familia-criancas"));
+        org.junit.jupiter.api.Assertions.assertEquals("5 e 8 anos", prefsConcierge.get("idadesCriancas"));
+        org.junit.jupiter.api.Assertions.assertEquals("aniversario", prefsConcierge.get("ocasiao"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsConcierge.containsKey("acessibilidade"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsConcierge.containsKey("contatoPreferido"));
 
         // Governança: quarto/rotina + alergias; bebidas/comidas não.
         // (Não existe "governanca@" — o login da Governança é a Governanta.)
@@ -187,14 +226,36 @@ class PreferenciasWizardTest {
         org.junit.jupiter.api.Assertions.assertEquals("07:00", prefsGovernanca.get("acordar"));
         org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("bebidas"));
         org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("cafeManha"));
+        // Acessibilidade é da Governança; viagem, ocasião e contato não.
+        org.junit.jupiter.api.Assertions.assertTrue(((java.util.List<?>) prefsGovernanca.get("acessibilidade")).contains("terreo"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("motivoViagem"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("quemViaja"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("ocasiao"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("contatoPreferido"));
 
-        // Spa: lazer + alergias; bebidas e quarto não.
+        // Spa: lazer + alergias; bebidas e quarto não — e nada das
+        // etapas novas (viagem, acessibilidade e contato não são do Spa).
         String spa = login("gerente.spa@imperialpalace.com");
         java.util.Map<String, Object> prefsSpa = prefsDaReserva(spa, 404);
         org.junit.jupiter.api.Assertions.assertEquals("sem glúten", prefsSpa.get("alergias"));
         org.junit.jupiter.api.Assertions.assertTrue(((java.util.List<?>) prefsSpa.get("lazer")).contains("spa"));
         org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("bebidas"));
         org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("travesseiro"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("motivoViagem"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("acessibilidade"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("contatoPreferido"));
+
+        // Recepção vê tudo, incluindo as etapas novas.
+        String recepcao = login("recepcionista@imperialpalace.com");
+        java.util.Map<String, Object> prefsRecepcao = prefsDaReserva(recepcao, 404);
+        org.junit.jupiter.api.Assertions.assertEquals("sem glúten", prefsRecepcao.get("alergias"));
+        org.junit.jupiter.api.Assertions.assertTrue(((java.util.List<?>) prefsRecepcao.get("bebidas")).contains("cafe"));
+        org.junit.jupiter.api.Assertions.assertEquals("firme", prefsRecepcao.get("travesseiro"));
+        org.junit.jupiter.api.Assertions.assertTrue(((java.util.List<?>) prefsRecepcao.get("lazer")).contains("spa"));
+        org.junit.jupiter.api.Assertions.assertEquals("familia", prefsRecepcao.get("motivoViagem"));
+        org.junit.jupiter.api.Assertions.assertEquals("aniversario", prefsRecepcao.get("ocasiao"));
+        org.junit.jupiter.api.Assertions.assertTrue(((java.util.List<?>) prefsRecepcao.get("acessibilidade")).contains("banheiro-adaptado"));
+        org.junit.jupiter.api.Assertions.assertEquals("whatsapp", prefsRecepcao.get("contatoPreferido"));
 
         // Hóspede não entra no painel; sem token, 401.
         mock.perform(get("/api/equipe/painel").header("X-Auth-Token", hospedeToken))
