@@ -1140,18 +1140,22 @@ footer .social a svg{width:18px;height:18px;display:block}
 .chat-equipe-story b{font-size:.82rem}
 .chat-equipe-story small{font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Web e tablet: duas colunas (lista + conversa), sem a barra de pílula,
-   sem o botão voltar e sem o X da conversa (o X do topo fecha o chat). */
+   sem o botão voltar e sem o X da conversa (o X do topo fecha o chat).
+   §46 — sem bordas pesadas: a lista ocupa ~35% (conversa ~65%), a
+   divisória e as linhas do topo/rodapé da conversa são só um filete
+   bem claro (#e9eef2); busca e campo de mensagem já eram pílulas sem
+   borda e continuam assim; o chat já era tela cheia (fixed inset:0),
+   sem cartão flutuante nem margens. */
 @media (min-width:861px){
   .chat-web{flex-direction:row}
-  .chat-painel-esq{width:320px;flex:none;border-right:1px solid var(--line)}
+  .chat-painel-esq{flex:0 0 35%;min-width:320px;max-width:560px;border-right:1px solid #e9eef2}
   .chat-painel-dir{display:flex}
   .chat-web.com-conversa .chat-painel-esq{display:flex}
   .chat-barra{display:none}
   .chat-voltar{display:none}
   .chat-conv-fechar{display:none}
-}
-@media (min-width:1024px){
-  .chat-painel-esq{width:400px}
+  .chat-conv-topo{border-bottom:1px solid #e9eef2}
+  .chat-enviar{border-top:1px solid #e9eef2}
 }
 @media (max-width:860px){
   .chat-equipe-paineis{grid-template-columns:1fr}
