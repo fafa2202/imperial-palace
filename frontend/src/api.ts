@@ -256,6 +256,8 @@ export interface ConfigConta {
   fonteGrande: boolean;
   altoContraste: boolean;
   reduzirAnimacoes: boolean;
+  /** Modo escuro: claro é o padrão; escuro só quando o usuário escolhe. */
+  modoEscuro: boolean;
   idioma: string;
   notifEmail: boolean;
   notifSms: boolean;
@@ -264,14 +266,42 @@ export interface ConfigConta {
 }
 
 export const CONFIG_PADRAO: ConfigConta = {
-  fonteGrande: false, altoContraste: false, reduzirAnimacoes: false, idioma: '',
+  fonteGrande: false, altoContraste: false, reduzirAnimacoes: false, modoEscuro: false, idioma: '',
   notifEmail: true, notifSms: false, notifPush: true, marketing: false,
 };
 
+/** Tema do visitante (sem login): fica no navegador, 'claro' é o padrão. */
+export const TEMA_KEY = 'imperial-tema';
+/** Evento disparado sempre que o tema muda, para o cabeçalho acompanhar
+ *  (o checkbox de Configurações muda o tema sem passar pelo App). */
+export const TEMA_MUDOU_EVENTO = 'imperial-tema-mudou';
+
+export function lerTemaEscuro(): boolean {
+  try {
+    return localStorage.getItem(TEMA_KEY) === 'escuro';
+  } catch {
+    return false;
+  }
+}
+
+/** Aplica o tema na hora (classe no <html> + guarda no navegador) e
+ *  avisa quem estiver ouvindo. Nada de detecção automática do sistema:
+ *  só fica escuro quando o usuário escolhe. */
+export function aplicarTemaEscuro(escuro: boolean) {
+  document.documentElement.classList.toggle('tema-escuro', escuro);
+  try {
+    localStorage.setItem(TEMA_KEY, escuro ? 'escuro' : 'claro');
+  } catch {
+    // Navegador sem localStorage: o tema vale só nesta página.
+  }
+  window.dispatchEvent(new Event(TEMA_MUDOU_EVENTO));
+}
+
 /**
  * Aplica a acessibilidade da conta no documento, na hora: fonte grande
- * (aumenta a fonte-base, e o site é em rem), alto contraste e redução de
- * animações. Chamada no login e sempre que a configuração muda.
+ * (aumenta a fonte-base, e o site é em rem), alto contraste, redução de
+ * animações e modo escuro. Chamada no login e sempre que a configuração
+ * muda. A config da conta vence e sobrescreve o tema do navegador.
  */
 export function aplicarAcessibilidade(config: Partial<ConfigConta> | null | undefined) {
   const c = { ...CONFIG_PADRAO, ...(config ?? {}) };
@@ -279,6 +309,7 @@ export function aplicarAcessibilidade(config: Partial<ConfigConta> | null | unde
   html.classList.toggle('fonte-grande', !!c.fonteGrande);
   html.classList.toggle('alto-contraste', !!c.altoContraste);
   html.classList.toggle('reduzir-animacoes', !!c.reduzirAnimacoes);
+  aplicarTemaEscuro(!!c.modoEscuro);
 }
 
 const SESSAO_KEY = 'imperial-sessao';

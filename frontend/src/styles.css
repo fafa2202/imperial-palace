@@ -84,6 +84,10 @@ html.reduzir-animacoes *,html.reduzir-animacoes *::before,html.reduzir-animacoes
 .danger-zone{border:1.5px solid var(--red);border-radius:14px;padding:1rem 1.1rem;background:#fff}
 .sino{position:relative;background:transparent;border:none;color:#fff;width:40px;height:40px;padding:0;cursor:pointer;font-size:1.05rem;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .sino .bolinha{position:absolute;top:-2px;right:-2px;min-width:21px;height:21px;border-radius:999px;background:var(--red);color:#fff;font-size:.75rem;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
+/* Botão de tema (sol/lua) no cabeçalho: mesmo padrão do sino, 40px,
+   ao lado do seletor de idioma, para todo mundo (logado ou não). */
+.tema-btn{position:relative;background:transparent;border:none;color:#fff;width:40px;height:40px;padding:0;cursor:pointer;font-size:1.15rem;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.tema-btn:hover{color:var(--gold)}
 /* Presença em tempo real: sessões de verdade com o site aberto. */
 .presenca-selo{display:flex;align-items:center;gap:.4rem;color:#fff;font-size:.85rem;white-space:nowrap;height:40px;padding:0 .2rem;flex-shrink:0}
 .presenca-selo b{font-weight:700}
@@ -1161,4 +1165,175 @@ footer .social a svg{width:18px;height:18px;display:block}
   .chat-equipe-paineis{grid-template-columns:1fr}
   .chat-equipe-lista{max-height:230px}
   .chat-equipe-msgs{min-height:220px}
+}
+
+/* ---------- modo escuro (§47) ---------- */
+/* O claro continua sendo o padrão; o site só fica escuro quando o usuário
+   escolhe (botão sol/lua no cabeçalho ou Configurações → Acessibilidade).
+   Nada de detecção automática do sistema. A identidade verde-escuro e
+   dourado do hotel é mantida: só as superfícies claras ficam escuras
+   (fundo verde bem escuro, cartões um pouco mais claros que o fundo),
+   texto claro, dourado nos detalhes. Nada de preto puro nem cinza
+   azulado. O QR do PIX e do comprovante continua com fundo branco de
+   propósito — QR precisa de fundo claro para escanear. */
+html.tema-escuro{
+  color-scheme:dark;
+  --bg:#0f1f1a; --sky:#1a2f25; --white:#16281f; --ink:#e8efe9; --muted:#a9bbae;
+  --line:#2a4034; --navy:#dcebe2; --gold2:#e9c886; --gold-soft:#2e2a17;
+  --accent:#8fc3e0; --warn-bg:#33291a; --warn-line:#6b5a2a; --warn-ink:#f0d9a0;
+  --ok:#34a76b; --red:#ff8a70;
+  --shadow:0 10px 30px rgba(0,0,0,.45);
+}
+/* Alto contraste junto com o escuro: os tons de alto contraste do claro
+   (tinta escura sobre fundo claro) seriam ilegíveis no fundo escuro. */
+html.tema-escuro.alto-contraste{--ink:#ffffff;--muted:#d5e2d8;--line:#4a6355}
+html.tema-escuro.alto-contraste .muted{color:#d5e2d8}
+html.tema-escuro.alto-contraste .btn-ghost{border-color:#fff;color:#fff}
+
+/* Superfícies brancas do claro viram o cartão escuro. */
+html.tema-escuro .booking-bar, html.tema-escuro .quarto-card, html.tema-escuro .oferta,
+html.tema-escuro .plano-card, html.tema-escuro .depo-card, html.tema-escuro .depo-video-card,
+html.tema-escuro .depo-citacao, html.tema-escuro .depo-video-fallback, html.tema-escuro .galeria-item,
+html.tema-escuro .galeria-video, html.tema-escuro .fact, html.tema-escuro .stat,
+html.tema-escuro .exp-card, html.tema-escuro .mapfill, html.tema-escuro .mapstrip>div,
+html.tema-escuro .detail, html.tema-escuro .adv-strip>div, html.tema-escuro .stay-cards>div,
+html.tema-escuro .revfill, html.tema-escuro .card, html.tema-escuro .indicador,
+html.tema-escuro .tarefa, html.tema-escuro .trustbar, html.tema-escuro .mapa-card,
+html.tema-escuro .mapa-quarto, html.tema-escuro .quiz-cartao, html.tema-escuro .quiz-opcoes label,
+html.tema-escuro .quiz-voltar, html.tema-escuro .menu-usuario-painel, html.tema-escuro .sino-painel,
+html.tema-escuro .modal-fechar, html.tema-escuro .pag-tab, html.tema-escuro .tab,
+html.tema-escuro .chip, html.tema-escuro .prefs-passo, html.tema-escuro .prefs-chip,
+html.tema-escuro .setor-pill, html.tema-escuro .comprovante, html.tema-escuro .pix-box,
+html.tema-escuro .danger-zone, html.tema-escuro .admin-menu, html.tema-escuro .admin-topo,
+html.tema-escuro .sr-card, html.tema-escuro .sr-select, html.tema-escuro .sr-chip,
+html.tema-escuro .chat-vivo, html.tema-escuro .chat-web, html.tema-escuro .chat-painel-esq,
+html.tema-escuro .chat-conv-topo, html.tema-escuro .chat-enviar, html.tema-escuro .chat-sino,
+html.tema-escuro .chat-sino-painel, html.tema-escuro .chat-story-modal, html.tema-escuro .chat-story-anel,
+html.tema-escuro .chat-boasvindas-canal, html.tema-escuro .chat-equipe-lista,
+html.tema-escuro .chat-equipe-conversa, html.tema-escuro .chat-equipe-stories,
+html.tema-escuro .chat-anexo, html.tema-escuro .chat-msg, html.tema-escuro .chat-msg-apagar,
+html.tema-escuro .ia-balao, html.tema-escuro .ia-sugestao, html.tema-escuro .ia-msg.ia,
+html.tema-escuro .ia-composer, html.tema-escuro .ia-acao button, html.tema-escuro .tour-modal,
+html.tema-escuro .galeria-fechar, html.tema-escuro .lb-nav, html.tema-escuro .lightbox button,
+html.tema-escuro .btn-outline, html.tema-escuro .depo-nav button, html.tema-escuro .qty button,
+html.tema-escuro .admin .btn-branco, html.tema-escuro .dz-btn-outline{background-color:var(--white)}
+
+/* Faixas coloridas das seções: tons claros viram verde bem escuro. */
+html.tema-escuro .quartos-bg{background:#122019}
+html.tema-escuro .mapa-bg{background:#12241c}
+html.tema-escuro .exp-bg{background:#1d2318}
+html.tema-escuro .vant-bg{background:var(--bg)}
+html.tema-escuro .estadia-bg{background:#1e2415}
+html.tema-escuro .gestao-bg{background:#132019}
+html.tema-escuro .painel-bg{background:#12241f}
+html.tema-escuro .escura{background:#0a1a13}
+html.tema-escuro .poolband{background:linear-gradient(90deg,#14352a,#16281f,#14352a);color:#a7d8c0}
+
+/* --navy virou tinta clara para os textos; tudo que era fundo azul-marinho
+   com texto branco passa a verde vivo para continuar visível. */
+html.tema-escuro .btn-gold, html.tema-escuro .btn-dark{background:#1e7d46}
+html.tema-escuro .btn-gold:hover{background:#186839}
+html.tema-escuro .gobtn{background:#1e7d46}
+html.tema-escuro .gobtn:hover{background:#186839}
+html.tema-escuro .tab.ativo, html.tema-escuro .chip.ativo, html.tema-escuro .prefs-passo.ativo{background:#1e7d46;border-color:#1e7d46;color:#fff}
+html.tema-escuro .ia-msg.eu{background:#1e7d46}
+html.tema-escuro .ia-opcoes button{background:#1e7d46}
+html.tema-escuro .ia-opcoes button:hover{background:#186839}
+html.tema-escuro .depo-avatar, html.tema-escuro .passo-num{background:#1e7d46}
+html.tema-escuro .foto-perfil, html.tema-escuro .foto-perfil-mini{background:#1e7d46}
+html.tema-escuro .mapa-quarto.selecionado{background:#1e7d46;border-color:#1e7d46}
+html.tema-escuro .badge.info{background:#1e7d46}
+html.tema-escuro .tabela th{background:#14352a}
+html.tema-escuro .chave{background:#14352a}
+html.tema-escuro .toast{background:#14352a}
+html.tema-escuro .ia-cabecalho{background:linear-gradient(135deg,#0e3b2e,#071e2e)}
+html.tema-escuro .ia-balao::after{border-left-color:var(--white)}
+html.tema-escuro .ia-composer input{background:var(--bg)}
+
+/* Botão branco do hero/oferta continua claro no escuro, para destacar. */
+html.tema-escuro .btn-branco{background:#e8efe9;color:#0e3b2e}
+html.tema-escuro .btn-branco:hover{background:#d5e2d8}
+
+/* Campos de escrita: fundo escuro + texto claro em tudo. */
+html.tema-escuro input, html.tema-escuro select, html.tema-escuro textarea{background-color:#1a2f25;color:var(--ink);border-color:var(--line)}
+html.tema-escuro .booking-bar input, html.tema-escuro .booking-bar select,
+html.tema-escuro .chat-busca input, html.tema-escuro .admin-busca input,
+html.tema-escuro .sr-valor-input{background-color:transparent}
+html.tema-escuro .admin-busca input{color:var(--dz-ink)}
+
+/* Tabelas e linhas. */
+html.tema-escuro .tabela th, html.tema-escuro .tabela td{border-bottom-color:var(--line)}
+html.tema-escuro .extrato-linha, html.tema-escuro .notif{border-bottom-color:var(--line)}
+
+/* Avisos e estados do mapa: tons quentes escuros, texto claro. */
+html.tema-escuro .alerta{background:var(--gold-soft)}
+html.tema-escuro .aviso-ocupado, html.tema-escuro .warnbox, html.tema-escuro .prefs-alergia{background:#3a1f16;border-color:#6b3a28;color:#f2b8a5}
+html.tema-escuro .mapa-quarto{border-color:var(--line)}
+html.tema-escuro .mapa-quarto.ocupado{background:#3a1f16;border-color:#6b3a28}
+html.tema-escuro .mapa-quarto.limpeza{background:#332a12;border-color:#8a6d1a}
+html.tema-escuro .mapa-quarto.manutencao{background:#33200f;border-color:#8a5a2a}
+html.tema-escuro .pill-ocupado{color:#c8d4cc;border-color:#4a6355}
+html.tema-escuro .pill-limpeza{background:#332a12;color:#e8c96a;border-color:#8a6d1a}
+html.tema-escuro .pill-manutencao{background:#33200f;color:#f0a878;border-color:#8a5a2a}
+html.tema-escuro .legenda i.lg.livre{background:var(--white)}
+html.tema-escuro .legenda i.lg.ocupado{background:#5a6b62}
+html.tema-escuro .legenda i.lg.selecionado{background:#1e7d46}
+html.tema-escuro .stay-locked{background:rgba(255,255,255,.06)}
+html.tema-escuro .tag{background:#1d332a}
+html.tema-escuro .menu-usuario-painel button:hover{background:#1d332a}
+html.tema-escuro .estrelas button{color:#4a6355}
+html.tema-escuro .quiz-barra{background:#2a4034}
+html.tema-escuro .quiz-opcoes label:has(input:checked){background:#14352a}
+html.tema-escuro .quiz-principal .quiz-cartao{background:transparent}
+html.tema-escuro .pag-tab{border-color:var(--line)}
+html.tema-escuro .pag-tab.ativo{background:#1d332a}
+html.tema-escuro .depo-dots button{background:#2a4034}
+
+/* ---------- admin + Relatório de Vendas ---------- */
+html.tema-escuro .admin{
+  background:#0c1a14;
+  --dz-ink:#e8efe9; --dz-mut:#a9bbae; --dz-line:#2a4034; --dz-soft:#1d332a;
+  --dz-shadow:0 4px 16px rgba(0,0,0,.4);
+}
+html.tema-escuro .admin-menu button:hover{background:#1d332a}
+html.tema-escuro .admin-busca, html.tema-escuro .admin-sino, html.tema-escuro .cmd-chip{background:#1d332a}
+html.tema-escuro .admin-sino{color:#dcebe2}
+html.tema-escuro .admin-avatar{color:#dcebe2}
+html.tema-escuro .admin-menu .voltar{color:#7fce9f}
+html.tema-escuro .dz-btn-outline{border-color:var(--dz-line);color:#dcebe2}
+html.tema-escuro .admin .btn-outline{border-color:var(--dz-line);color:#dcebe2}
+html.tema-escuro .admin .btn-branco{color:#dcebe2}
+html.tema-escuro .admin .tab{border-color:var(--dz-line);color:#dcebe2}
+html.tema-escuro .admin .indicador input{color:#e8efe9}
+html.tema-escuro .admin .tabela thead{background:var(--dz-dark)}
+html.tema-escuro .sr-kpi{background-color:var(--white);background-image:radial-gradient(circle,rgba(255,255,255,.06) 1px,transparent 1.5px)}
+html.tema-escuro .sr-kpi.cheio{background:radial-gradient(160px 160px at 88% -10%,rgba(255,255,255,.22),transparent 70%),linear-gradient(135deg,var(--dz-green2),var(--dz-dark))}
+html.tema-escuro .sr-icone{background:#1d332a;color:#cfe0d8}
+html.tema-escuro .sr-kpi.cheio .sr-icone{background:#fff;color:var(--dz-dark)}
+html.tema-escuro .sr-select, html.tema-escuro .sr-chip{border-color:var(--dz-line);color:#dcebe2}
+html.tema-escuro .sr-pizza{background:#1d332a}
+html.tema-escuro .sr-origem-barra{background:#2a4034}
+
+/* ---------- chat ao vivo (§46: a divisória #e9eef2 vira filete escuro;
+   a proporção lista 35% / conversa 65% não muda) ---------- */
+html.tema-escuro .chat-painel-esq{border-right-color:#22382c}
+html.tema-escuro .chat-conv-topo{border-bottom-color:#22382c}
+html.tema-escuro .chat-enviar{border-top-color:#22382c}
+html.tema-escuro .chat-linha.ativa, html.tema-escuro .chat-equipe-linha.ativa{background:#1d332a}
+html.tema-escuro .chat-msg.minha{background:#1e7d46;border-color:#1e7d46}
+html.tema-escuro .chat-pilula{background:#1e7d46}
+html.tema-escuro .chat-enviar-btn{background:#1e7d46}
+html.tema-escuro .chat-avatar-canal, html.tema-escuro .chat-eu-iniciais,
+html.tema-escuro .chat-equipe-avatar-iniciais, html.tema-escuro .chat-story-iniciais,
+html.tema-escuro .chat-story-viewer-autor span{background:#1e7d46}
+html.tema-escuro .galeria-overlay .chip.ativo{background:#e8efe9;color:#0e3b2e}
+
+/* Menu mobile do cabeçalho: fundo escuro (a regra do claro usa --navy,
+   que no escuro virou tinta clara). */
+@media (max-width:1100px){
+  html.tema-escuro .topo nav{background:#0c1a14}
+}
+/* Quiz no desktop: o painel de respostas continua sendo o cartão escuro. */
+@media (min-width:1024px){
+  html.tema-escuro .quiz{background:var(--white)}
 }

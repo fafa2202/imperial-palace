@@ -274,7 +274,7 @@ public class AuthService {
 
     /** Chaves de configuração aceitas (acessibilidade + privacidade + idioma). */
     public static final Set<String> CONFIG_CHAVES = Set.of(
-            "fonteGrande", "altoContraste", "reduzirAnimacoes", "idioma",
+            "fonteGrande", "altoContraste", "reduzirAnimacoes", "modoEscuro", "idioma",
             "notifEmail", "notifSms", "notifPush", "marketing");
 
     /** Configuração padrão: tudo desligado, notificações por e-mail e push ligadas. */
@@ -283,6 +283,7 @@ public class AuthService {
         padrao.put("fonteGrande", false);
         padrao.put("altoContraste", false);
         padrao.put("reduzirAnimacoes", false);
+        padrao.put("modoEscuro", false);
         padrao.put("idioma", "");
         padrao.put("notifEmail", true);
         padrao.put("notifSms", false);

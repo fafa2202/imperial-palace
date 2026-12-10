@@ -267,6 +267,44 @@ class ConfiguracoesTest {
     }
 
     @Test
+    void modoEscuroPadraoDesligadoSalvaEDevolveEIgnoraTipoErrado() throws Exception {
+        String email = emailTeste();
+        String token = cadastrar(email, "senha123");
+        try {
+            // Padrão: claro (false) numa conta nova.
+            mock.perform(get("/api/conta").header("X-Auth-Token", token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.config.modoEscuro").value(false));
+            // Aceita e persiste: liga o escuro...
+            mock.perform(post("/api/conta/config")
+                            .header("X-Auth-Token", token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"config\":{\"modoEscuro\":true}}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.config.modoEscuro").value(true));
+            mock.perform(get("/api/conta").header("X-Auth-Token", token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.config.modoEscuro").value(true));
+            // ...e desliga de volta.
+            mock.perform(post("/api/conta/config")
+                            .header("X-Auth-Token", token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"config\":{\"modoEscuro\":false}}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.config.modoEscuro").value(false));
+            // Valor fora do tipo é ignorado (não vira true nem quebra).
+            mock.perform(post("/api/conta/config")
+                            .header("X-Auth-Token", token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"config\":{\"modoEscuro\":\"sim\"}}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.config.modoEscuro").value(false));
+        } finally {
+            excluirConta(token);
+        }
+    }
+
+    @Test
     void exportarDadosTrazPerfilEReservasSemSenha() throws Exception {
         String email = emailTeste();
         String token = cadastrar(email, "senha123");

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BRL, CONFIG_PADRAO, aplicarAcessibilidade, ehHospede, getConta, getNotificacoes, getPresenca, guardarSessao,
-  heartbeatPresenca, hojeMais, lerSessao, listarQuartos,
-  logout, mapaQuartos, marcarNotificacoesLidas, meuCanalChat, trocarPlano,
+  BRL, CONFIG_PADRAO, TEMA_MUDOU_EVENTO, aplicarAcessibilidade, aplicarTemaEscuro, ehHospede, getConta, getNotificacoes, getPresenca, guardarSessao,
+  heartbeatPresenca, hojeMais, lerSessao, lerTemaEscuro, listarQuartos,
+  logout, mapaQuartos, marcarNotificacoesLidas, meuCanalChat, salvarConfig, trocarPlano,
   type Notificacao, type Presenca, type Quarto, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
 import { AuthModal } from './Auth';
@@ -144,6 +144,41 @@ export default function App() {
   const [naoLidas, setNaoLidas] = useState(0);
   const [sinoAberto, setSinoAberto] = useState(false);
   const [menuUsuarioAberto, setMenuUsuarioAberto] = useState(false);
+
+  /** Modo escuro: a fonte da verdade é o navegador (localStorage
+   *  'imperial-tema'); ao logar, a config da conta vence e sobrescreve.
+   *  O claro é o padrão — nada de detecção automática do sistema. */
+  const [escuro, setEscuro] = useState<boolean>(() => lerTemaEscuro());
+
+  /** Troca o tema na hora, fecha o menu do usuário (mesmo padrão do sino)
+   *  e persiste: no navegador sempre; na conta, quando logado. */
+  function alternarTema() {
+    const novo = !escuro;
+    setEscuro(novo);
+    aplicarTemaEscuro(novo);
+    setMenuUsuarioAberto(false);
+    if (sessao) void salvarConfig({ modoEscuro: novo }).catch(() => undefined);
+  }
+
+  /** Acompanha o tema quando ele muda fora do cabeçalho (o checkbox de
+   *  Configurações → Acessibilidade também troca o tema na hora). */
+  useEffect(() => {
+    const sincronizar = () => setEscuro(lerTemaEscuro());
+    window.addEventListener(TEMA_MUDOU_EVENTO, sincronizar);
+    return () => window.removeEventListener(TEMA_MUDOU_EVENTO, sincronizar);
+  }, []);
+
+  /** Visitante: aplica o tema guardado no navegador ao abrir o site. */
+  useEffect(() => {
+    aplicarTemaEscuro(lerTemaEscuro());
+  }, []);
+
+  /** Ao sair (ou excluir a conta), volta a acessibilidade ao padrão mas
+   *  mantém o tema do navegador — o visitante escolheu, não o sistema. */
+  function resetarAcessibilidadeVisitante() {
+    aplicarAcessibilidade({ ...CONFIG_PADRAO, modoEscuro: lerTemaEscuro() });
+    setEscuro(lerTemaEscuro());
+  }
 
   const [toast, setToast] = useState('');
   const notify = useCallback((m: string) => {
@@ -296,7 +331,7 @@ export default function App() {
     setStayAberto(false);
     setConfigAberto(false);
     setChatAberto(false);
-    aplicarAcessibilidade(CONFIG_PADRAO);
+    resetarAcessibilidadeVisitante();
     notify('Você saiu. Até logo!');
   }
 
@@ -322,12 +357,13 @@ export default function App() {
     if (canalChat) { setAdminAbaInicial('chat'); setAdminAberto(true); }
   }
 
-  /** Acessibilidade da conta (fonte, contraste, animações, idioma):
-   *  aplica quando a sessão muda e volta ao padrão ao sair. */
+  /** Acessibilidade da conta (fonte, contraste, animações, idioma, tema):
+   *  aplica quando a sessão muda; sem sessão, vale o tema do navegador. */
   useEffect(() => {
-    if (!sessao) { aplicarAcessibilidade(CONFIG_PADRAO); return; }
+    if (!sessao) { resetarAcessibilidadeVisitante(); return; }
     getConta().then((c) => {
       aplicarAcessibilidade(c.config);
+      setEscuro(!!c.config?.modoEscuro);
       if (c.config?.idioma) setLang(c.config.idioma as Lang);
     }).catch(() => undefined);
   }, [sessao]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -383,6 +419,14 @@ export default function App() {
           <select className="lang-sel" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Idioma">
             {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
+          <button
+            className="tema-btn"
+            aria-label={escuro ? t(lang, 'temaAlternarParaClaro') : t(lang, 'temaAlternarParaEscuro')}
+            title={escuro ? t(lang, 'temaAlternarParaClaro') : t(lang, 'temaAlternarParaEscuro')}
+            onClick={alternarTema}
+          >
+            {escuro ? '☀' : '🌙'}
+          </button>
           {presenca.online > 0 && (
             <span className="presenca-selo" aria-label={`${presenca.online} ${t(lang, 'presencaOnline')}`}>
               <i className="presenca-bolinha" />
@@ -1141,7 +1185,7 @@ export default function App() {
           onSessaoAtualizada={(s) => { guardarSessao(s); setSessao(s); }}
           onContaExcluida={() => {
             setStayAberto(false); setAdminAberto(false); setConfigAberto(false);
-            guardarSessao(null); setSessao(null); aplicarAcessibilidade(CONFIG_PADRAO);
+            guardarSessao(null); setSessao(null); resetarAcessibilidadeVisitante();
           }}
         />
       )}
@@ -1155,7 +1199,7 @@ export default function App() {
           onSessaoAtualizada={(s) => { guardarSessao(s); setSessao(s); }}
           onContaExcluida={() => {
             setStayAberto(false); setAdminAberto(false); setConfigAberto(false);
-            guardarSessao(null); setSessao(null); aplicarAcessibilidade(CONFIG_PADRAO);
+            guardarSessao(null); setSessao(null); resetarAcessibilidadeVisitante();
           }}
           notify={notify}
         />

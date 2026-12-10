@@ -392,7 +392,7 @@ function AcessibilidadeSecao({ lang, conta, onIdioma }: {
     }
   }
 
-  const toggle = (chave: 'fonteGrande' | 'altoContraste' | 'reduzirAnimacoes') =>
+  const toggle = (chave: 'fonteGrande' | 'altoContraste' | 'reduzirAnimacoes' | 'modoEscuro') =>
     () => void mudar({ ...config, [chave]: !config[chave] });
 
   return (
@@ -409,6 +409,10 @@ function AcessibilidadeSecao({ lang, conta, onIdioma }: {
         <label>
           <input type="checkbox" checked={config.reduzirAnimacoes} onChange={toggle('reduzirAnimacoes')} />
           {t(lang, 'configReduzirAnimacoes')}
+        </label>
+        <label>
+          <input type="checkbox" checked={config.modoEscuro} onChange={toggle('modoEscuro')} />
+          {t(lang, 'configModoEscuro')}
         </label>
       </div>
       <Campo label={t(lang, 'configIdioma')}>
