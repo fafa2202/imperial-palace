@@ -1007,14 +1007,21 @@ footer .social a svg{width:18px;height:18px;display:block}
 .hospede-cel{display:inline-flex;align-items:center}
 .stay-perfil{display:flex;gap:.8rem;align-items:center;margin-bottom:1rem}
 .stay-perfil p{margin:.15rem 0 0}
-
-/* ---------- Chat ao vivo (§44) — o desenho do print: tela de celular,
-   topo com "Olá, [nome]" / "Suas conversas" e sino; busca; Stories com
-   anel dourado; lista com prévia, horário e bolinha de não lidas; barra
-   com a pílula "Chats". Cores do hotel (verde-escuro/dourado), nada de
-   roxo. No desktop a mesma coluna única centralizada (máx. 520px). */
-.chat-vivo{position:fixed;inset:0;z-index:300;background:var(--bg);display:flex;justify-content:center}
-.chat-coluna{position:relative;width:min(520px,100%);height:100dvh;background:#fff;display:flex;flex-direction:column;box-shadow:0 0 40px rgba(12,42,63,.18)}
+/* ---------- Chat ao vivo (§45) — mobile igual ao print de referência do
+   Fabiano: tela cheia de borda a borda, topo com avatar + "Olá, [nome]" /
+   "Suas conversas" em serifada + sino; busca arredondada; Stories com
+   anel dourado (primeiro as do hotel, com fotos reais da galeria);
+   lista com prévia, horário e bolinha de não lidas; barra inferior clara
+   com a pílula verde "Conversas" + câmera. Web (a partir de 861px) em
+   duas colunas estilo WhatsApp Web: lista à esquerda, conversa (ou
+   boas-vindas) à direita, sem a barra de pílula. Cores do hotel
+   (verde-escuro/dourado), nada de roxo. */
+.chat-vivo{position:fixed;inset:0;z-index:300;background:#fff}
+.chat-web{display:flex;flex-direction:column;height:100dvh;background:#fff}
+.chat-painel-esq{position:relative;flex:1;display:flex;flex-direction:column;min-height:0;background:#fff}
+.chat-painel-dir{display:none;flex:1;flex-direction:column;min-height:0;background:var(--bg)}
+.chat-web.com-conversa .chat-painel-esq{display:none}
+.chat-web.com-conversa .chat-painel-dir{display:flex}
 .chat-topo{display:flex;align-items:center;gap:.8rem;padding:1.2rem 1.25rem .4rem}
 .chat-eu{flex-shrink:0}
 .chat-eu-foto{width:48px;height:48px;border-radius:50%;object-fit:cover}
@@ -1023,6 +1030,8 @@ footer .social a svg{width:18px;height:18px;display:block}
 .chat-titulo small{color:var(--muted);font-size:.9rem}
 .chat-titulo h2{font-size:1.55rem;margin:0;color:var(--navy)}
 .chat-sino{position:relative;width:44px;height:44px;min-height:44px;border-radius:50%;border:1.5px solid var(--line);background:#fff;color:var(--navy);cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.chat-fechar{width:40px;height:40px;border:none;background:none;color:var(--muted);font-size:1.05rem;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:50%}
+.chat-fechar:hover{background:var(--bg)}
 .chat-bolinha{min-width:20px;height:20px;border-radius:999px;background:#22a355;color:#fff;font-size:.7rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 5px;flex-shrink:0}
 .chat-sino .chat-bolinha{position:absolute;top:-4px;right:-4px}
 .chat-sino-fundo{position:fixed;inset:0;background:transparent;border:none;padding:0;z-index:4;cursor:default}
@@ -1042,6 +1051,8 @@ footer .social a svg{width:18px;height:18px;display:block}
 .chat-stories::-webkit-scrollbar{display:none}
 .chat-story,.chat-story-add{display:flex;flex-direction:column;align-items:center;gap:.35rem;background:none;border:none;cursor:pointer;min-width:66px;padding:0}
 .chat-story small,.chat-story-add small{font-size:.72rem;color:var(--ink);max-width:66px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-story-hotel{min-width:92px}
+.chat-story-hotel small{max-width:92px}
 .chat-story-anel{width:64px;height:64px;border-radius:50%;border:3px solid var(--gold);padding:2px;background:#fff}
 .chat-story-anel img,.chat-story-anel span{width:100%;height:100%;border-radius:50%;object-fit:cover;display:flex;align-items:center;justify-content:center}
 .chat-story-iniciais{background:#0e3b2e;color:#fff;font-weight:700}
@@ -1050,18 +1061,19 @@ footer .social a svg{width:18px;height:18px;display:block}
 .chat-vazio{padding:1.5rem;text-align:center}
 .chat-linha{width:100%;display:flex;align-items:center;gap:.8rem;padding:.75rem;border:none;background:none;cursor:pointer;text-align:left;border-radius:14px;min-height:72px}
 .chat-linha:hover{background:var(--bg)}
+.chat-linha.ativa{background:#e9f1f5}
 .chat-avatar-canal{width:56px;height:56px;border-radius:50%;background:#0e3b2e;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .chat-linha-texto{flex:1;min-width:0;display:flex;flex-direction:column;gap:.1rem}
 .chat-linha-texto b{font-size:.98rem;color:var(--ink)}
 .chat-linha-texto span{font-size:.86rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chat-linha-direita{display:flex;flex-direction:column;align-items:flex-end;gap:.4rem;flex-shrink:0}
 .chat-linha-direita small{font-size:.72rem;color:var(--muted)}
-.chat-barra{display:flex;align-items:center;justify-content:center;gap:.8rem;padding:.75rem 1.25rem calc(.75rem + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:#fff}
-.chat-pilula{background:#0e3b2e;color:#fff;border-radius:999px;padding:.8rem 1.6rem;font-weight:600;display:inline-flex;align-items:center;gap:.5rem;min-height:48px}
+.chat-barra{display:flex;align-items:center;gap:.6rem;margin:.6rem 1.25rem calc(.8rem + env(safe-area-inset-bottom));background:var(--bg);border-radius:999px;padding:.45rem .45rem .45rem .5rem}
+.chat-pilula{flex:1;justify-content:center;background:#0e3b2e;color:#fff;border-radius:999px;padding:.8rem 1.6rem;font-weight:600;display:inline-flex;align-items:center;gap:.5rem;min-height:48px}
 .chat-pilula-bolinha{min-width:20px;height:20px;border-radius:999px;background:#e9a13b;color:#0e3b2e;font-size:.7rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 5px}
-.chat-barra-ico{width:48px;height:48px;min-height:48px;border-radius:50%;border:1.5px solid var(--line);background:#fff;color:var(--navy);cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.chat-barra-ico{width:48px;height:48px;min-height:48px;border-radius:50%;border:none;background:transparent;color:var(--navy);cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 /* Conversa aberta */
-.chat-conv-topo{display:flex;align-items:center;gap:.7rem;padding:.7rem .9rem;border-bottom:1px solid var(--line)}
+.chat-conv-topo{display:flex;align-items:center;gap:.7rem;padding:.7rem .9rem;border-bottom:1px solid var(--line);background:#fff}
 .chat-voltar{width:48px;height:48px;border:none;background:none;font-size:1.4rem;cursor:pointer;color:var(--navy);flex-shrink:0}
 .chat-conv-titulo{flex:1;min-width:0;display:flex;flex-direction:column}
 .chat-conv-titulo b{font-size:1rem}
@@ -1082,6 +1094,15 @@ footer .social a svg{width:18px;height:18px;display:block}
 .chat-texto{flex:1;min-width:0;border:none;background:var(--bg);border-radius:999px;padding:.8rem 1rem;font-size:.95rem;outline:none;min-height:48px}
 .chat-enviar-btn{width:48px;height:48px;border:none;border-radius:50%;background:#0e3b2e;color:#fff;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center}
 .chat-enviar-btn:disabled{opacity:.45;cursor:not-allowed}
+/* Boas-vindas da web: sem conversa selecionada */
+.chat-boasvindas{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.9rem;padding:2rem;text-align:center;min-height:0;overflow-y:auto}
+.chat-boasvindas>img{width:min(420px,84%);border-radius:20px;box-shadow:0 18px 44px rgba(12,42,63,.25);object-fit:cover;aspect-ratio:16/10}
+.chat-boasvindas h3{margin:0;font-size:1.7rem;color:var(--navy)}
+.chat-boasvindas p{margin:0;color:var(--muted);font-size:1rem}
+.chat-boasvindas-canais{display:flex;gap:.6rem;flex-wrap:wrap;justify-content:center}
+.chat-boasvindas-canal{display:inline-flex;align-items:center;gap:.55rem;background:#fff;border:1px solid var(--line);border-radius:999px;padding:.4rem .95rem .4rem .4rem;cursor:pointer;font-weight:600;font-size:.92rem;color:var(--ink)}
+.chat-boasvindas-canal:hover{border-color:var(--gold)}
+.chat-boasvindas-canal .chat-avatar-canal{width:34px;height:34px}
 /* Postar story e ver story */
 .chat-story-modal-fundo{position:fixed;inset:0;background:rgba(8,25,34,.72);z-index:310;display:flex;align-items:center;justify-content:center;padding:1rem}
 .chat-story-modal{background:#fff;border-radius:20px;padding:1.3rem;width:min(420px,100%);display:flex;flex-direction:column;gap:.8rem}
@@ -1118,6 +1139,20 @@ footer .social a svg{width:18px;height:18px;display:block}
 .chat-equipe-story img{width:150px;height:100px;object-fit:cover;border-radius:12px}
 .chat-equipe-story b{font-size:.82rem}
 .chat-equipe-story small{font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Web e tablet: duas colunas (lista + conversa), sem a barra de pílula,
+   sem o botão voltar e sem o X da conversa (o X do topo fecha o chat). */
+@media (min-width:861px){
+  .chat-web{flex-direction:row}
+  .chat-painel-esq{width:320px;flex:none;border-right:1px solid var(--line)}
+  .chat-painel-dir{display:flex}
+  .chat-web.com-conversa .chat-painel-esq{display:flex}
+  .chat-barra{display:none}
+  .chat-voltar{display:none}
+  .chat-conv-fechar{display:none}
+}
+@media (min-width:1024px){
+  .chat-painel-esq{width:400px}
+}
 @media (max-width:860px){
   .chat-equipe-paineis{grid-template-columns:1fr}
   .chat-equipe-lista{max-height:230px}

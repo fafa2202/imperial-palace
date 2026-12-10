@@ -559,6 +559,10 @@ const pt: Dict = {
   chatConversas: 'Conversas', chatStoriesAtivos: 'Stories ativos', chatNenhumStory: 'Nenhum story no momento.',
   chatResponder: 'Responder…', chatHospede: 'Hóspede', chatVoce: 'Você', chatApagar: 'Apagar',
   chatFotoObrigatoria: 'Escolha uma foto para o story.',
+  chatEscolhaConversa: 'Escolha uma conversa para começar', chatSemMensagemAinda: 'Nenhuma mensagem ainda. Mande a primeira!',
+  chatStoryPiscina: 'Piscina infinita ao pôr do sol', chatStorySpa: 'Spa — piscina interna e sala de massagem',
+  chatStoryRestaurante: 'Restaurante Imperial — salão principal', chatStoryQuarto: 'Suíte Imperial — sala de estar e piscina privativa',
+  chatStoryLobby: 'Recepção e lobby — pé-direito duplo e lustre dourado',
 };
 
 const en: Dict = {
@@ -1100,6 +1104,10 @@ const en: Dict = {
   chatConversas: 'Chats', chatStoriesAtivos: 'Active stories', chatNenhumStory: 'No stories right now.',
   chatResponder: 'Reply…', chatHospede: 'Guest', chatVoce: 'You', chatApagar: 'Delete',
   chatFotoObrigatoria: 'Choose a photo for the story.',
+  chatEscolhaConversa: 'Choose a chat to get started', chatSemMensagemAinda: 'No messages yet. Send the first one!',
+  chatStoryPiscina: 'Infinity pool at sunset', chatStorySpa: 'Spa — indoor pool and massage room',
+  chatStoryRestaurante: 'Imperial Restaurant — main hall', chatStoryQuarto: 'Imperial Suite — living room and private pool',
+  chatStoryLobby: 'Reception and lobby — double-height ceiling and golden chandelier',
 };
 
 const es: Dict = {
@@ -1642,6 +1650,10 @@ const es: Dict = {
   chatConversas: 'Chats', chatStoriesAtivos: 'Historias activas', chatNenhumStory: 'No hay historias por ahora.',
   chatResponder: 'Responder…', chatHospede: 'Huésped', chatVoce: 'Tú', chatApagar: 'Eliminar',
   chatFotoObrigatoria: 'Elige una foto para la historia.',
+  chatEscolhaConversa: 'Elige un chat para empezar', chatSemMensagemAinda: 'Aún no hay mensajes. ¡Envía el primero!',
+  chatStoryPiscina: 'Piscina infinita al atardecer', chatStorySpa: 'Spa — piscina cubierta y sala de masajes',
+  chatStoryRestaurante: 'Restaurante Imperial — salón principal', chatStoryQuarto: 'Suite Imperial — sala de estar y piscina privada',
+  chatStoryLobby: 'Recepción y vestíbulo — doble altura y araña dorada',
 };
 
 const fr: Dict = {
@@ -2184,6 +2196,10 @@ const fr: Dict = {
   chatConversas: 'Discussions', chatStoriesAtivos: 'Stories actives', chatNenhumStory: 'Aucune story pour le moment.',
   chatResponder: 'Répondre…', chatHospede: 'Client', chatVoce: 'Vous', chatApagar: 'Supprimer',
   chatFotoObrigatoria: 'Choisissez une photo pour la story.',
+  chatEscolhaConversa: 'Choisissez une discussion pour commencer', chatSemMensagemAinda: 'Aucun message pour l’instant. Envoyez le premier !',
+  chatStoryPiscina: 'Piscine à débordement au coucher du soleil', chatStorySpa: 'Spa — piscine intérieure et salle de massage',
+  chatStoryRestaurante: 'Restaurant Imperial — salle principale', chatStoryQuarto: 'Suite Impériale — salon et piscine privée',
+  chatStoryLobby: 'Réception et hall — double hauteur et lustre doré',
 };
 
 const de: Dict = {
@@ -2726,6 +2742,10 @@ const de: Dict = {
   chatConversas: 'Chats', chatStoriesAtivos: 'Aktive Stories', chatNenhumStory: 'Momentan keine Stories.',
   chatResponder: 'Antworten…', chatHospede: 'Gast', chatVoce: 'Du', chatApagar: 'Löschen',
   chatFotoObrigatoria: 'Wähle ein Foto für die Story.',
+  chatEscolhaConversa: 'Wähle einen Chat, um zu beginnen', chatSemMensagemAinda: 'Noch keine Nachrichten. Schreib die erste!',
+  chatStoryPiscina: 'Infinity-Pool bei Sonnenuntergang', chatStorySpa: 'Spa — Innenpool und Massageraum',
+  chatStoryRestaurante: 'Restaurant Imperial — Hauptsaal', chatStoryQuarto: 'Imperial Suite — Wohnzimmer und privater Pool',
+  chatStoryLobby: 'Rezeption und Lobby — doppelte Deckenhöhe und goldener Kronleuchter',
 };
 
 export const DICTS: Record<Lang, Dict> = { pt, en, es, fr, de };

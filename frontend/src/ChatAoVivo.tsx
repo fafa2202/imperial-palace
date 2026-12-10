@@ -14,6 +14,7 @@ import {
   type CanalChat, type ConversaChatResumo, type MensagemChat, type Notificacao,
   type Sessao, type StoryChat,
 } from './api';
+import { IMG } from './data';
 import { t, type Lang } from './i18n';
 
 /** Reduz a imagem para no máximo 512px (JPEG 0,82) — o mesmo padrão da
@@ -64,6 +65,25 @@ function chaveCanal(canal: CanalChat): string {
     : canal === 'SPA' ? 'chatSpa' : 'chatRestaurante';
 }
 
+/** Stories fixos do hotel (§45): fotos reais da galeria, sem expiração.
+ *  Vêm primeiro na fileira, com o nome "Imperial Palace" e a legenda da
+ *  foto na galeria. Não passam pelo backend: a equipe não os remove e
+ *  eles não aparecem no painel "Stories ativos" (só stories de hóspedes). */
+const STORIES_HOTEL = [
+  { id: 'hotel-piscina', foto: IMG.img13, legendaKey: 'chatStoryPiscina' },
+  { id: 'hotel-spa', foto: IMG.img12, legendaKey: 'chatStorySpa' },
+  { id: 'hotel-restaurante', foto: IMG.img7, legendaKey: 'chatStoryRestaurante' },
+  { id: 'hotel-quarto', foto: IMG.img4, legendaKey: 'chatStoryQuarto' },
+  { id: 'hotel-lobby', foto: IMG.img15, legendaKey: 'chatStoryLobby' },
+] as const;
+
+function storyDoHotel(h: (typeof STORIES_HOTEL)[number], lang: Lang): StoryChat {
+  return {
+    id: h.id, autorEmail: '', autorNome: 'Imperial Palace', autorFoto: h.foto,
+    foto: h.foto, legenda: t(lang, h.legendaKey), criadoEm: '', expiraEm: '', meu: false,
+  };
+}
+
 /** Ícone branco do canal, dentro do círculo verde do avatar. */
 function IconeCanal({ canal, tamanho = 26 }: { canal: CanalChat; tamanho?: number }) {
   const comum = { width: tamanho, height: tamanho, viewBox: '0 0 24 24', fill: 'none', stroke: '#fff', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
@@ -79,8 +99,8 @@ function IconeCanal({ canal, tamanho = 26 }: { canal: CanalChat; tamanho?: numbe
   return (<svg {...comum}><path d="M4 17h16M5 17a7 7 0 0 1 14 0M12 10V7M10 7h4" /><path d="M3 20h18" /></svg>);
 }
 
-function AvatarCanal({ canal }: { canal: CanalChat }) {
-  return <span className="chat-avatar-canal"><IconeCanal canal={canal} /></span>;
+function AvatarCanal({ canal, tamanho = 26 }: { canal: CanalChat; tamanho?: number }) {
+  return <span className="chat-avatar-canal"><IconeCanal canal={canal} tamanho={tamanho} /></span>;
 }
 
 /** Tela do hóspede: lista de conversas + conversa aberta + stories. */
@@ -218,10 +238,12 @@ export function ChatAoVivo({
       || c.ultimaMensagem.toLowerCase().includes(q);
   });
 
+  const storiesHotel = STORIES_HOTEL.map((h) => storyDoHotel(h, lang));
+
   return (
     <div className="chat-vivo" role="dialog" aria-label={t(lang, 'chatAoVivo')}>
-      <div className="chat-coluna">
-        {canalAberto === null ? (
+      <div className={`chat-web${canalAberto ? ' com-conversa' : ''}`}>
+        <section className="chat-painel-esq" aria-label={t(lang, 'chatSuasConversas')}>
           <>
             <header className="chat-topo">
               <span className="chat-eu">
@@ -237,6 +259,7 @@ export function ChatAoVivo({
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
                 {naoLidasNotif > 0 && <span className="chat-bolinha">{naoLidasNotif}</span>}
               </button>
+              <button className="chat-fechar" aria-label={t(lang, 'chatFechar')} onClick={onFechar}>✕</button>
             </header>
             {sinoAberto && (
               <>
@@ -279,10 +302,14 @@ export function ChatAoVivo({
 
             <p className="chat-rotulo">{t(lang, 'chatStories')}</p>
             <div className="chat-stories">
-              <button className="chat-story-add" onClick={() => setPostandoStory(true)} aria-label={t(lang, 'chatPostarStory')}>
-                <span className="chat-story-add-circulo">+</span>
-                <small>{t(lang, 'chatSeuStory')}</small>
-              </button>
+              {storiesHotel.map((s) => (
+                <button key={s.id} className="chat-story chat-story-hotel" onClick={() => setStoryAberto(s)}>
+                  <span className="chat-story-anel">
+                    <img src={s.foto} alt={s.legenda} />
+                  </span>
+                  <small>{s.autorNome}</small>
+                </button>
+              ))}
               {stories.map((s) => (
                 <button key={s.id} className="chat-story" onClick={() => setStoryAberto(s)}>
                   <span className="chat-story-anel">
@@ -293,16 +320,20 @@ export function ChatAoVivo({
                   <small>{s.autorNome.split(' ')[0]}</small>
                 </button>
               ))}
+              <button className="chat-story-add" onClick={() => setPostandoStory(true)} aria-label={t(lang, 'chatPostarStory')}>
+                <span className="chat-story-add-circulo">+</span>
+                <small>{t(lang, 'chatSeuStory')}</small>
+              </button>
             </div>
 
             <div className="chat-lista">
               {filtradas.length === 0 && <p className="muted chat-vazio">{t(lang, 'chatSemConversas')}</p>}
               {filtradas.map((c) => (
-                <button key={c.canal} className="chat-linha" onClick={() => { setCanalAberto(c.canal); setMensagens([]); }}>
+                <button key={c.canal} className={`chat-linha${canalAberto === c.canal ? ' ativa' : ''}`} onClick={() => { setCanalAberto(c.canal); setMensagens([]); }}>
                   <AvatarCanal canal={c.canal} />
                   <span className="chat-linha-texto">
                     <b>{t(lang, chaveCanal(c.canal))}</b>
-                    <span>{c.ultimaMensagem || '—'}</span>
+                    <span>{c.ultimaMensagem || t(lang, 'chatSemMensagemAinda')}</span>
                   </span>
                   <span className="chat-linha-direita">
                     <small>{fmtHora(c.ultimaHora)}</small>
@@ -321,12 +352,11 @@ export function ChatAoVivo({
               <button className="chat-barra-ico" aria-label={t(lang, 'chatPostarStory')} onClick={() => setPostandoStory(true)}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>
               </button>
-              <button className="chat-barra-ico" aria-label={t(lang, 'chatFechar')} onClick={onFechar}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
-              </button>
             </footer>
           </>
-        ) : (
+        </section>
+        <section className="chat-painel-dir">
+          {canalAberto ? (
           <>
             <header className="chat-conv-topo">
               <button className="chat-voltar" aria-label={t(lang, 'chatVoltar')} onClick={() => { setCanalAberto(null); setMensagens([]); }}>←</button>
@@ -335,7 +365,7 @@ export function ChatAoVivo({
                 <b>{t(lang, chaveCanal(canalAberto))}</b>
                 <small><i className="chat-online-dot" />{t(lang, 'chatOnline')}</small>
               </div>
-              <button className="chat-barra-ico" aria-label={t(lang, 'chatFechar')} onClick={onFechar}>✕</button>
+              <button className="chat-barra-ico chat-conv-fechar" aria-label={t(lang, 'chatFechar')} onClick={onFechar}>✕</button>
             </header>
 
             <div className="chat-mensagens" ref={msgsRef}>
@@ -379,7 +409,22 @@ export function ChatAoVivo({
               </button>
             </footer>
           </>
-        )}
+          ) : (
+            <div className="chat-boasvindas">
+              <img src={IMG.img13} alt="" />
+              <h3>Imperial Palace</h3>
+              <p>{t(lang, 'chatEscolhaConversa')}</p>
+              <div className="chat-boasvindas-canais">
+                {(['RECEPCAO', 'CONCIERGE', 'SPA', 'RESTAURANTE'] as CanalChat[]).map((canal) => (
+                  <button key={canal} className="chat-boasvindas-canal" onClick={() => { setCanalAberto(canal); setMensagens([]); }}>
+                    <AvatarCanal canal={canal} tamanho={18} />
+                    {t(lang, chaveCanal(canal))}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       </div>
 
       {postandoStory && (
