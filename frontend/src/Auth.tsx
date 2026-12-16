@@ -264,8 +264,7 @@ export function AuthModal({
           )}
           {demonstracao && (
             <p className="muted" style={{ marginTop: '.5rem' }}>
-              Demonstração — equipe: use o cargo (ex.: camareira@imperialpalace.com ou só
-              «camareira») com a senha imperial123.
+              Equipe Imperial Palace: entre com o seu cargo.
             </p>
           )}
           {erro && <p className="msg erro">{erro}</p>}

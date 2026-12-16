@@ -4,7 +4,7 @@ import {
   salvarConfig, telefoneValido, trocarEmail, trocarSenha,
   type ConfigConta, type Conta, type Sessao,
 } from './api';
-import { Campo, Modal } from './components';
+import { Campo, Modal, usuarioBonito } from './components';
 import { CartoesTab } from './Stay';
 import { LANGS, type Lang, t } from './i18n';
 
@@ -316,7 +316,7 @@ function PerfilSecao({
         </div>
       </div>
       <p className="muted" style={{ marginBottom: '.6rem' }}>
-        {conta.nome} · {conta.usuario} · {conta.cargo}
+        {conta.nome} · {usuarioBonito(conta.usuario)} · {conta.cargo}
       </p>
       <Campo label={t(lang, 'nomeCompleto')}>
         <input value={nome} onChange={(e) => setNome(e.target.value)} required />
@@ -360,7 +360,7 @@ function PerfilSecao({
         <Campo label={t(lang, 'email')}>
           <input
             type="email" value={novoEmail} onChange={(e) => setNovoEmail(e.target.value)}
-            placeholder={conta.usuario}
+            placeholder={usuarioBonito(conta.usuario)}
           />
         </Campo>
         <button className="btn btn-outline" disabled={!novoEmail.trim() || salvando} onClick={trocar}>
@@ -403,7 +403,7 @@ function SegurancaSecao({ lang, sessao, hospede, notify }: {
   return (
     <div>
       <p className="muted" style={{ marginBottom: '.8rem' }}>
-        {t(lang, 'configSessaoAtual')}: <strong>{sessao.nome}</strong> · {sessao.usuario} · {sessao.cargo}
+        {t(lang, 'configSessaoAtual')}: <strong>{sessao.nome}</strong> · {usuarioBonito(sessao.usuario)} · {sessao.cargo}
       </p>
       {!hospede && (
         <p className="muted" style={{ marginBottom: '.8rem' }}>{t(lang, 'configSenhaEquipe')}</p>

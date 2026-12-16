@@ -7,7 +7,7 @@ import {
 } from './api';
 import { ComprovanteQr, PagamentoModal } from './Booking';
 import { Configuracoes } from './Config';
-import { Modal, Campo, jsonParaPrefsCompletas, type PrefsCompletas } from './components';
+import { Modal, Campo, jsonParaPrefsCompletas, usuarioBonito, type PrefsCompletas } from './components';
 import { PrefsWizard } from './PrefsWizard';
 import { FRIGOBAR_FALLBACK, PLANOS } from './data';
 import type { Lang } from './i18n';
@@ -914,7 +914,7 @@ function PrefsTab({ lang, notify }: { lang: Lang; notify: (m: string) => void })
   return (
     <div>
       <p className="muted" style={{ marginBottom: '.6rem' }}>
-        {conta.nome} · {conta.usuario}
+        {conta.nome} · {usuarioBonito(conta.usuario)}
       </p>
       <PrefsWizard
         key={rodada}

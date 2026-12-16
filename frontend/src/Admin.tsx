@@ -10,7 +10,7 @@ import {
 } from './api';
 import type { Lang } from './i18n';
 import { t } from './i18n';
-import { PrefsResumo } from './components';
+import { PrefsResumo, usuarioBonito } from './components';
 import { ChatEquipe } from './ChatAoVivo';
 
 type AbaAdmin = 'visao' | 'reservas' | 'alertas' | 'equipe' | 'financeiro' | 'relatorios' | 'gerencial' | 'chat';
@@ -455,7 +455,7 @@ export function AdminPanel({
           )}
           <span className="admin-usuario-topo">
             <b>{sessao.nome}</b>
-            <small>{sessao.usuario}</small>
+            <small>{usuarioBonito(sessao.usuario)}</small>
           </span>
         </div>
         <div className="admin-cabecalho">
@@ -1124,7 +1124,7 @@ function GerencialTab({ lang, sessao }: { lang: Lang; sessao: Sessao }) {
             {auditoria.map((a) => (
               <tr key={a.id}>
                 <td>{fmtDataHoraBR(a.quando) || '—'}</td>
-                <td>{a.usuario}</td>
+                <td>{usuarioBonito(a.usuario)}</td>
                 <td>{a.cargo}</td>
                 <td>{a.acao}</td>
                 <td>{a.entidade}</td>
@@ -1605,7 +1605,7 @@ function ListaUsuarios({ lang }: { lang: Lang }) {
           {visiveis.map((u) => (
             <tr key={u.usuario}>
               <td>{u.nome}</td>
-              <td>{u.usuario}</td>
+              <td>{usuarioBonito(u.usuario)}</td>
               <td>{u.tipo}</td>
               <td>{u.cargo}</td>
               <td>{u.tipo === 'Equipe' ? u.setor : (u.plano ?? t(lang, 'semPlano'))}</td>

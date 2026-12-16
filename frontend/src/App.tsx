@@ -1063,9 +1063,8 @@ export default function App() {
               </div>
             </div>
           </div>
-          {/* 5 cards: o introdutório "Reserva protegida" + as 4 regras. */}
-          <div className="adv-strip" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-            <div><b>{t(lang, 'revTitulo')}</b><p>{t(lang, 'revTexto')}</p></div>
+          {/* 4 cards das regras, iguais aos do Muse (§59). */}
+          <div className="adv-strip">
             {[1, 2, 3, 4].map((n) => (
               <div key={n}><b>{t(lang, `regra${n}T`)}</b><p>{t(lang, `regra${n}S`)}</p></div>
             ))}

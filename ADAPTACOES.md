@@ -1272,3 +1272,13 @@ Fabiano ordenou corrigir TODOS os bugs da auditoria linha a linha (31 críticos,
 - Infra/docs: .gitignore completo, CI, proxy dev, base subpasta, docs/backup H2, lixo media-generation removido.
 - Testes: 246/246 BUILD SUCCESS (antes 210/211), build front verde, reserva 404 intocada.
 - Pendentes honestos: cobrança real Plus/Premium via Asaas (chave sandbox/decisão), Spring 3.3.5 (sem rede p/ atualizar), itens visuais por ordem do Fabiano (countdown/oferta fictícios, modal plano escuro ilegível, contraste/toque/foco, idioma mobile oculto, assistente sobre modais, "online" fixo, links footer, i18n PT fixo).
+
+## §59 — Home do hospedado igual à do Muse (16/12/2026)
+Fabiano comparou prints do Muse (correto) com o hospedado no Render (desorganizado) e mandou deixar exatamente igual. Correções só de visual/texto, sem função nova:
+- Header: logo à esquerda, menu centralizado (antes jogado para a direita), controles à direita; seletor PT integrado, sem quadrado verde-escuro, no claro e no escuro.
+- Hero alinhado ao container centralizado de 1240px das seções.
+- Barra de busca verde-escura (#16281f) com texto branco nos dois temas; Reservar/Buscar quartos verdes (#1e7d46), nunca navy/branco.
+- Tipografia: Playfair Display (títulos, itálico) e Poppins (corpo e números/datas/preços) pelos woff2 locais em frontend/public/fonts (entram no build Docker, servidos em /fonts, conferido 200); removida a exclusão de dígitos por unicode-range que jogava números para a fonte do sistema.
+- Cards das regras: só os 4 largos do Muse (Trava de 15 minutos, PIX 30 minutos, Chave digital às 11h, Extrato ao vivo); removido o card "Reserva protegida".
+- Textos técnicos feios fora da tela: e-mail demo-...@demo.imperialpalace.local mascarado como "Hóspede Imperial Palace" (Preferências/Configurações/Minha estadia/painel) e dica de login da equipe sem e-mail/senha.
+Verificado com screenshot local da home (hidden_files/git-paridade/s59-home-claro.png, servidor com cópia do banco, reserva 404 intocada) e DOM sem "Reserva protegida". Equivalentes aplicados ao artefato imperial-palace-github.
