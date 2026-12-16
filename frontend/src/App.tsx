@@ -190,9 +190,9 @@ export default function App() {
     setTimeout(() => setToast(''), 4200);
   }, []);
 
-  const [depoIdx, setDepoIdx] = useState(1); // snapshot da auditoria: carrossel em 2/3 (Ricardo Almeida)
+  const [depoIdx, setDepoIdx] = useState(0); // igual ao original: começa na Mariana Costa (1/3)
   const [depoTocando, setDepoTocando] = useState(true);
-  const [depoSemVideo, setDepoSemVideo] = useState(false); // clone sem o ZIP de mídia: volta ao card de texto
+  const [depoSemVideo, setDepoSemVideo] = useState(false); // clone sem o ZIP de mídia: fallback verde vertical
   const depoVideoRef = useRef<HTMLVideoElement | null>(null);
   const alternarDepo = () => {
     const v = depoVideoRef.current;
@@ -866,10 +866,14 @@ export default function App() {
             </div>
             <div className="depo-video-col">
               {depoSemVideo ? (
-                <div className="depo-video-fallback">
-                  <span className="depo-avatar" aria-hidden="true">{depo.inicial}</span>
-                  <p className="quem">{depo.nome}</p>
-                  <p className="onde">{depo.local}</p>
+                <div className="depo-video-fallback" role="img" aria-label={`Vídeo de depoimento de ${depo.nome}`}>
+                  <span className="depo-fallback-play" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
+                  </span>
+                  <div className="depo-fallback-rodape">
+                    <p className="quem">{depo.nome}</p>
+                    <p className="onde">{depo.local}</p>
+                  </div>
                 </div>
               ) : (
                 <div className="depo-video-frame depo-video-frame--grande">
@@ -890,13 +894,14 @@ export default function App() {
                     onError={() => setDepoSemVideo(true)}
                   />
                   {!depoTocando && (
-                    <button type="button" className="depo-play" aria-label="Reproduzir vídeo" onClick={alternarDepo}>▶</button>
+                    <button type="button" className="depo-play" aria-label="Reproduzir vídeo" onClick={alternarDepo}><svg viewBox="0 0 24 24" width="54" height="54" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg></button>
                   )}
                 </div>
               )}
             </div>
             <div id="avaliacoes">
               <div className="depo-citacao">
+                <span className="depo-aspas" aria-hidden="true">&ldquo;</span>
                 <blockquote>&ldquo;{depo.texto}&rdquo;</blockquote>
                 <div className="depo-assinatura">
                   <span className="depo-avatar" aria-hidden="true">{depo.inicial}</span>

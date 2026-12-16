@@ -1812,14 +1812,14 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         aria-label={t(lang, 'iaAbrirChat')}
         onClick={() => setAberto((v) => !v)}
       >
-        {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img src={FOTO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} />}
+        {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img src={FOTO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} onLoad={(e) => { if (!e.currentTarget.naturalWidth) setFotoErro(true); }} />}
         <span className="ia-online" aria-hidden="true" />
       </button>
       {aberto && (
         <div className="ia-janela" role="dialog" aria-label={t(lang, 'iaNome')}>
           <header className="ia-cabecalho">
             <span className="ia-foto">
-              {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} />}
+              {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} onLoad={(e) => { if (!e.currentTarget.naturalWidth) setFotoErro(true); }} />}
               <span className="ia-foto-online" aria-hidden="true" />
             </span>
             <div>
@@ -1841,7 +1841,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
 
           {msgs.length === 0 ? (
             <div className="ia-boasvindas">
-              {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img className="ia-figura" src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} />}
+              {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img className="ia-figura" src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} onLoad={(e) => { if (!e.currentTarget.naturalWidth) setFotoErro(true); }} />}
               <p>{saudacao}</p>
               <p className="ia-sug-titulo">{t(lang, 'iaSugTitulo')}</p>
               <div className="ia-sugestoes">
