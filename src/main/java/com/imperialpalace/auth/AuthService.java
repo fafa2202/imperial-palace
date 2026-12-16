@@ -83,7 +83,7 @@ public class AuthService {
      * Governança nunca vê valores).
      */
     public static final Set<String> FINANCEIRO = Set.of(
-            "Proprietário", "Administrador", "Gerente Geral", "Gerente Financeiro", "Financeiro");
+            "Proprietário", "Administrador", "Gerente Geral", "Gerente Financeiro", "Financeiro", "Contador");
 
     /** Os 4 cargos da Governança — os únicos que marcam a limpeza como concluída. */
     public static final Set<String> LIMPEZA_CARGOS = Set.of(
