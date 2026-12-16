@@ -214,6 +214,57 @@ const MENU_GESTAO: ItemMenu[] = [
   { id: 'configuracoes', pt: 'Configurações', en: 'Settings', es: 'Configuración', sub: 'Política de cancelamento, preços e regras do hotel' },
 ];
 
+/**
+ * §65 — cada cargo vê só a sua parte da gestão. A lista oficial vem do
+ * backend na sessão (secoesGestao); este mapa é o mesmo desenho como
+ * reserva para sessão antiga sem o campo. Proprietário, Administrador
+ * e Gerente Geral veem as 30; o piscineiro só a parte dele.
+ */
+function secoesDoCargo(sessao: Sessao): SecaoGestao[] {
+  const doBackend = (sessao.secoesGestao ?? [])
+    .filter((s): s is SecaoGestao => MENU_GESTAO.some((m) => m.id === s));
+  if (doBackend.length > 0) return doBackend;
+  const c = normCargo(sessao.cargo);
+  const mapa: Record<string, SecaoGestao[]> = {
+    proprietario: MENU_GESTAO.map((m) => m.id),
+    administrador: MENU_GESTAO.map((m) => m.id),
+    'gerente geral': MENU_GESTAO.map((m) => m.id),
+    'gerente operacoes': ['resumo', 'painel', 'chegadas', 'previsao', 'mapa', 'reservas', 'risco', 'hospedes', 'quartos', 'agendamentos', 'estoque', 'escala', 'governanca', 'manutencao', 'rh', 'organograma', 'alertas', 'quartos-governanca', 'relatorios', 'modulos', 'configuracoes'],
+    'gerente recepcao': ['resumo', 'chegadas', 'mapa', 'reservas', 'risco', 'hospedes', 'balcao', 'quartos', 'atendimento', 'agendamentos', 'pacotes', 'escala', 'governanca', 'manutencao', 'organograma', 'alertas', 'reservas-avancado', 'quartos-governanca', 'relatorios', 'modulos'],
+    recepcionista: ['resumo', 'chegadas', 'mapa', 'reservas', 'risco', 'hospedes', 'balcao', 'quartos', 'atendimento', 'agendamentos', 'pacotes', 'escala', 'governanca', 'manutencao', 'organograma', 'alertas', 'reservas-avancado', 'quartos-governanca', 'relatorios', 'modulos'],
+    telefonista: ['resumo', 'chegadas', 'reservas', 'hospedes', 'atendimento', 'escala', 'organograma', 'alertas', 'modulos'],
+    concierge: ['resumo', 'chegadas', 'hospedes', 'atendimento', 'agendamentos', 'escala', 'organograma', 'alertas', 'modulos'],
+    mensageiro: ['chegadas', 'escala', 'organograma', 'alertas', 'modulos'],
+    governanta: ['resumo', 'mapa', 'quartos', 'estoque', 'escala', 'governanca', 'manutencao', 'organograma', 'alertas', 'quartos-governanca', 'modulos'],
+    camareira: ['governanca', 'quartos-governanca', 'escala', 'organograma', 'alertas', 'modulos'],
+    'auxiliar limpeza': ['governanca', 'quartos-governanca', 'escala', 'organograma', 'alertas', 'modulos'],
+    'encarregado lavanderia': ['governanca', 'quartos-governanca', 'escala', 'organograma', 'alertas', 'modulos'],
+    'gerente a&b': ['resumo', 'atendimento', 'agendamentos', 'estoque', 'escala', 'organograma', 'alertas', 'relatorios', 'modulos'],
+    'chef cozinha': ['agendamentos', 'estoque', 'escala', 'organograma', 'alertas', 'modulos'],
+    cozinheiro: ['atendimento', 'agendamentos', 'estoque', 'escala', 'organograma', 'alertas', 'modulos'],
+    garcom: ['atendimento', 'agendamentos', 'estoque', 'escala', 'organograma', 'alertas', 'modulos'],
+    barman: ['atendimento', 'agendamentos', 'estoque', 'escala', 'organograma', 'alertas', 'modulos'],
+    'gerente spa': ['resumo', 'atendimento', 'agendamentos', 'pacotes', 'estoque', 'escala', 'organograma', 'alertas', 'relatorios', 'modulos'],
+    massoterapeuta: ['atendimento', 'agendamentos', 'escala', 'organograma', 'alertas', 'modulos'],
+    esteticista: ['atendimento', 'agendamentos', 'escala', 'organograma', 'alertas', 'modulos'],
+    'recepcionista spa': ['atendimento', 'agendamentos', 'escala', 'organograma', 'alertas', 'modulos'],
+    'gerente financeiro': ['resumo', 'painel', 'previsao', 'mapa', 'reservas', 'risco', 'hospedes', 'pacotes', 'estoque', 'escala', 'organograma', 'alertas', 'financeiro', 'gerencia', 'relatorios', 'modulos', 'configuracoes'],
+    financeiro: ['resumo', 'painel', 'previsao', 'reservas', 'risco', 'escala', 'organograma', 'alertas', 'financeiro', 'relatorios', 'modulos', 'configuracoes'],
+    contador: ['resumo', 'painel', 'previsao', 'reservas', 'risco', 'escala', 'organograma', 'alertas', 'financeiro', 'relatorios', 'modulos', 'configuracoes'],
+    'analista compras': ['estoque', 'escala', 'organograma', 'alertas', 'relatorios', 'modulos'],
+    rh: ['escala', 'rh', 'organograma', 'alertas', 'relatorios', 'modulos'],
+    'gerente manutencao': ['resumo', 'mapa', 'quartos', 'estoque', 'escala', 'governanca', 'manutencao', 'organograma', 'alertas', 'quartos-governanca', 'relatorios', 'modulos'],
+    'tecnico manutencao': ['mapa', 'quartos', 'escala', 'manutencao', 'organograma', 'alertas', 'modulos'],
+    'piscineiro / jardineiro': ['escala', 'manutencao', 'organograma', 'alertas', 'modulos'],
+    piscineiro: ['escala', 'manutencao', 'organograma', 'alertas', 'modulos'],
+    'chefe seguranca': ['resumo', 'mapa', 'quartos', 'escala', 'organograma', 'alertas', 'auditoria', 'relatorios', 'modulos'],
+    vigilante: ['escala', 'organograma', 'alertas', 'modulos'],
+    'instrutor academia': ['agendamentos', 'escala', 'organograma', 'alertas', 'modulos'],
+    recreacionista: ['agendamentos', 'escala', 'organograma', 'alertas', 'modulos'],
+  };
+  return mapa[c] ?? ['escala', 'organograma', 'alertas', 'modulos'];
+}
+
 /** Ícones de linha do menu (mesmo traço das referências). */
 function IconeGestao({ id, tamanho = 19 }: { id: string; tamanho?: number }) {
   const p = {
@@ -358,6 +409,7 @@ interface GestaoCtx {
   atualizadoEm: Date | null;
   lideranca: boolean; podeVerFinanceiro: boolean; podeVerGerencial: boolean;
   podeVerEquipe: boolean; ehGG: boolean; veValores: boolean;
+  secoesPermitidas: SecaoGestao[];
   podeRecepcao: boolean; podeNoShow: boolean;
   financeiroMensal: { mes: string; receita: number; lucro: number }[];
   receita: number; despesas: number; lucro: number;
@@ -383,12 +435,17 @@ export function AdminPanel({
   notify: (m: string) => void;
 }) {
   const setorNorm = normCargo(sessao.setor);
-  const secaoInicial: SecaoGestao = abaInicial === 'chat' ? 'atendimento'
-    : setorNorm === 'governanca' ? 'governanca'
-    : setorNorm === 'manutencao' ? 'manutencao'
-    : 'resumo';
+  const secoesPermitidas = secoesDoCargo(sessao);
+  const secaoInicial: SecaoGestao = abaInicial === 'chat'
+      && secoesPermitidas.includes('atendimento') ? 'atendimento'
+    : secoesPermitidas.includes('resumo') ? 'resumo'
+    : (secoesPermitidas[0] ?? 'organograma');
   const [secao, setSecao] = useState<SecaoGestao>(secaoInicial);
-  useEffect(() => { if (abaInicial === 'chat') setSecao('atendimento'); }, [abaInicial]);
+  useEffect(() => {
+    if (abaInicial === 'chat' && secoesPermitidas.includes('atendimento')) {
+      setSecao('atendimento');
+    }
+  }, [abaInicial]); // eslint-disable-line react-hooks/exhaustive-deps
   const [escuro, setEscuroState] = useState<boolean>(() => {
     try { return localStorage.getItem('imperial-gestao-tema') === 'escuro'; } catch { return false; }
   });
@@ -437,13 +494,16 @@ export function AdminPanel({
 
   const lideranca = !!sessao.ehLideranca;
   const podeVerFinanceiro = !!sessao.podeVerFinanceiro;
-  const podeVerGerencial = cargoEh(sessao, 'Gerente Geral', 'Proprietário');
+  const podeVerGerencial = cargoEh(sessao, 'Gerente Geral', 'Proprietário', 'Administrador');
   const ehGG = sessao.cargo === 'Gerente Geral';
   const podeVerEquipe = podeVerGerencial || (lideranca && setorNorm === 'direcao');
-  /** Governança/camareira não veem valores (RBAC visual + backend omite). */
-  const veValores = setorNorm !== 'governanca' && !cargoEh(sessao, 'Camareira', 'Governanta');
-  const podeRecepcao = setorNorm === 'recepcao e reservas'
-    || cargoEh(sessao, 'Recepcionista', 'Gerente de Recepção', 'Gerente Geral', 'Proprietário');
+  /** Valores do hotel só para Direção máxima, Financeiro e Recepção que
+   *  atende o hóspede (§65) — governança, spa, A&B, manutenção e
+   *  segurança não veem recebido/ADR/totais (backend também omite). */
+  const veValores = sessao.podeVerValores
+    ?? (podeVerFinanceiro || cargoEh(sessao, 'Gerente de Recepção', 'Recepcionista'));
+  const podeRecepcao = cargoEh(sessao, 'Recepcionista', 'Gerente de Recepção',
+    'Gerente Geral', 'Proprietário', 'Administrador', 'Gerente de Operações');
   const podeNoShow = podeRecepcao;
 
   const carregarTudo = () => {
@@ -476,6 +536,7 @@ export function AdminPanel({
   useEffect(() => { carregarTudo(); }, [lideranca]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const irPara = (s: SecaoGestao) => {
+    if (!secoesPermitidas.includes(s)) return;
     setSecao(s);
     setBuscaAberta(false);
     conteudoRef.current?.scrollTo({ top: 0 });
@@ -613,7 +674,7 @@ export function AdminPanel({
     notificacoes, naoLidas, marcarNotifsLidas,
     doc, painel, canalChat, papeis, frigobar, numeros, riscoLista, atualizadoEm,
     lideranca, podeVerFinanceiro, podeVerGerencial, podeVerEquipe, ehGG,
-    veValores, podeRecepcao, podeNoShow,
+    veValores, secoesPermitidas, podeRecepcao, podeNoShow,
     financeiroMensal, receita, despesas, lucro, indicadores,
     salvarDoc, lerPersistido, persistir,
     reservaSel, setReservaSel, buscaHospede, setBuscaHospede,
@@ -623,7 +684,9 @@ export function AdminPanel({
 
   // Busca global: filtra reservas e hóspedes reais e navega.
   const termoNorm = normCargo(termoBusca);
-  const resultadosBusca = termoNorm.length < 2 ? [] : [
+  const podeBuscar = secoesPermitidas.includes('reservas')
+    || secoesPermitidas.includes('hospedes');
+  const resultadosBusca = !podeBuscar || termoNorm.length < 2 ? [] : [
     ...reservasLista
       .filter((r) => normCargo(r.hospede).includes(termoNorm)
         || normCargo(r.reservaId).includes(termoNorm)
@@ -662,7 +725,7 @@ export function AdminPanel({
           <span>Painel de gestão</span>
         </div>
         <nav className="gst-menu-lista" aria-label="Menu da gestão">
-          {MENU_GESTAO.map((m) => (
+          {MENU_GESTAO.filter((m) => secoesPermitidas.includes(m.id)).map((m) => (
             <button key={m.id} className={secao === m.id ? 'ativo' : ''} onClick={() => irPara(m.id)}>
               <IconeGestao id={m.id} />
               <span className="gst-menu-label">{rotulo(m)}</span>
@@ -772,6 +835,9 @@ export function AdminPanel({
 }
 
 function SecaoGestaoAtual({ g, secao }: { g: GestaoCtx; secao: SecaoGestao }) {
+  if (!g.secoesPermitidas.includes(secao)) {
+    return <p className="gst-aviso">Esta parte da gestão não é do seu cargo — cada cargo vê só a sua área. Use o menu lateral.</p>;
+  }
   switch (secao) {
     case 'resumo': return <SecaoResumo g={g} />;
     case 'painel': return <SecaoPainel g={g} />;
@@ -1713,7 +1779,7 @@ function SecaoBalcao({ g }: { g: GestaoCtx }) {
     });
   }
 
-  if (!g.podeRecepcao && !g.lideranca) {
+  if (!g.podeRecepcao) {
     return <p className="gst-aviso">O balcão rápido é da Recepção e da direção. Seu cargo acompanha as chegadas em “Chegadas de hoje”.</p>;
   }
   return (
@@ -1995,6 +2061,11 @@ function SecaoPacotes({ g }: { g: GestaoCtx }) {
 // ---- Estoque frigobar/minibar com reposição inteligente ----
 interface ItemEstoque { qtd: number; minimo: number }
 function SecaoEstoque({ g }: { g: GestaoCtx }) {
+  const podeEditarEstoque = g.veValores || g.lideranca
+    || cargoEh(g.sessao, 'Analista de Compras', 'Governanta', 'Gerente de A&B',
+      'Chef de Cozinha', 'Gerente de Spa', 'Gerente de Manutenção');
+  const vePrecoEstoque = g.veValores
+    || cargoEh(g.sessao, 'Analista de Compras', 'Gerente de A&B', 'Chef de Cozinha');
   const [estoque, setEstoque] = useState<Record<string, ItemEstoque>>(
     () => g.lerPersistido<Record<string, ItemEstoque>>('estoqueGestao', {}),
   );
@@ -2028,13 +2099,14 @@ function SecaoEstoque({ g }: { g: GestaoCtx }) {
         return (
           <div className="gst-linha-item" key={item}>
             <span className="cresce">
-              <b>{item}</b>{g.veValores ? ` · ${BRL(preco)}` : ''}
+              <b>{item}</b>{vePrecoEstoque ? ` · ${BRL(preco)}` : ''}
               <br /><small className="muted">
                 {e.qtd} em estoque · mínimo {e.minimo}
                 {baixo ? ` · repor ${sugestao} un.` : ''}
               </small>
             </span>
             {baixo && <span className="gst-selo ambar">Estoque baixo</span>}
+            {podeEditarEstoque && (<>
             <button className="btn btn-outline btn-sm" aria-label={`Baixar 1 ${item}`}
               onClick={() => void salvar({ ...estoque, [item]: { ...e, qtd: Math.max(0, e.qtd - 1) } }, `Baixa de 1× ${item} registrada.`)}>
               −1
@@ -2050,6 +2122,7 @@ function SecaoEstoque({ g }: { g: GestaoCtx }) {
                 onChange={(ev) => setEstoque({ ...estoque, [item]: { ...e, minimo: Math.max(0, +ev.target.value || 0) } })}
                 onBlur={() => void g.persistir('estoqueGestao', estoque)} />
             </label>
+            </>)}
           </div>
         );
       })}
@@ -2059,6 +2132,8 @@ function SecaoEstoque({ g }: { g: GestaoCtx }) {
 
 // ---- Escala: equipe por setor e turno ----
 function SecaoEscala({ g }: { g: GestaoCtx }) {
+  const podeEditarTurno = cargoEh(g.sessao, 'RH', 'Proprietário', 'Administrador',
+    'Gerente Geral', 'Gerente de Operações');
   const [turnos, setTurnos] = useState<Record<string, string>>(
     () => g.lerPersistido<Record<string, string>>('escalaGestao', {}),
   );
@@ -2090,6 +2165,7 @@ function SecaoEscala({ g }: { g: GestaoCtx }) {
                 <span className="cresce"><b>{p.cargo}</b>
                   <br /><small className="muted">{usuarioBonito(p.usuario)}</small></span>
                 <select value={turnos[p.usuario] ?? ''} aria-label={`Turno de ${p.cargo}`}
+                  disabled={!podeEditarTurno}
                   onChange={(e) => void trocarTurno(p.usuario, e.target.value)}>
                   <option value="">Turno…</option>
                   <option value="Manhã">Manhã</option>
@@ -2402,7 +2478,7 @@ function SecaoFinanceiro({ g }: { g: GestaoCtx }) {
   }
 
   if (!g.veValores) {
-    return <p className="gst-aviso">Valores financeiros não são exibidos para a Governança/camareira. O caixa e o fiscal ficam com a Recepção, o Financeiro e a direção.</p>;
+    return <p className="gst-aviso">O caixa e o fiscal ficam com a Recepção, o Financeiro e a direção — seu cargo não vê valores do hotel.</p>;
   }
   return (
     <div>
@@ -2683,6 +2759,9 @@ function SecaoAlertas({ g }: { g: GestaoCtx }) {
 // ---- Proprietário: visão do dono ----
 function SecaoProprietario({ g }: { g: GestaoCtx }) {
   const n = g.numeros;
+  if (!cargoEh(g.sessao, 'Proprietário', 'Administrador', 'Gerente Geral')) {
+    return <p className="gst-aviso">A visão do proprietário é só do dono e da direção máxima.</p>;
+  }
   const maxMes = Math.max(1, ...g.financeiroMensal.map((f) => f.receita));
   return (
     <div>
@@ -3225,7 +3304,7 @@ function SecaoModulos({ g }: { g: GestaoCtx }) {
   return (
     <div>
       <div className="gst-modulos" style={{ marginBottom: '1rem' }}>
-        {MENU_GESTAO.filter((m) => m.id !== 'modulos').map((m) => (
+        {MENU_GESTAO.filter((m) => m.id !== 'modulos' && g.secoesPermitidas.includes(m.id)).map((m) => (
           <button key={m.id} type="button" className="gst-modulo" onClick={() => g.irPara(m.id)}>
             <span className="ico"><IconeGestao id={m.id} /></span>
             <b>{m[g.idiomaMenu]}</b>

@@ -233,17 +233,14 @@ class PreferenciasHospedeTest {
         org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("ocasiao"));
         org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("contatoPreferido"));
 
-        // Spa: lazer + alergias; bebidas e quarto não — e nada das
-        // etapas novas (viagem, acessibilidade e contato não são do Spa).
+        // Spa (§65): sem adicional de spa nem consumo de spa nesta
+        // reserva, ela nem aparece no painel do Spa — cada cargo só
+        // recebe as reservas da parte dele.
         String spa = login("gerente.spa@imperialpalace.com");
-        java.util.Map<String, Object> prefsSpa = prefsDaReserva(spa, 404);
-        org.junit.jupiter.api.Assertions.assertEquals("sem glúten", prefsSpa.get("alergias"));
-        org.junit.jupiter.api.Assertions.assertTrue(((java.util.List<?>) prefsSpa.get("lazer")).contains("spa"));
-        org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("bebidas"));
-        org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("travesseiro"));
-        org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("motivoViagem"));
-        org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("acessibilidade"));
-        org.junit.jupiter.api.Assertions.assertFalse(prefsSpa.containsKey("contatoPreferido"));
+        mock.perform(get("/api/equipe/painel").header("X-Auth-Token", spa))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reservas[?(@.reservaId=='" + reservaId + "')]")
+                        .doesNotExist());
 
         // Recepção vê tudo, incluindo as etapas novas.
         String recepcao = login("recepcionista@imperialpalace.com");

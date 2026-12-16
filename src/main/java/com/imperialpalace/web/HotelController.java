@@ -99,11 +99,15 @@ public class HotelController {
         return u;
     }
 
-    /** Recepção ou Direção: quem mexe em reserva/financeiro/documento. */
+    /** Recepção ou Direção: quem mexe em reserva (check-in/out, cancelar,
+     *  alterar, chave). §65: liderança de outro setor (Governanta, Spa,
+     *  A&B, Manutenção, Segurança) NÃO entra — cada um na sua parte. */
     private boolean ehRecepcaoOuDirecao(Usuario u) {
-        return !u.isCliente()
-                && ("recepcao".equals(AuthService.perfilEquipe(u.cargo(), u.setor()))
-                        || AuthService.ehLideranca(u.cargo()));
+        if (u.isCliente()) return false;
+        return AuthService.ehDirecaoMaxima(u.cargo())
+                || "Gerente de Operações".equals(u.cargo())
+                || "Gerente de Recepção".equals(u.cargo())
+                || "Recepcionista".equals(u.cargo());
     }
 
     private void exigirRecepcaoOuDirecao(Usuario u, String acao) {
@@ -198,6 +202,8 @@ public class HotelController {
         // Gerente Geral e Gerente Financeiro veem os números financeiros.
         resp.put("podeEditarDiaria", AuthService.ehGerenteGeral(u.cargo()));
         resp.put("podeVerFinanceiro", AuthService.podeVerFinanceiro(u.cargo()));
+        resp.put("podeVerValores", AuthService.podeVerValores(u.cargo(), u.setor()));
+        resp.put("secoesGestao", AuthService.secoesGestao(u.cargo(), u.setor()));
         auth.contaDe(u.usuario()).ifPresent(c -> {
             resp.put("plano", c.getPlano());
             resp.put("pontos", c.getPontos());
@@ -756,6 +762,22 @@ public class HotelController {
     public ResponseEntity<?> buscarReserva(@PathVariable String id,
                                            @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
+        // §65: abrir reserva é de quem atende o hóspede (Recepção,
+        // Concierge, Spa, Restaurante, Governança na limpeza, Financeiro
+        // e Direção). Manutenção, Segurança, RH e Compras levam 403.
+        if (!u.isCliente()) {
+            String perfil = AuthService.perfilEquipe(u.cargo(), u.setor());
+            boolean pode = switch (perfil) {
+                case "recepcao", "concierge", "spa", "restaurante", "governanca",
+                        "camareira" -> true;
+                case "financeiro" -> AuthService.podeVerFinanceiro(u.cargo());
+                default -> false;
+            };
+            if (!pode) {
+                throw new AcessoNegadoException(
+                        "Seu cargo não abre reservas — só quem atende o hóspede.");
+            }
+        }
         return ResponseEntity.ok(reservaViewEquipe(exigirReservaDonoOuEquipe(id, u), u));
     }
 
@@ -871,7 +893,9 @@ public class HotelController {
                                                     @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
         exigirReservaDonoOuEquipe(id, u);
-        if (!u.isCliente()) exigirRecepcaoOuDirecao(u, "ver a previsão de cancelamento");
+        if (!u.isCliente() && !AuthService.podeVerValores(u.cargo(), u.setor())) {
+            throw new AcessoNegadoException("Só a Recepção, a Direção ou o Financeiro vê a previsão de cancelamento.");
+        }
         HotelService.PrevisaoCancelamento p = hotel.previsaoCancelamento(id);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("gratuita", p.gratuita());
@@ -1051,7 +1075,9 @@ public class HotelController {
             exigirReservaDono(id, u);
         } else {
             exigirReservaDonoOuEquipe(id, u);
-            exigirRecepcaoOuDirecao(u, "quitar saldo");
+            if (!AuthService.podeVerValores(u.cargo(), u.setor())) {
+                throw new AcessoNegadoException("Só a Recepção, a Direção ou o Financeiro pode quitar saldo.");
+            }
             if (req.cartaoSalvoId() != null) {
                 throw new AcessoNegadoException(
                         "A equipe não usa o cartão salvo do hóspede.");
@@ -1134,8 +1160,8 @@ public class HotelController {
                                      @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
         Reserva r = exigirReservaDonoOuEquipe(id, u);
-        if (!u.isCliente() && !ehRecepcaoOuDirecao(u)) {
-            throw new AcessoNegadoException("Só a Recepção ou a Direção vê o extrato do hóspede.");
+        if (!u.isCliente() && !AuthService.podeVerValores(u.cargo(), u.setor())) {
+            throw new AcessoNegadoException("Só a Recepção, a Direção ou o Financeiro vê o extrato do hóspede.");
         }
         return ResponseEntity.ok(extratoView(r));
     }
@@ -1227,10 +1253,37 @@ public class HotelController {
                                       @RequestParam(defaultValue = "100") int tamanho) {
         Usuario u = exigirEquipe(token);
         String perfilReal = AuthService.perfilEquipe(u.cargo(), u.setor());
-        boolean comValores = "recepcao".equals(perfilReal) || AuthService.podeVerFinanceiro(u.cargo());
+        boolean comValores = AuthService.podeVerValores(u.cargo(), u.setor());
         // Foto deduplicada por conta (não busca a mesma conta N vezes).
         Map<String, String> fotoPorConta = new java.util.HashMap<>();
-        List<Map<String, Object>> linhas = hotel.listarReservas(pagina, tamanho).stream().map(r -> {
+        // §65: cada cargo recebe só as reservas da parte dele. Direção,
+        // Recepção, Concierge e Financeiro veem a fila; Spa só quem tem
+        // spa; Restaurante só pedidos/café; Mensageiro só chegadas de
+        // hoje/amanhã; Governança, Manutenção, Segurança, RH e Compras
+        // não recebem lista de hóspedes (têm limpezas/chamados próprios).
+        java.time.LocalDate hoje = java.time.LocalDate.now(
+                java.time.ZoneId.of("America/Sao_Paulo"));
+        List<Map<String, Object>> linhas = hotel.listarReservas(pagina, tamanho).stream()
+                .filter(r -> switch (perfilReal) {
+                    case "recepcao", "concierge" -> true;
+                    // RH e Compras estão no setor financeiro, mas não veem reservas.
+                    case "financeiro" -> AuthService.podeVerFinanceiro(u.cargo());
+                    case "mensageiro" -> !r.getCheckin().isBefore(hoje)
+                            && !r.getCheckin().isAfter(hoje.plusDays(1));
+                    case "spa" -> r.isAdicionalSpa() || r.getConsumos().stream()
+                            .anyMatch(c -> "Spa".equals(c.getSetor()));
+                    // Governança prepara/arruma o quarto de quem chega
+                    // hoje ou está hospedado (preferências de quarto),
+                    // sem valores e sem a fila inteira de reservas.
+                    case "governanca", "camareira" -> r.isPago()
+                            && !r.getCheckin().isAfter(hoje)
+                            && r.getCheckout().isAfter(hoje);
+                    case "restaurante" -> r.isAdicionalCafe() || r.getConsumos().stream()
+                            .anyMatch(c -> "Restaurante".equals(c.getSetor())
+                                    || "Concierge".equals(c.getSetor()));
+                    default -> false;
+                })
+                .map(r -> {
             Map<String, Object> linha = new LinkedHashMap<>();
             linha.put("reservaId", r.getId());
             linha.put("hospede", r.getHospedeNome());
@@ -1254,7 +1307,7 @@ public class HotelController {
                     hotel.preferenciasJsonDe(r.getContaEmail()), perfilReal);
             if (prefs != null) linha.put("preferencias", prefs);
             return linha;
-        }).toList();
+                }).toList();
         Map<String, Object> corpo = new LinkedHashMap<>();
         corpo.put("perfil", perfilReal);
         corpo.put("reservas", linhas);
@@ -1269,6 +1322,7 @@ public class HotelController {
             corpo.put("limpezasPendentes", hotel.listarLimpezasPendentes());
         }
         if ("governanca".equals(perfilReal) || "recepcao".equals(perfilReal)
+                || "manutencao".equals(perfilReal)
                 || AuthService.podeVerFinanceiro(u.cargo())) {
             corpo.put("manutencoes", hotel.listarManutencoes());
         }
@@ -1418,11 +1472,27 @@ public class HotelController {
         return ResponseEntity.ok(hotel.listarManutencoes());
     }
 
+    /** Movimento do dia (chegadas/saídas com nome e quarto): Recepção,
+     *  Concierge, Mensageiro, Direção e Financeiro. Liderança de outro
+     *  setor (Governanta, Spa, A&B, Manutenção, Segurança) não recebe
+     *  nomes de hóspedes — o resumo dela usa os números do próprio setor. */
+    private void exigirMovimentoDoDia(Usuario u, String acao) {
+        String perfil = AuthService.perfilEquipe(u.cargo(), u.setor());
+        boolean pode = "recepcao".equals(perfil) || "concierge".equals(perfil)
+                || "mensageiro".equals(perfil)
+                || AuthService.ehDirecaoMaxima(u.cargo())
+                || "Gerente de Operações".equals(u.cargo())
+                || AuthService.podeVerFinanceiro(u.cargo());
+        if (!pode) {
+            throw new AcessoNegadoException("Só a Recepção, a Direção ou o Financeiro pode " + acao + ".");
+        }
+    }
+
     /** Chegadas de hoje (recepção): quem chega, com check-in feito ou não. */
     @GetMapping("/equipe/chegadas-hoje")
     public ResponseEntity<?> chegadasHoje(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirEquipe(token);
-        exigirRecepcaoOuDirecao(u, "ver as chegadas de hoje");
+        exigirMovimentoDoDia(u, "ver as chegadas de hoje");
         return ResponseEntity.ok(hotel.chegadasHoje());
     }
 
@@ -1430,7 +1500,7 @@ public class HotelController {
     @GetMapping("/equipe/saidas-hoje")
     public ResponseEntity<?> saidasHoje(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirEquipe(token);
-        exigirRecepcaoOuDirecao(u, "ver as saídas de hoje");
+        exigirMovimentoDoDia(u, "ver as saídas de hoje");
         return ResponseEntity.ok(hotel.saidasHoje());
     }
 
@@ -1803,7 +1873,12 @@ public class HotelController {
      * PIX nem valores — só o operacional (quarto, datas, status).
      */
     private Map<String, Object> reservaViewEquipe(Reserva r, Usuario u) {
-        if (u.isCliente() || ehRecepcaoOuDirecao(u)) return reservaView(r);
+        // Valores completos só para o dono, a Recepção que atende, a
+        // Direção máxima e o Financeiro (§65) — liderança de outro
+        // setor abre a reserva sem nenhum valor.
+        if (u.isCliente() || AuthService.podeVerValores(u.cargo(), u.setor())) {
+            return reservaView(r);
+        }
         Map<String, Object> view = reservaView(r);
         view.put("contaEmail", "");
         view.put("documento", HotelService.mascararDocumento(r.getDocumento()));
@@ -1819,6 +1894,17 @@ public class HotelController {
         view.put("totalAPagar", null);
         view.put("saldoRestante", null);
         view.put("consumos", List.of());
+        // §65: nenhum valor vaza pelos campos vizinhos (diária, preços
+        // por noite, descontos, multa, reembolso...).
+        for (String campo : List.of("diaria", "totalDiarias", "descontoCupom",
+                "totalAdicionais", "diferencaPendente", "creditoAlteracao",
+                "descontoPlano", "descontoPontos", "subtotalDiarias", "taxaServico",
+                "totalConsumos", "multaCancelamento", "reembolsoRegistrado",
+                "reembolsoPendente")) {
+            view.put(campo, null);
+        }
+        view.put("precosNoite", List.of());
+        view.put("cupomCodigo", "");
         return view;
     }
 

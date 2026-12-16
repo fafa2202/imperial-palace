@@ -123,12 +123,14 @@ public class AuthService {
         return podeVerGerencial(cargo) || (ehLideranca(cargo) && "Direção".equals(setor));
     }
 
-    /** Manutenção de quarto: Governança ou Recepção (e a direção). */
+    /** Manutenção de quarto: Manutenção executa; Governança e Recepção
+     *  abrem/encerram chamado (e a direção). */
     public static boolean podeGerenciarManutencao(String cargo, String setor) {
         if (cargo == null) return false;
         if (ehDirecaoMaxima(cargo)) return true;
         String perfil = perfilEquipe(cargo, setor);
-        return "governanca".equals(perfil) || "recepcao".equals(perfil);
+        return "manutencao".equals(perfil) || "governanca".equals(perfil)
+                || "recepcao".equals(perfil);
     }
 
     /** Marcar No-Show: só a Recepção (e a direção). */
@@ -174,6 +176,95 @@ public class AuthService {
         if ("Financeiro e Administrativo".equals(setor)) return "financeiro";
         if ("Manutenção".equals(setor)) return "manutencao";
         return "seguranca";
+    }
+
+    /** Todas as 30 seções da gestão nova (menu lateral). */
+    public static final List<String> TODAS_SECOES_GESTAO = List.of(
+            "resumo", "painel", "chegadas", "previsao", "mapa", "reservas", "risco",
+            "hospedes", "balcao", "quartos", "atendimento", "agendamentos", "pacotes",
+            "estoque", "escala", "governanca", "manutencao", "rh", "financeiro",
+            "gerencia", "usuarios", "organograma", "alertas", "proprietario",
+            "auditoria", "reservas-avancado", "quartos-governanca", "relatorios",
+            "modulos", "configuracoes");
+
+    /**
+     * Seções da gestão que cada cargo enxerga (§65): cada um vê só a sua
+     * parte — o Proprietário (e Administrador/Gerente Geral) tem a visão
+     * geral das 30; o piscineiro só manutenção/escala/organograma/alertas/
+     * módulos; a Governança nunca vê valores nem hóspedes/documentos.
+     * O menu do frontend usa esta lista (vem na sessão) e os dados por
+     * trás continuam filtrados nos endpoints.
+     */
+    public static List<String> secoesGestao(String cargo, String setor) {
+        if (cargo == null) return List.of();
+        if (ehDirecaoMaxima(cargo)) return TODAS_SECOES_GESTAO;
+        return switch (cargo) {
+            case "Gerente de Operações" -> List.of("resumo", "painel", "chegadas", "previsao",
+                    "mapa", "reservas", "risco", "hospedes", "quartos", "agendamentos",
+                    "estoque", "escala", "governanca", "manutencao", "rh", "organograma",
+                    "alertas", "quartos-governanca", "relatorios", "modulos", "configuracoes");
+            case "Gerente de Recepção", "Recepcionista" -> List.of("resumo", "chegadas",
+                    "mapa", "reservas", "risco", "hospedes", "balcao", "quartos",
+                    "atendimento", "agendamentos", "pacotes", "escala", "governanca",
+                    "manutencao", "organograma", "alertas", "reservas-avancado",
+                    "quartos-governanca", "relatorios", "modulos");
+            case "Telefonista" -> List.of("resumo", "chegadas", "reservas", "hospedes",
+                    "atendimento", "escala", "organograma", "alertas", "modulos");
+            case "Concierge" -> List.of("resumo", "chegadas", "hospedes", "atendimento",
+                    "agendamentos", "escala", "organograma", "alertas", "modulos");
+            case "Mensageiro" -> List.of("chegadas", "escala", "organograma", "alertas",
+                    "modulos");
+            case "Governanta" -> List.of("resumo", "mapa", "quartos", "estoque", "escala",
+                    "governanca", "manutencao", "organograma", "alertas",
+                    "quartos-governanca", "modulos");
+            case "Camareira", "Auxiliar de Limpeza", "Encarregado de Lavanderia" -> List.of(
+                    "governanca", "quartos-governanca", "escala", "organograma", "alertas",
+                    "modulos");
+            case "Gerente de A&B" -> List.of("resumo", "atendimento", "agendamentos",
+                    "estoque", "escala", "organograma", "alertas", "relatorios", "modulos");
+            case "Chef de Cozinha" -> List.of("agendamentos", "estoque", "escala",
+                    "organograma", "alertas", "modulos");
+            case "Cozinheiro", "Garçom", "Barman" -> List.of("atendimento", "agendamentos",
+                    "estoque", "escala", "organograma", "alertas", "modulos");
+            case "Gerente de Spa" -> List.of("resumo", "atendimento", "agendamentos",
+                    "pacotes", "estoque", "escala", "organograma", "alertas", "relatorios",
+                    "modulos");
+            case "Massoterapeuta", "Esteticista", "Recepcionista de Spa" -> List.of(
+                    "atendimento", "agendamentos", "escala", "organograma", "alertas",
+                    "modulos");
+            case "Gerente Financeiro" -> List.of("resumo", "painel", "previsao", "mapa",
+                    "reservas", "risco", "hospedes", "pacotes", "estoque", "escala",
+                    "organograma", "alertas", "financeiro", "gerencia", "relatorios",
+                    "modulos", "configuracoes");
+            case "Financeiro", "Contador" -> List.of("resumo", "painel", "previsao",
+                    "reservas", "risco", "escala", "organograma", "alertas", "financeiro",
+                    "relatorios", "modulos", "configuracoes");
+            case "Analista de Compras" -> List.of("estoque", "escala", "organograma",
+                    "alertas", "relatorios", "modulos");
+            case "RH" -> List.of("escala", "rh", "organograma", "alertas", "relatorios",
+                    "modulos");
+            case "Gerente de Manutenção" -> List.of("resumo", "mapa", "quartos", "estoque",
+                    "escala", "governanca", "manutencao", "organograma", "alertas",
+                    "quartos-governanca", "relatorios", "modulos");
+            case "Técnico de Manutenção" -> List.of("mapa", "quartos", "escala",
+                    "manutencao", "organograma", "alertas", "modulos");
+            case "Piscineiro / Jardineiro" -> List.of("escala", "manutencao",
+                    "organograma", "alertas", "modulos");
+            case "Chefe de Segurança" -> List.of("resumo", "mapa", "quartos", "escala",
+                    "organograma", "alertas", "auditoria", "relatorios", "modulos");
+            case "Vigilante" -> List.of("escala", "organograma", "alertas", "modulos");
+            case "Instrutor de Academia", "Recreacionista" -> List.of("agendamentos",
+                    "escala", "organograma", "alertas", "modulos");
+            default -> List.of("escala", "organograma", "alertas", "modulos");
+        };
+    }
+
+    /** Quem vê valores do hotel (recebido, ADR, totais de reserva):
+     *  direção máxima, financeiro e a recepção que atende o hóspede. */
+    public static boolean podeVerValores(String cargo, String setor) {
+        if (cargo == null) return false;
+        if (podeVerFinanceiro(cargo)) return true;
+        return "Gerente de Recepção".equals(cargo) || "Recepcionista".equals(cargo);
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -1071,6 +1162,7 @@ public class AuthService {
         painel.put("permissoes", usuario.permissoes());
         painel.put("ehLideranca", ehLideranca(usuario.cargo()));
         painel.put("podeGerenciarQuartos", podeGerenciarQuartos(usuario.cargo()));
+        painel.put("secoesGestao", secoesGestao(usuario.cargo(), usuario.setor()));
 
         String cargo = usuario.cargo();
         List<Reserva> reservas = hotel.listarReservas();
@@ -1081,8 +1173,13 @@ public class AuthService {
                 painel.put("tipo", "direcao");
                 painel.put("titulo", "Painel da Direção");
                 painel.put("subtitulo", "Indicadores do hotel e situação das reservas.");
-                painel.put("indicadores", indicadores(hotel));
-                painel.put("reservas", linhasReserva(reservas, true));
+                // Gerente de Operações comanda a operação, sem receita:
+                // indicadores e reservas sem valores para ele.
+                boolean valores = podeVerValores(cargo, usuario.setor());
+                Map<String, Object> ind = indicadores(hotel);
+                if (!valores) ind.remove("Receita no mês");
+                painel.put("indicadores", ind);
+                painel.put("reservas", linhasReserva(reservas, valores));
                 painel.put("alertas", mensagensAlerta(hotel, null));
             }
             case "Recepção e Reservas" -> {
@@ -1106,7 +1203,9 @@ public class AuthService {
                     painel.put("tipo", "recepcao");
                     painel.put("titulo", "Painel da Recepção");
                     painel.put("subtitulo", "Verde = pago · Vermelho = devendo / bloqueado.");
-                    painel.put("reservas", linhasReserva(reservas, true));
+                    // Telefonista atende ligações: reservas sem valores.
+                    painel.put("reservas", linhasReserva(reservas,
+                            podeVerValores(cargo, usuario.setor())));
                     painel.put("chegadasHoje", hotel.chegadasHoje());
                     painel.put("saidasHoje", hotel.saidasHoje());
                     painel.put("tarefas", tarefasRecepcao(reservas));
@@ -1136,12 +1235,23 @@ public class AuthService {
                 painel.put("tarefas", tarefasSpa(hotel));
             }
             case "Financeiro e Administrativo" -> {
-                painel.put("tipo", "financeiro");
-                painel.put("titulo", "Painel Financeiro");
-                painel.put("subtitulo", "Caixa, relatórios e folha.");
-                painel.put("indicadores", indicadores(hotel));
-                painel.put("caixa", caixa(hotel));
-                painel.put("tarefas", tarefasFinanceiro(cargo));
+                // RH e Compras ficam no mesmo setor, mas NÃO veem caixa
+                // nem receita — só a parte deles (equipe / estoque).
+                if ("RH".equals(cargo) || "Analista de Compras".equals(cargo)) {
+                    painel.put("tipo", "RH".equals(cargo) ? "rh" : "compras");
+                    painel.put("titulo", "RH".equals(cargo) ? "Painel de RH" : "Painel de Compras");
+                    painel.put("subtitulo", "RH".equals(cargo)
+                            ? "Equipe, escala e treinamento — sem valores financeiros."
+                            : "Estoque e reposição — sem o caixa do hotel.");
+                    painel.put("tarefas", tarefasFinanceiro(cargo));
+                } else {
+                    painel.put("tipo", "financeiro");
+                    painel.put("titulo", "Painel Financeiro");
+                    painel.put("subtitulo", "Caixa, relatórios e folha.");
+                    painel.put("indicadores", indicadores(hotel));
+                    painel.put("caixa", caixa(hotel));
+                    painel.put("tarefas", tarefasFinanceiro(cargo));
+                }
             }
             case "Manutenção" -> {
                 painel.put("tipo", "manutencao");

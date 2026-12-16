@@ -18,6 +18,10 @@ export interface Sessao {
   foto?: string;
   /** Só Proprietário, Gerente Geral e Gerente Financeiro veem o financeiro. */
   podeVerFinanceiro?: boolean;
+  /** Valores do hotel (recebido, ADR, totais): Direção, Financeiro e Recepção. */
+  podeVerValores?: boolean;
+  /** Seções da gestão que o cargo enxerga (§65 — cada um só a sua parte). */
+  secoesGestao?: string[];
   plano?: string | null;
   pontos?: number;
   demonstracao?: boolean;
