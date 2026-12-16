@@ -1486,3 +1486,46 @@ html.tema-escuro .campo .data-br{background:#1a2f25;color:var(--ink);border-colo
 /* Hero alinhado ao container das seções (centralizado), como no Muse. */
 .hero-conteudo{margin:0 auto;padding-left:22px;padding-right:22px}
 .booking-bar select,.booking-bar .data-br>span{font-weight:400}
+
+/* ---------- §60 Seletor PT sem quadrado de verdade (16/12/2026) ----------
+   Causa: a regra genérica do tema escuro (html.tema-escuro select,
+   fundo #1a2f25) tinha especificidade maior que .lang-sel e pintava o
+   quadrado por cima da §59. Aqui a regra é mais específica que ela e
+   tira a aparência nativa do select (que também desenhava caixa/seta
+   próprias): fica só "PT" + setinha branca, sem fundo nem borda. */
+.topo .lang-sel,
+html.tema-escuro .topo .lang-sel{
+  appearance:none;-webkit-appearance:none;
+  background-color:transparent;border:none;border-radius:0;box-shadow:none;outline:none;
+  color:#fff;padding:0 1rem 0 .1rem;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right .15rem center;background-size:10px 6px;
+}
+.topo .lang-sel:hover,html.tema-escuro .topo .lang-sel:hover{color:var(--gold);background-color:transparent}
+.topo .lang-sel:focus-visible{outline:none;text-decoration:underline;text-underline-offset:4px}
+.topo .lang-sel option{color:#1e2f28;background:#fff}
+/* Mesmo estilo quebrado nos selects da barra de busca: sem caixa nativa. */
+.booking-bar select,html.tema-escuro .booking-bar select{
+  appearance:none;-webkit-appearance:none;background-color:transparent;border:none;box-shadow:none;outline:none;
+  padding-right:1.1rem;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23e8efe9' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right .1rem center;background-size:10px 6px;
+}
+/* Barra de busca segue o tema (Fabiano, 16/12): clara no claro, escura no escuro.
+   A §59 tinha deixado escura nos dois a partir de um print do tema escuro. */
+.booking-bar{background:#fff;color:var(--ink)}
+.booking-bar label{color:var(--muted)}
+.booking-bar label+label{border-left-color:var(--line)}
+.booking-bar .bb-label{color:var(--navy)}
+.booking-bar input,.booking-bar select{color:var(--ink)}
+.booking-bar .data-br>span{color:var(--ink)}
+.booking-bar .data-br::after{filter:none}
+.booking-bar select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231e2f28' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+html.tema-escuro .booking-bar{background:#16281f;color:#e8efe9}
+html.tema-escuro .booking-bar label{color:#a9bbae}
+html.tema-escuro .booking-bar label+label{border-left-color:#2a4034}
+html.tema-escuro .booking-bar .bb-label{color:#e8efe9}
+html.tema-escuro .booking-bar input,html.tema-escuro .booking-bar select{color:#e8efe9}
+html.tema-escuro .booking-bar .data-br>span{color:#e8efe9}
+html.tema-escuro .booking-bar .data-br::after{filter:invert(1) brightness(1.6)}
+html.tema-escuro .booking-bar select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23e8efe9' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
