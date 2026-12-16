@@ -1817,6 +1817,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
           {t(lang, 'iaPossoAjudar')}
         </button>
       )}
+      {(!overlayAberto || aberto) && (
       <button
         type="button"
         className="ia-botao"
@@ -1826,6 +1827,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img src={FOTO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} onLoad={(e) => { if (!e.currentTarget.naturalWidth) setFotoErro(true); }} />}
         <span className="ia-online" aria-hidden="true" />
       </button>
+      )}
       {aberto && (
         <div className="ia-janela" role="dialog" aria-label={t(lang, 'iaNome')}>
           <header className="ia-cabecalho">

@@ -1385,3 +1385,71 @@ html.tema-escuro .btn-gold:hover{background:#186839}
 .detail-datas .data-br.detail-data{border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;background:#fff;color:var(--ink);font-size:.95rem}
 .detail-datas .data-br.detail-data>span{padding:0 1.6rem 0 0;font-size:.95rem}
 html.tema-escuro .detail-datas .data-br.detail-data{background:#1a2f25}
+
+/* ---------- §56 Galeria mais bonita (16/12/2026) ----------
+   Mesmo conteúdo (vídeos, fotos, legendas, filtros), acabamento elevado:
+   hierarquia do título, cards com hover elegante, filtro ativo dourado,
+   lightbox refinado e entrada suave. Identidade verde/dourado, sem vidro
+   nem gradiente chamativo. */
+@keyframes galeria-entra{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.galeria-overlay{background:#06231b}
+.galeria-overlay-bar{max-width:1280px;padding:2.2rem 28px 0;align-items:flex-start}
+.galeria-overlay-bar .kicker{color:#e9c886;margin-bottom:.55rem}
+.galeria-overlay-bar h2{font-size:clamp(2.1rem,4.4vw,3.1rem);letter-spacing:.01em}
+.galeria-overlay-bar h2 em{color:#e9c886}
+.galeria-fechar{width:46px;height:46px;color:#0e3b2e;box-shadow:0 8px 22px rgba(0,0,0,.35);transition:transform .2s,background .2s,color .2s}
+.galeria-fechar:hover{background:var(--gold);color:#241a05;transform:rotate(90deg)}
+.galeria-overlay-conteudo{max-width:1280px;padding:0 28px 4rem}
+.galeria-sub{color:#cfe0d8;max-width:640px;margin-top:.9rem;font-size:1rem;line-height:1.65}
+.galeria-secao-titulo{color:#fff;font-size:1.55rem;margin:2.6rem 0 1.1rem;display:flex;align-items:center;gap:.9rem}
+.galeria-secao-titulo::after{content:"";flex:1;height:1px;background:rgba(233,161,59,.35)}
+.galeria-videos{gap:1.4rem}
+.galeria-video{border-radius:20px;border:1px solid rgba(233,161,59,.22);box-shadow:0 18px 40px rgba(0,0,0,.35);animation:galeria-entra .55s ease both;transition:transform .35s ease,box-shadow .35s ease,border-color .35s ease}
+.galeria-video video{transition:transform .7s ease}
+.galeria-video:hover{transform:translateY(-5px);border-color:rgba(233,161,59,.55);box-shadow:0 26px 52px rgba(0,0,0,.45)}
+.galeria-video:hover video{transform:scale(1.04)}
+.galeria-video .duracao{top:.85rem;right:.85rem;display:inline-flex;align-items:center;gap:.35rem;background:rgba(6,35,27,.85);color:#ffd9a0;border:1px solid rgba(233,161,59,.45);font-size:.76rem;letter-spacing:.06em;padding:.32rem .7rem}
+.galeria-video figcaption,.galeria-item figcaption{display:flex;align-items:center;gap:.65rem;padding:.95rem 1.1rem;font-size:.94rem;font-weight:600}
+.galeria-video figcaption::before{content:"";width:22px;height:2px;background:var(--gold);border-radius:2px;flex-shrink:0}
+.galeria-filtros{margin:3rem 0 1.5rem;gap:.6rem}
+.galeria-overlay .chip{background:transparent;color:#e8efe9;border:1.5px solid rgba(255,255,255,.38);padding:.58rem 1.25rem;font-size:.92rem;transition:all .25s ease}
+.galeria-overlay .chip:hover{border-color:var(--gold);color:#ffd9a0;transform:translateY(-2px)}
+.galeria-overlay .chip.ativo,html.tema-escuro .galeria-overlay .chip.ativo{background:var(--gold);border-color:var(--gold);color:#241a05;box-shadow:0 10px 24px rgba(233,161,59,.30)}
+.galeria-grade{grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:1.4rem}
+.galeria-item{border-radius:20px;border:1px solid rgba(233,161,59,.20);box-shadow:0 16px 36px rgba(0,0,0,.32);animation:galeria-entra .55s ease both;transition:transform .35s ease,box-shadow .35s ease,border-color .35s ease}
+.galeria-item img{height:228px;transition:transform .7s ease}
+.galeria-item:hover,.galeria-item:focus-visible{transform:translateY(-5px);border-color:rgba(233,161,59,.55);box-shadow:0 26px 52px rgba(0,0,0,.45)}
+.galeria-item:hover img,.galeria-item:focus-visible img{transform:scale(1.07)}
+.galeria-item:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.galeria-item figcaption{justify-content:space-between}
+.galeria-item-seta{color:var(--gold2);flex-shrink:0;transition:transform .3s ease}
+.galeria-item:hover .galeria-item-seta{transform:translate(2px,-2px)}
+.lightbox{background:rgba(4,24,18,.95);padding:2.5rem}
+.lightbox img{max-width:min(1020px,92vw);max-height:76vh;border-radius:18px;border:1px solid rgba(233,161,59,.40);box-shadow:0 34px 80px rgba(0,0,0,.55);animation:galeria-entra .4s ease both}
+.lb-legenda{display:flex;align-items:baseline;gap:1rem;margin-top:1.15rem}
+.lb-titulo{font-family:'Playfair Display',serif;font-style:italic;font-size:1.3rem;color:#fff}
+.lb-contador{color:#e9c886;font-size:.88rem;font-weight:600;letter-spacing:.12em}
+.lightbox .lb-fechar{top:1.4rem;right:1.4rem;width:46px;height:46px;color:#0e3b2e;box-shadow:0 8px 22px rgba(0,0,0,.4);transition:transform .2s,background .2s,color .2s}
+.lightbox .lb-fechar:hover{background:var(--gold);color:#241a05;transform:rotate(90deg)}
+.lightbox .lb-nav{top:50%;width:52px;height:52px;display:flex;align-items:center;justify-content:center;color:#0e3b2e;box-shadow:0 10px 26px rgba(0,0,0,.4);transition:all .25s ease}
+.lb-nav:hover{background:var(--gold);color:#241a05;transform:translateY(-50%) scale(1.07)}
+.lb-prev{left:1.6rem}.lb-next{right:1.6rem}
+@media (max-width:640px){
+  .galeria-overlay-bar{padding:1.5rem 18px 0}
+  .galeria-overlay-conteudo{padding:0 18px 3rem}
+  .galeria-sub{font-size:.95rem}
+  .galeria-secao-titulo{font-size:1.3rem;margin:2rem 0 1rem}
+  .galeria-videos{gap:1.1rem}
+  .galeria-filtros{flex-wrap:nowrap;overflow-x:auto;padding-bottom:.5rem;margin:2.2rem -18px 1.1rem;padding-left:18px;padding-right:18px;scrollbar-width:none}
+  .galeria-filtros::-webkit-scrollbar{display:none}
+  .galeria-overlay .chip{white-space:nowrap;padding:.55rem 1.1rem}
+  .galeria-grade{grid-template-columns:1fr 1fr;gap:.9rem}
+  .galeria-item{border-radius:16px}
+  .galeria-item img{height:132px}
+  .galeria-item figcaption{padding:.7rem .8rem;font-size:.82rem}
+  .galeria-video figcaption{padding:.85rem 1rem;font-size:.9rem}
+  .lightbox{padding:1.2rem}
+  .lb-nav{width:44px;height:44px}
+  .lb-prev{left:.6rem}.lb-next{right:.6rem}
+  .lb-titulo{font-size:1.1rem}
+}

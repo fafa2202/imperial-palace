@@ -1050,18 +1050,21 @@ export default function App() {
             <button className="galeria-fechar" onClick={() => setGaleriaAberta(false)} aria-label={t(lang, 'fechar')}>✕</button>
           </div>
           <div className="galeria-overlay-conteudo">
-            <p style={{ color: '#cfe0d8' }}>{t(lang, 'galeriaSub2')}</p>
-            <h3 style={{ color: '#fff', margin: '1.4rem 0 .8rem' }}>{t(lang, 'galVideosT')}</h3>
+            <p className="galeria-sub">{t(lang, 'galeriaSub2')}</p>
+            <h3 className="galeria-secao-titulo">{t(lang, 'galVideosT')}</h3>
             <div className="galeria-videos">
-              {GALERIA_VIDEOS.map((v) => (
-                <figure key={v.video} className="galeria-video">
+              {GALERIA_VIDEOS.map((v, i) => (
+                <figure key={v.video} className="galeria-video" style={{ animationDelay: `${i * 70}ms` }}>
                   <video src={v.video} poster={v.poster} data-visivel muted loop playsInline preload="metadata" />
-                  <span className="duracao">{v.duracao}</span>
+                  <span className="duracao">
+                    <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg>
+                    {v.duracao}
+                  </span>
                   <figcaption>{v.titulo}</figcaption>
                 </figure>
               ))}
             </div>
-            <div className="filtros" style={{ marginTop: '1.6rem' }}>
+            <div className="filtros galeria-filtros">
               {(['todos', 'quartos', 'spa', 'piscina', 'restaurante', 'lazer'] as GaleriaCat[]).map((f) => (
                 <button key={f} className={`chip${galeriaFiltro === f ? ' ativo' : ''}`} onClick={() => setGaleriaFiltro(f)}>
                   {t(lang, f)}
@@ -1070,9 +1073,21 @@ export default function App() {
             </div>
             <div className="galeria-grade">
               {galeriaFiltrada.map((g, i) => (
-                <figure key={g.foto + i} className="galeria-item" onClick={() => setLightbox(i)}>
+                <figure
+                  key={g.foto + i}
+                  className="galeria-item"
+                  style={{ animationDelay: `${Math.min(i, 11) * 45}ms` }}
+                  onClick={() => setLightbox(i)}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={g.titulo}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setLightbox(i); } }}
+                >
                   <img src={g.foto} alt={g.titulo} loading="lazy" />
-                  <figcaption>{g.titulo}</figcaption>
+                  <figcaption>
+                    <span>{g.titulo}</span>
+                    <svg className="galeria-item-seta" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17 17 7" /><path d="M8 7h9v9" /></svg>
+                  </figcaption>
                 </figure>
               ))}
             </div>
@@ -1111,23 +1126,26 @@ export default function App() {
 
       {lightbox !== null && (
         <div className="lightbox" onClick={() => setLightbox(null)}>
-          <button onClick={() => setLightbox(null)} aria-label={t(lang, 'fechar')}>✕</button>
+          <button className="lb-fechar" onClick={() => setLightbox(null)} aria-label={t(lang, 'fechar')}>✕</button>
           <button
             className="lb-nav lb-prev"
             aria-label="Anterior"
             onClick={(e) => { e.stopPropagation(); setLightbox((lightbox + galeriaFiltrada.length - 1) % galeriaFiltrada.length); }}
           >
-            ‹
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg>
           </button>
           <button
             className="lb-nav lb-next"
             aria-label="Próximo"
             onClick={(e) => { e.stopPropagation(); setLightbox((lightbox + 1) % galeriaFiltrada.length); }}
           >
-            ›
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9.5 5.5 6.5 6.5-6.5 6.5" /></svg>
           </button>
           <img src={galeriaFiltrada[lightbox].foto} alt={galeriaFiltrada[lightbox].titulo} />
-          <p>{galeriaFiltrada[lightbox].titulo} · {lightbox + 1} / {galeriaFiltrada.length}</p>
+          <p className="lb-legenda">
+            <span className="lb-titulo">{galeriaFiltrada[lightbox].titulo}</span>
+            <span className="lb-contador">{lightbox + 1} / {galeriaFiltrada.length}</span>
+          </p>
         </div>
       )}
 
