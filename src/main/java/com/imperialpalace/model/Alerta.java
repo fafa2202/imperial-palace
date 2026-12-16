@@ -23,6 +23,7 @@ public class Alerta {
     /** Reserva que gerou o alerta (ex.: adicional pago) — nulo nos demais. */
     private String reservaId;
 
+    @jakarta.persistence.Column(length = 2000)
     private String mensagem;
 
     private Instant quando;

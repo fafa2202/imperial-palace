@@ -34,6 +34,10 @@ import com.imperialpalace.repository.QuartoRepository;
 import com.imperialpalace.repository.ReservaRepository;
 import com.imperialpalace.repository.TemporadaRepository;
 import com.imperialpalace.web.AcessoNegadoException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -77,6 +81,21 @@ import java.util.UUID;
 @Transactional
 public class HotelService {
 
+    private static final Logger LOG = LoggerFactory.getLogger(HotelService.class);
+
+    /** Teto de noites por reserva e de antecedência (anti-abuso/DoS). */
+    public static final int MAX_NOITES = 60;
+    public static final int MAX_ANTECEDENCIA_DIAS = 365;
+
+    /**
+     * Trava global das operações que mexem em dinheiro/quarto (criar
+     * reserva, pagar, cancelar, check-in/out...): serializa dentro da
+     * instância para não haver double booking nem cobrança dupla em
+     * cliques simultâneos. Complementa a trava otimista (@Version).
+     */
+    static final java.util.concurrent.locks.ReentrantLock TRAVA_GLOBAL =
+            new java.util.concurrent.locks.ReentrantLock();
+
     public static final Duration TRAVA_MINUTOS = Duration.ofMinutes(15);
     public static final Duration PIX_MINUTOS = Duration.ofMinutes(30);
     /** Fuso do hotel — a chave só abre às 11h (horário de Brasília). */
@@ -94,7 +113,7 @@ public class HotelService {
             Map.entry("Chocolate — frigobar", new BigDecimal("15.00")),
             Map.entry("Frutas — frigobar", new BigDecimal("24.00")),
             Map.entry("Café da manhã no quarto", new BigDecimal("45.00")),
-            Map.entry("Spa — massagem 50 min", new BigDecimal("180.00")));
+            Map.entry("Spa — massagem 50 min", new BigDecimal("150.00")));
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -113,6 +132,15 @@ public class HotelService {
     private final ConfigPrecoRepository configPrecoRepo;
     private final TemporadaRepository temporadasRepo;
     private final CupomRepository cuponsRepo;
+
+    /** Leitura de notificação geral por conta (setter p/ manter o construtor). */
+    private com.imperialpalace.repository.NotificacaoLeituraRepository notificacaoLeiturasRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setNotificacaoLeiturasRepo(
+            com.imperialpalace.repository.NotificacaoLeituraRepository repo) {
+        this.notificacaoLeiturasRepo = repo;
+    }
 
     public HotelService(Clock clock, PaymentProvider pagamento,
                         QuartoRepository quartosRepo, ReservaRepository reservasRepo,
@@ -140,6 +168,57 @@ public class HotelService {
         this.temporadasRepo = temporadasRepo;
         this.cuponsRepo = cuponsRepo;
         semear();
+    }
+
+    /**
+     * Adquire a trava global e só solta depois do commit/rollback da
+     * transação (senão outra thread entra, não vê a gravação ainda não
+     * commitada e duplica reserva/cobrança). Uso: travar(); try { ... }
+     * finally { destravar(); }
+     */
+    static void travar() {
+        TRAVA_GLOBAL.lock();
+    }
+
+    static void destravar() {
+        if (TRAVA_GLOBAL.getHoldCount() > 1) {
+            TRAVA_GLOBAL.unlock();
+            return;
+        }
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCompletion(int status) {
+                                    if (TRAVA_GLOBAL.isHeldByCurrentThread()) {
+                                        TRAVA_GLOBAL.unlock();
+                                    }
+                                }
+                            });
+        } else {
+            TRAVA_GLOBAL.unlock();
+        }
+    }
+
+    /** Valida período de estadia: futuro (ou hoje), teto de noites e antecedência. */
+    private void validarPeriodo(LocalDate checkin, LocalDate checkout, boolean exigirFuturo) {
+        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
+            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
+        }
+        long noites = ChronoUnit.DAYS.between(checkin, checkout);
+        if (noites > MAX_NOITES) {
+            throw new IllegalArgumentException("A reserva é de no máximo " + MAX_NOITES
+                    + " noites. Para estadias maiores, fale com a Recepção.");
+        }
+        if (exigirFuturo && checkin.isBefore(hoje())) {
+            throw new IllegalArgumentException("A data de check-in não pode ser no passado.");
+        }
+        if (checkin.isAfter(hoje().plusDays(MAX_ANTECEDENCIA_DIAS))) {
+            throw new IllegalArgumentException("Reservas com no máximo "
+                    + MAX_ANTECEDENCIA_DIAS + " dias de antecedência.");
+        }
     }
 
     private Instant agora() { return Instant.now(clock); }
@@ -179,6 +258,20 @@ public class HotelService {
             bemvindo.setValorMinimo(new BigDecimal("500"));
             bemvindo.setAtivo(true);
             cuponsRepo.save(bemvindo);
+        } else {
+            // BEMVINDO10 ativo mas vencido (seed de 30 dias): renova a
+            // validade para o cupom de boas-vindas não morrer para sempre.
+            // Se o Gerente Geral desativou, respeita e não renova.
+            cuponsRepo.findByCodigoIgnoreCase("BEMVINDO10").ifPresent(c -> {
+                if (c.isAtivo() && c.getValidadeFim() != null && hoje().isAfter(c.getValidadeFim())) {
+                    c.setValidadeInicio(hoje());
+                    c.setValidadeFim(hoje().plusDays(30));
+                    if (c.getLimiteUsos() != null && c.getUsos() >= c.getLimiteUsos()) {
+                        c.setLimiteUsos(c.getUsos() + 100);
+                    }
+                    cuponsRepo.save(c);
+                }
+            });
         }
     }
 
@@ -273,6 +366,8 @@ public class HotelService {
                 Map.of("mes", "Jul/2026", "receita", 315800, "lucro", 84500),
                 Map.of("mes", "Ago/2026", "receita", 326400, "lucro", 88300)));
         doc.put("cargo", cargo);
+        doc.put("demonstrativo", true);
+        doc.put("aviso", "Números de exemplo (demonstração) — edite no painel ou veja os KPIs reais.");
         try {
             return JSON.writeValueAsString(doc);
         } catch (JsonProcessingException e) {
@@ -296,14 +391,15 @@ public class HotelService {
      *  30 min vencido não pode continuar bloqueando o quarto no mapa
      *  (as outras leituras — ocupação, próxima-livre, disponibilidade —
      *  já expiravam; o mapa era o único caminho que não expirava). */
+    /** Status que bloqueiam o quarto para nova reserva no período. */
+    static final List<Reserva.Status> STATUS_BLOQUEANTES = List.of(
+            Reserva.Status.TRAVADA, Reserva.Status.AGUARDANDO_PIX,
+            Reserva.Status.PAGA, Reserva.Status.CHECKIN_BLOQUEADO);
+
     public List<Map<String, Object>> mapaQuartos() {
         verificarExpiracoes();
         LocalDate dia = hoje();
-        List<Reserva> ativas = reservasRepo.findAll().stream()
-                .filter(r -> r.getStatus() == Reserva.Status.TRAVADA
-                        || r.getStatus() == Reserva.Status.AGUARDANDO_PIX
-                        || r.getStatus() == Reserva.Status.PAGA)
-                .toList();
+        List<Reserva> ativas = reservasRepo.findByStatusInAndCheckoutAfter(STATUS_BLOQUEANTES, dia);
         return listarQuartos().stream().map(q -> {
             Map<String, Object> linha = new LinkedHashMap<>();
             linha.put("numero", q.getNumero());
@@ -313,33 +409,33 @@ public class HotelService {
             linha.put("vista", q.getVista());
             linha.put("capacidade", q.getCapacidade());
             linha.put("metragemM2", q.getMetragemM2());
-            // Diária que vale: com o desconto manual aplicado (se houver).
-            // A base vai junto para o front mostrar "de R$ X por R$ Y".
             linha.put("diaria", q.diariaEfetiva());
             linha.put("diariaBase", q.getDiaria());
             linha.put("descontoPercentual", q.getDescontoPercentual());
             linha.put("foto", q.getFoto());
-            // Ciclo de limpeza: quarto em "Aguardando Limpeza" aparece
-            // assim no mapa e fica bloqueado para novas reservas imediatas.
             linha.put("emLimpeza", q.isEmLimpeza());
             linha.put("limpezaDesde", q.getLimpezaDesde() == null ? "" : q.getLimpezaDesde().toString());
-            // Manutenção (história 2): quarto interditado não aparece como
-            // disponível e não aceita novas reservas.
             linha.put("emManutencao", q.isEmManutencao());
-            linha.put("manutencaoMotivo", q.getManutencaoMotivo() == null ? "" : q.getManutencaoMotivo());
+            linha.put("manutencaoAte", q.getManutencaoAte() == null ? "" : q.getManutencaoAte().toString());
+            // "Ocupado" é só estadia PAGA cobrindo hoje. Trava de 15 min /
+            // PIX aguardando / check-in bloqueado NÃO é ocupação: é
+            // bloqueio temporário ("bloqueado"), sem inflar a ocupação.
             Optional<Reserva> ocupacao = ativas.stream()
                     .filter(r -> r.getQuartoNumero() == q.getNumero()
+                            && r.getStatus() == Reserva.Status.PAGA
                             && !dia.isBefore(r.getCheckin()) && dia.isBefore(r.getCheckout()))
                     .findFirst();
+            boolean bloqueado = ativas.stream()
+                    .anyMatch(r -> r.getQuartoNumero() == q.getNumero()
+                            && r.getStatus() != Reserva.Status.PAGA
+                            && !dia.isBefore(r.getCheckin()) && dia.isBefore(r.getCheckout()));
             linha.put("ocupado", ocupacao.isPresent());
+            linha.put("bloqueado", bloqueado);
+            linha.put("disponivel", !ocupacao.isPresent() && !bloqueado
+                    && !q.isEmManutencao() && !q.isEmLimpeza());
             linha.put("ocupadoAte", ocupacao.map(r -> r.getCheckout().toString()).orElse(""));
-            // Aviso que aparece abaixo do quarto ocupado no mapa.
-            linha.put("avisoOcupado", ocupacao.isPresent() ? "Quarto ocupado no momento" : "");
-            // Próxima reserva do quarto (selo "Reserva chega dd/mm" no mapa):
-            // só uma reserva FUTURA de verdade (check-in depois de hoje).
-            // A estadia atual não conta — o check-in dela já passou — e sem
-            // reserva futura o selo não aparece. Se houver estadia atual e
-            // uma futura, o selo mostra o check-in da futura.
+            linha.put("avisoOcupado", ocupacao.isPresent() ? "Quarto ocupado no momento"
+                    : bloqueado ? "Quarto temporariamente reservado" : "");
             Optional<Reserva> futura = ativas.stream()
                     .filter(r -> r.getQuartoNumero() == q.getNumero()
                             && r.getCheckin().isAfter(dia))
@@ -350,32 +446,85 @@ public class HotelService {
         }).toList();
     }
 
+    /** Ocupado hoje de verdade (estadia paga cobrindo hoje). */
     public boolean quartoOcupadoHoje(int numero) {
         verificarExpiracoes();
         LocalDate dia = hoje();
-        return reservasRepo.findAll().stream()
-                .filter(r -> r.getQuartoNumero() == numero)
-                .filter(r -> r.getStatus() == Reserva.Status.TRAVADA
-                        || r.getStatus() == Reserva.Status.AGUARDANDO_PIX
-                        || r.getStatus() == Reserva.Status.PAGA)
-                .anyMatch(r -> !dia.isBefore(r.getCheckin()) && dia.isBefore(r.getCheckout()));
+        return reservasRepo.contarConflitos(numero, List.of(Reserva.Status.PAGA), null,
+                dia, dia.plusDays(1)) > 0;
     }
 
     // ---- gestão de quartos (só o Gerente Geral cria quartos e muda diárias) ----
 
-    public Quarto criarQuarto(String cargo, Quarto quarto) {
-        if (!com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Só o Gerente Geral pode cadastrar um quarto novo.");
+    /** Valida os dados de um quarto (criação/edição) — sem diária/capacidade negativa. */
+    private void validarDadosQuarto(Quarto q, boolean criacao) {
+        if (q == null) throw new IllegalArgumentException("Informe os dados do quarto.");
+        if (criacao && (q.getNumero() < 100 || q.getNumero() > 999)) {
+            throw new IllegalArgumentException("O número do quarto vai de 100 a 999.");
         }
-        if (quartosRepo.existsById(quarto.getNumero())) {
-            throw new IllegalStateException("O quarto " + quarto.getNumero() + " já existe.");
+        if (q.getDiaria() != null && (q.getDiaria().signum() <= 0
+                || q.getDiaria().compareTo(new BigDecimal("100000")) > 0)) {
+            throw new IllegalArgumentException("A diária precisa ser maior que zero (até R$ 100.000).");
         }
-        return quartosRepo.save(quarto);
+        if (criacao && q.getDiaria() == null) {
+            throw new IllegalArgumentException("Informe a diária do quarto.");
+        }
+        if (q.getCapacidade() < 0 || q.getCapacidade() > 20
+                || (criacao && q.getCapacidade() < 1)) {
+            throw new IllegalArgumentException("A capacidade vai de 1 a 20 hóspedes.");
+        }
+        if (q.getMetragemM2() < 0 || q.getMetragemM2() > 1000
+                || (criacao && q.getMetragemM2() < 1)) {
+            throw new IllegalArgumentException("A metragem vai de 1 a 1.000 m².");
+        }
+        if ((q.getTipo() != null && q.getTipo().length() > 80)
+                || (q.getNome() != null && q.getNome().length() > 120)
+                || (q.getDescricao() != null && q.getDescricao().length() > 500)
+                || (q.getVista() != null && q.getVista().length() > 80)
+                || (q.getFoto() != null && q.getFoto().length() > 500)) {
+            throw new IllegalArgumentException("Algum campo do quarto está longo demais.");
+        }
+    }
+
+    public Quarto criarQuarto(String cargo, Quarto dados) {
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Só o Gerente Geral pode cadastrar um quarto novo.");
+            }
+            validarDadosQuarto(dados, true);
+            if (quartosRepo.existsById(dados.getNumero())) {
+                throw new IllegalStateException("O quarto " + dados.getNumero() + " já existe.");
+            }
+            // Só os campos do cadastro entram (nada de mass assignment:
+            // emManutencao/emLimpeza/desconto do corpo são ignorados).
+            Quarto quarto = new Quarto(dados.getNumero(),
+                    dados.getTipo() == null ? "" : dados.getTipo().trim(),
+                    dados.getNome() == null ? "" : dados.getNome().trim(),
+                    dados.getDescricao() == null ? "" : dados.getDescricao().trim(),
+                    dados.getVista() == null ? "" : dados.getVista().trim(),
+                    dados.getCapacidade(), dados.getMetragemM2(),
+                    dados.getDiaria().setScale(2, RoundingMode.HALF_UP),
+                    dados.getFoto() == null ? "" : dados.getFoto().trim());
+            Quarto salvo = quartosRepo.saveAndFlush(quarto);
+            registrarAuditoria(null, cargo, "QUARTO_CRIADO", "quarto:" + salvo.getNumero(),
+                    "", "Diária " + brl(salvo.getDiaria()), "Quarto cadastrado pelo Gerente Geral.");
+            return salvo;
+    
+        } finally {
+            destravar();
+        }
     }
 
     public Quarto atualizarQuarto(String cargo, int numero, Quarto dados) {
-        return atualizarQuarto(cargo, null, numero, dados);
+        travar();
+        try {
+            return atualizarQuarto(cargo, null, numero, dados);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /**
@@ -387,47 +536,60 @@ public class HotelService {
      * Mudança de diária gera registro de auditoria (história 3).
      */
     public Quarto atualizarQuarto(String cargo, String usuario, int numero, Quarto dados) {
-        if (!com.imperialpalace.auth.AuthService.podeGerenciarQuartos(cargo)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Só Proprietário, Gerente Geral, Gerente de Operações e Gerente de Recepção podem editar quartos.");
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.podeGerenciarQuartos(cargo)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Só Proprietário, Gerente Geral, Gerente de Operações e Gerente de Recepção podem editar quartos.");
+            }
+            validarDadosQuarto(dados, false);
+            Quarto q = quartosRepo.findById(numero)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
+            if (dados.getDiaria() != null && q.getDiaria() != null
+                    && dados.getDiaria().compareTo(q.getDiaria()) != 0
+                    && !com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Só o Gerente Geral pode alterar a diária do quarto " + numero + ".");
+            }
+            // Atualização PARCIAL: só muda o campo que veio na requisição.
+            // Antes, mandar só a diária (ex.: {diaria: 600}) apagava tipo,
+            // nome, descrição, vista, capacidade, metragem e foto do quarto
+            // (ficavam null/0) — foi o que zerou o 402 ao vivo.
+            BigDecimal diariaAntiga = q.getDiaria();
+            if (dados.getTipo() != null) q.setTipo(dados.getTipo());
+            if (dados.getNome() != null) q.setNome(dados.getNome());
+            if (dados.getDescricao() != null) q.setDescricao(dados.getDescricao());
+            if (dados.getVista() != null) q.setVista(dados.getVista());
+            if (dados.getCapacidade() > 0) q.setCapacidade(dados.getCapacidade());
+            if (dados.getMetragemM2() > 0) q.setMetragemM2(dados.getMetragemM2());
+            if (com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)
+                    && dados.getDiaria() != null) {
+                q.setDiaria(dados.getDiaria());
+            }
+            if (dados.getFoto() != null) q.setFoto(dados.getFoto());
+            Quarto salvo = quartosRepo.save(q);
+            // Auditoria (história 3): mudança de tarifa registra quem, quando e os valores.
+            if (diariaAntiga != null && salvo.getDiaria() != null
+                    && diariaAntiga.compareTo(salvo.getDiaria()) != 0) {
+                registrarAuditoria(usuario, cargo, "MUDANCA_TARIFA", "quarto:" + numero,
+                        brl(diariaAntiga), brl(salvo.getDiaria()),
+                        "Diária do quarto " + numero + " alterada.");
+            }
+            return salvo;
+    
+        } finally {
+            destravar();
         }
-        Quarto q = quartosRepo.findById(numero)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
-        if (dados.getDiaria() != null && q.getDiaria() != null
-                && dados.getDiaria().compareTo(q.getDiaria()) != 0
-                && !com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Só o Gerente Geral pode alterar a diária do quarto " + numero + ".");
-        }
-        // Atualização PARCIAL: só muda o campo que veio na requisição.
-        // Antes, mandar só a diária (ex.: {diaria: 600}) apagava tipo,
-        // nome, descrição, vista, capacidade, metragem e foto do quarto
-        // (ficavam null/0) — foi o que zerou o 402 ao vivo.
-        BigDecimal diariaAntiga = q.getDiaria();
-        if (dados.getTipo() != null) q.setTipo(dados.getTipo());
-        if (dados.getNome() != null) q.setNome(dados.getNome());
-        if (dados.getDescricao() != null) q.setDescricao(dados.getDescricao());
-        if (dados.getVista() != null) q.setVista(dados.getVista());
-        if (dados.getCapacidade() > 0) q.setCapacidade(dados.getCapacidade());
-        if (dados.getMetragemM2() > 0) q.setMetragemM2(dados.getMetragemM2());
-        if (com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)
-                && dados.getDiaria() != null) {
-            q.setDiaria(dados.getDiaria());
-        }
-        if (dados.getFoto() != null) q.setFoto(dados.getFoto());
-        Quarto salvo = quartosRepo.save(q);
-        // Auditoria (história 3): mudança de tarifa registra quem, quando e os valores.
-        if (diariaAntiga != null && salvo.getDiaria() != null
-                && diariaAntiga.compareTo(salvo.getDiaria()) != 0) {
-            registrarAuditoria(usuario, cargo, "MUDANCA_TARIFA", "quarto:" + numero,
-                    brl(diariaAntiga), brl(salvo.getDiaria()),
-                    "Diária do quarto " + numero + " alterada.");
-        }
-        return salvo;
     }
 
     public Quarto aplicarDesconto(String cargo, int numero, int descontoPercentual) {
-        return aplicarDesconto(cargo, null, numero, descontoPercentual);
+        travar();
+        try {
+            return aplicarDesconto(cargo, null, numero, descontoPercentual);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /**
@@ -438,39 +600,69 @@ public class HotelService {
      * Gera registro de auditoria (história 3).
      */
     public Quarto aplicarDesconto(String cargo, String usuario, int numero, int descontoPercentual) {
-        if (!com.imperialpalace.auth.AuthService.ehLideranca(cargo)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Só os cargos de liderança podem aplicar desconto na diária.");
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.ehLideranca(cargo)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Só os cargos de liderança podem aplicar desconto na diária.");
+            }
+            if (descontoPercentual < 0 || descontoPercentual > 30) {
+                throw new IllegalArgumentException("O desconto na diária vai de 0% a 30%.");
+            }
+            if (descontoPercentual > 15 && !com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Desconto acima de 15% só o Gerente Geral pode aplicar.");
+            }
+            Quarto q = quartosRepo.findById(numero)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
+            int descontoAntigo = q.getDescontoPercentual();
+            q.setDescontoPercentual(descontoPercentual);
+            Quarto salvo = quartosRepo.save(q);
+            if (descontoAntigo != descontoPercentual) {
+                registrarAuditoria(usuario, cargo, "DESCONTO", "quarto:" + numero,
+                        descontoAntigo + "%", descontoPercentual + "%",
+                        "Desconto manual na diária do quarto " + numero + ".");
+            }
+            return salvo;
+    
+        } finally {
+            destravar();
         }
-        if (descontoPercentual < 0 || descontoPercentual > 30) {
-            throw new IllegalArgumentException("O desconto na diária vai de 0% a 30%.");
+    }
+
+    public void removerQuarto(String cargo, String usuario, int numero) {
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.podeGerenciarQuartos(cargo)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Só Proprietário, Gerente Geral, Gerente de Operações e Gerente de Recepção podem remover quartos.");
+            }
+            if (!quartosRepo.existsById(numero)) {
+                throw new IllegalArgumentException("Quarto " + numero + " não existe.");
+            }
+            verificarExpiracoes();
+            if (reservasRepo.existsByQuartoNumeroAndStatusInAndCheckoutGreaterThanEqual(
+                    numero, STATUS_BLOQUEANTES, hoje())) {
+                throw new IllegalStateException("O quarto " + numero
+                        + " tem reserva ativa ou futura — não pode ser removido agora.");
+            }
+            quartosRepo.deleteById(numero);
+            registrarAuditoria(usuario, cargo, "QUARTO_REMOVIDO", "quarto:" + numero,
+                    "Existente", "Removido", "Quarto removido do cadastro.");
+    
+        } finally {
+            destravar();
         }
-        if (descontoPercentual > 15 && !com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Desconto acima de 15% só o Gerente Geral pode aplicar.");
-        }
-        Quarto q = quartosRepo.findById(numero)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
-        int descontoAntigo = q.getDescontoPercentual();
-        q.setDescontoPercentual(descontoPercentual);
-        Quarto salvo = quartosRepo.save(q);
-        if (descontoAntigo != descontoPercentual) {
-            registrarAuditoria(usuario, cargo, "DESCONTO", "quarto:" + numero,
-                    descontoAntigo + "%", descontoPercentual + "%",
-                    "Desconto manual na diária do quarto " + numero + ".");
-        }
-        return salvo;
     }
 
     public void removerQuarto(String cargo, int numero) {
-        if (!com.imperialpalace.auth.AuthService.podeGerenciarQuartos(cargo)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Só Proprietário, Gerente Geral, Gerente de Operações e Gerente de Recepção podem remover quartos.");
+        travar();
+        try {
+            removerQuarto(cargo, null, numero);
+    
+        } finally {
+            destravar();
         }
-        if (quartoOcupadoHoje(numero)) {
-            throw new IllegalStateException("O quarto " + numero + " está ocupado — não pode ser removido agora.");
-        }
-        quartosRepo.deleteById(numero);
     }
 
     // ---- reservas -------------------------------------------------------
@@ -478,7 +670,13 @@ public class HotelService {
     /** Reserva simples (demonstração, sem login): sem plano, sem pontos. */
     public Reserva criarReserva(int quartoNumero, String hospedeNome,
                                 LocalDate checkin, LocalDate checkout) {
-        return criarReserva(quartoNumero, hospedeNome, checkin, checkout, null, null, 0);
+        travar();
+        try {
+            return criarReserva(quartoNumero, hospedeNome, checkin, checkout, null, null, 0);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /**
@@ -489,8 +687,14 @@ public class HotelService {
     public Reserva criarReserva(int quartoNumero, String hospedeNome,
                                 LocalDate checkin, LocalDate checkout,
                                 String contaEmail, String planoNome, long pontosUsados) {
-        return criarReserva(quartoNumero, hospedeNome, checkin, checkout,
-                contaEmail, planoNome, pontosUsados, 2, false, false, false);
+        travar();
+        try {
+            return criarReserva(quartoNumero, hospedeNome, checkin, checkout,
+                    contaEmail, planoNome, pontosUsados, 2, false, false, false);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /**
@@ -504,9 +708,15 @@ public class HotelService {
                                 String contaEmail, String planoNome, long pontosUsados,
                                 int hospedes, boolean adicionalSpa,
                                 boolean adicionalTransfer, boolean adicionalCafe) {
-        return criarReserva(quartoNumero, hospedeNome, checkin, checkout,
-                contaEmail, planoNome, pontosUsados, hospedes, adicionalSpa,
-                adicionalTransfer, adicionalCafe, null);
+        travar();
+        try {
+            return criarReserva(quartoNumero, hospedeNome, checkin, checkout,
+                    contaEmail, planoNome, pontosUsados, hospedes, adicionalSpa,
+                    adicionalTransfer, adicionalCafe, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /**
@@ -521,74 +731,91 @@ public class HotelService {
                                 int hospedes, boolean adicionalSpa,
                                 boolean adicionalTransfer, boolean adicionalCafe,
                                 String cupomCodigo) {
-        Quarto quarto = quarto(quartoNumero)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoNumero + " não existe."));
-        if (hospedeNome == null || hospedeNome.isBlank()) {
-            throw new IllegalArgumentException("Informe o nome do hóspede.");
-        }
-        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
-            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
-        }
-        int qtdHospedes = hospedes <= 0 ? 2 : hospedes;
-        if (qtdHospedes > quarto.getCapacidade()) {
-            throw new IllegalArgumentException("O quarto " + quartoNumero + " é para até "
-                    + quarto.getCapacidade() + " hóspedes.");
-        }
-        Plano plano = Plano.de(planoNome);
-        Conta conta = contaEmail == null ? null : contasRepo.findById(contaEmail.trim().toLowerCase()).orElse(null);
-        if (plano == null && conta != null) {
-            // Sem plano informado: vale o plano da conta (que pode ser nenhum).
-            plano = Plano.de(conta.getPlano());
-        }
-        if (pontosUsados > 0) {
-            if (conta == null) {
-                throw new IllegalArgumentException("Para usar pontos do Clube Imperial, faça login na sua conta.");
+        travar();
+        try {
+            Quarto quarto = quarto(quartoNumero)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoNumero + " não existe."));
+            if (hospedeNome == null || hospedeNome.isBlank() || hospedeNome.trim().length() > 120) {
+                throw new IllegalArgumentException("Informe o nome do hóspede (até 120 caracteres).");
             }
-            if (pontosUsados % ClubeImperial.PONTOS_PARA_50_REAIS != 0) {
-                throw new IllegalArgumentException("Os pontos são usados em blocos de 1.000 (R$ 50 de desconto cada).");
+            validarPeriodo(checkin, checkout, true);
+            if (hospedes < 1) {
+                throw new IllegalArgumentException("Informe pelo menos 1 hóspede.");
             }
-            if (pontosUsados > conta.getPontos()) {
-                throw new IllegalArgumentException("Você tem " + conta.getPontos() + " pontos — não dá para usar " + pontosUsados + ".");
+            int qtdHospedes = hospedes;
+            if (qtdHospedes > quarto.getCapacidade()) {
+                throw new IllegalArgumentException("O quarto " + quartoNumero + " é para até "
+                        + quarto.getCapacidade() + " hóspedes.");
             }
-        }
-        verificarExpiracoes();
-        if (quarto.isEmManutencao()) {
-            throw new IllegalStateException("O quarto " + quartoNumero + " está em manutenção e não pode ser reservado.");
-        }
-        if (quartoOcupado(quartoNumero, checkin, checkout, null)) {
-            int alternativo = sugerirAlternativo(quarto, checkin, checkout);
-            throw new QuartoOcupadoException(quartoNumero, alternativo);
-        }
-        Reserva reserva = new Reserva(quartoNumero, hospedeNome.trim(), checkin, checkout,
-                quarto.diariaEfetiva(), agora());
-        reserva.setContaEmail(conta == null ? null : conta.getEmail());
-        reserva.setHospedes(qtdHospedes);
-        reserva.setAdicionalSpa(adicionalSpa);
-        reserva.setAdicionalTransfer(adicionalTransfer);
-        reserva.setAdicionalCafe(adicionalCafe);
-        reserva.setPlano(plano == null ? null : plano.name());
-        // Preço travado de cada noite (fim de semana/temporada): é ele que
-        // soma o total das diárias — mudar a configuração depois não
-        // repricifica esta reserva.
-        reserva.setPrecosNoite(calcularPrecosNoite(quarto, checkin, checkout));
-        BigDecimal descontoPlano = plano == null ? BigDecimal.ZERO
-                : reserva.totalDiarias().multiply(plano.getDesconto())
-                        .setScale(2, RoundingMode.HALF_UP);
-        reserva.setDescontoPlano(descontoPlano);
-        reserva.setDescontoPontos(ClubeImperial.descontoPorPontos(pontosUsados));
-        reserva.setPontosUsados(pontosUsados);
-        if (cupomCodigo != null && !cupomCodigo.isBlank()) {
-            BigDecimal baseCupom = reserva.totalDiarias().subtract(descontoPlano)
-                    .max(BigDecimal.ZERO);
-            ValidacaoCupom validacao = validarCupom(cupomCodigo, baseCupom);
-            if (!validacao.valido()) {
-                throw new IllegalArgumentException(validacao.mensagem());
+            if (pontosUsados < 0) {
+                throw new IllegalArgumentException("Os pontos usados não podem ser negativos.");
             }
-            reserva.setDescontoCupom(validacao.desconto());
-            reserva.setCupomCodigo(validacao.codigo());
+            Conta conta = contaEmail == null ? null : contasRepo.findById(contaEmail.trim().toLowerCase()).orElse(null);
+            // O desconto é SÓ do plano REAL da conta (assinado/pago). O plano
+            // que o cliente manda no corpo é ignorado: pedir "PREMIUM" sem
+            // assinar não dá desconto nenhum.
+            Plano plano = conta == null ? null : Plano.de(conta.getPlano());
+            if (pontosUsados > 0) {
+                if (conta == null) {
+                    throw new IllegalArgumentException("Para usar pontos do Clube Imperial, faça login na sua conta.");
+                }
+                if (pontosUsados % ClubeImperial.PONTOS_PARA_50_REAIS != 0) {
+                    throw new IllegalArgumentException("Os pontos são usados em blocos de 1.000 (R$ 50 de desconto cada).");
+                }
+                if (pontosUsados > conta.getPontos()) {
+                    throw new IllegalArgumentException("Você tem " + conta.getPontos() + " pontos — não dá para usar " + pontosUsados + ".");
+                }
+            }
+            verificarExpiracoes();
+            if (quarto.isEmManutencao() && manutencaoBloqueia(quarto, checkin)) {
+                throw new IllegalStateException("O quarto " + quartoNumero + " está em manutenção e não pode ser reservado.");
+            }
+            if (quartoOcupado(quartoNumero, checkin, checkout, null)) {
+                int alternativo = sugerirAlternativo(quarto, checkin, checkout);
+                throw new QuartoOcupadoException(quartoNumero, alternativo);
+            }
+            Reserva reserva = new Reserva(quartoNumero, hospedeNome.trim(), checkin, checkout,
+                    quarto.diariaEfetiva(), agora());
+            reserva.setContaEmail(conta == null ? null : conta.getEmail());
+            reserva.setHospedes(qtdHospedes);
+            reserva.setAdicionalSpa(adicionalSpa);
+            reserva.setAdicionalTransfer(adicionalTransfer);
+            reserva.setAdicionalCafe(adicionalCafe);
+            reserva.setPlano(plano == null ? null : plano.name());
+            // Preço travado de cada noite (fim de semana/temporada): é ele que
+            // soma o total das diárias — mudar a configuração depois não
+            // repricifica esta reserva.
+            reserva.setPrecosNoite(calcularPrecosNoite(quarto, checkin, checkout));
+            BigDecimal descontoPlano = plano == null ? BigDecimal.ZERO
+                    : reserva.totalDiarias().multiply(plano.getDesconto())
+                            .setScale(2, RoundingMode.HALF_UP);
+            reserva.setDescontoPlano(descontoPlano);
+            reserva.setDescontoPontos(ClubeImperial.descontoPorPontos(pontosUsados));
+            reserva.setPontosUsados(pontosUsados);
+            if (cupomCodigo != null && !cupomCodigo.isBlank()) {
+                BigDecimal baseCupom = reserva.totalDiarias().subtract(descontoPlano)
+                        .max(BigDecimal.ZERO);
+                ValidacaoCupom validacao = validarCupom(cupomCodigo, baseCupom);
+                if (!validacao.valido()) {
+                    throw new IllegalArgumentException(validacao.mensagem());
+                }
+                reserva.setDescontoCupom(validacao.desconto());
+                reserva.setCupomCodigo(validacao.codigo());
+            }
+            // Desconto total nunca passa das diárias: pontos além do que falta
+            // pagar são recusados (o hóspede não perde ponto à toa).
+            BigDecimal restante = reserva.totalDiarias().subtract(descontoPlano)
+                    .subtract(reserva.getDescontoCupom()).max(BigDecimal.ZERO);
+            if (reserva.getDescontoPontos().compareTo(restante) > 0) {
+                throw new IllegalArgumentException("Os pontos dariam desconto maior que as diárias ("
+                        + brl(restante) + "). Use menos pontos.");
+            }
+            reserva.setTravaExpiraEm(agora().plus(TRAVA_MINUTOS));
+            return reservasRepo.saveAndFlush(reserva);
+    
+        } finally {
+            destravar();
         }
-        reserva.setTravaExpiraEm(agora().plus(TRAVA_MINUTOS));
-        return reservasRepo.save(reserva);
     }
 
     /**
@@ -597,6 +824,9 @@ public class HotelService {
      * (CpfValidator) por quem chamou.
      */
     public Reserva anexarDocumento(Reserva reserva, String documento, String documentoTipo) {
+        if (documento == null || documento.trim().length() > 30) {
+            throw new IllegalArgumentException("Documento inválido — confira o CPF ou o passaporte.");
+        }
         reserva.setDocumento(documento.trim());
         reserva.setDocumentoTipo("PASSAPORTE".equalsIgnoreCase(documentoTipo) ? "PASSAPORTE" : "CPF");
         return reservasRepo.save(reserva);
@@ -611,8 +841,9 @@ public class HotelService {
     public Disponibilidade disponibilidade(int quartoNumero, LocalDate checkin, LocalDate checkout) {
         Quarto quarto = quarto(quartoNumero)
                 .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoNumero + " não existe."));
-        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
-            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
+        validarPeriodo(checkin, checkout, false);
+        if (checkin.isBefore(hoje())) {
+            return new Disponibilidade(quartoNumero, false, -1);
         }
         verificarExpiracoes();
         if (!quartoOcupado(quartoNumero, checkin, checkout, null)) {
@@ -636,8 +867,7 @@ public class HotelService {
         long ocupados = mapa.stream().filter(m -> Boolean.TRUE.equals(m.get("ocupado"))).count();
         int total = mapa.size();
         int taxa = total == 0 ? 0 : (int) Math.round(ocupados * 100.0 / total);
-        long ativas = reservasRepo.findAll().stream()
-                .filter(r -> r.getStatus() == Reserva.Status.PAGA).count();
+        long ativas = reservasRepo.countByStatus(Reserva.Status.PAGA);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("totalQuartos", total);
         out.put("ocupados", (int) ocupados);
@@ -657,17 +887,27 @@ public class HotelService {
      * período) / diárias possíveis (quartos × dias do período).
      */
     public Map<String, Object> kpis(String periodo) {
-        String p = periodo == null ? "hoje" : periodo;
+        String p = periodo == null ? "hoje" : periodo.trim().toLowerCase();
         LocalDate fim = hoje();
         LocalDate inicio = switch (p) {
+            case "hoje" -> fim;
             case "7dias" -> fim.minusDays(6);
             case "mes" -> fim.withDayOfMonth(1);
-            default -> fim;
+            default -> throw new IllegalArgumentException(
+                    "Período inválido: use hoje, 7dias ou mes.");
         };
         long dias = ChronoUnit.DAYS.between(inicio, fim) + 1;
         int totalQuartos = listarQuartos().size();
         long diariasPossiveis = (long) totalQuartos * dias;
-        List<Reserva> todas = reservasRepo.findAll();
+        // Só reservas que se sobrepõem ao período + canceladas no período.
+        java.util.Map<String, Reserva> porId = new LinkedHashMap<>();
+        reservasRepo.findSobrepostas(inicio, fim).forEach(r -> porId.put(r.getId(), r));
+        reservasRepo.findCanceladasEntre(
+                        List.of(Reserva.Status.CANCELADA, Reserva.Status.NO_SHOW),
+                        inicio.atStartOfDay(ZONA).toInstant(),
+                        fim.plusDays(1).atStartOfDay(ZONA).toInstant())
+                .forEach(r -> porId.put(r.getId(), r));
+        List<Reserva> todas = new ArrayList<>(porId.values());
         long diariasOcupadas = 0;
         for (Reserva r : todas) {
             if (r.getStatus() != Reserva.Status.PAGA && r.getStatus() != Reserva.Status.CONCLUIDA) continue;
@@ -676,8 +916,10 @@ public class HotelService {
             long d = ChronoUnit.DAYS.between(ini, fimR);
             if (d > 0) diariasOcupadas += d;
         }
+        // Ocupação nunca passa de 100% (dado antigo duplicado não infla o KPI).
+        if (diariasOcupadas > diariasPossiveis) diariasOcupadas = diariasPossiveis;
         int taxa = diariasPossiveis == 0 ? 0
-                : (int) Math.round(diariasOcupadas * 100.0 / diariasPossiveis);
+                : Math.min(100, (int) Math.round(diariasOcupadas * 100.0 / diariasPossiveis));
         long ativas = todas.stream()
                 .filter(r -> r.getStatus() == Reserva.Status.PAGA
                         && !r.getCheckin().isBefore(inicio) && !r.getCheckin().isAfter(fim))
@@ -742,16 +984,14 @@ public class HotelService {
     public ProximaLivre proximaLivre(int numero, LocalDate aPartirDe) {
         Quarto quarto = quarto(numero)
                 .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
-        LocalDate dia = aPartirDe == null ? hoje() : aPartirDe;
+        LocalDate dia = aPartirDe == null || aPartirDe.isBefore(hoje()) ? hoje() : aPartirDe;
+        if (dia.isAfter(hoje().plusDays(MAX_ANTECEDENCIA_DIAS))) {
+            throw new IllegalArgumentException("Data muito distante.");
+        }
         verificarExpiracoes();
-        List<Reserva> ativas = reservasRepo.findAll().stream()
-                .filter(r -> r.getQuartoNumero() == numero)
-                .filter(r -> r.getStatus() == Reserva.Status.TRAVADA
-                        || r.getStatus() == Reserva.Status.AGUARDANDO_PIX
-                        || r.getStatus() == Reserva.Status.PAGA)
-                .filter(r -> r.getCheckout().isAfter(dia))
-                .sorted(Comparator.comparing(Reserva::getCheckin))
-                .toList();
+        List<Reserva> ativas = reservasRepo
+                .findByQuartoNumeroAndStatusInAndCheckoutAfterOrderByCheckinAsc(
+                        numero, STATUS_BLOQUEANTES, dia);
         LocalDate cursor = dia;
         LocalDate ocupadoAte = null;
         for (Reserva r : ativas) {
@@ -767,11 +1007,12 @@ public class HotelService {
             livreAgora = false;
             cursor = dia.plusDays(1);
         }
-        // Quarto em manutenção: sem data de liberação conhecida — a
-        // manutenção só termina quando a equipe encerrar (e o quarto vai
-        // para "Aguardando Limpeza" antes de voltar à venda).
-        if (quarto.isEmManutencao()) {
-            return new ProximaLivre(numero, false, null, quarto.diariaEfetiva(), ocupadoAte, true);
+        // Quarto em manutenção: livre só depois da previsão de liberação
+        // (manutencaoAte); sem previsão, sem data conhecida.
+        if (quarto.isEmManutencao() && manutencaoBloqueia(quarto, dia)) {
+            LocalDate libera = quarto.getManutencaoAte() == null ? null
+                    : quarto.getManutencaoAte().plusDays(1);
+            return new ProximaLivre(numero, false, libera, quarto.diariaEfetiva(), ocupadoAte, true);
         }
         return new ProximaLivre(numero, livreAgora, livreAgora ? null : cursor,
                 quarto.diariaEfetiva(), ocupadoAte, false);
@@ -782,9 +1023,7 @@ public class HotelService {
      * "quartos livres para 03/12 a 05/12" (mesma regra da criação).
      */
     public List<Map<String, Object>> quartosLivres(LocalDate checkin, LocalDate checkout) {
-        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
-            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
-        }
+        validarPeriodo(checkin, checkout, true);
         verificarExpiracoes();
         return listarQuartos().stream()
                 .filter(q -> !quartoOcupado(q.getNumero(), checkin, checkout, null))
@@ -806,8 +1045,7 @@ public class HotelService {
      * (login de demonstração). Os logins são os mesmos de docs/ACESSOS.md.
      */
     public List<Map<String, Object>> papeisEquipe() {
-        return contasRepo.findAll().stream()
-                .filter(Conta::isEquipe)
+        return contasRepo.findByTipo("STAFF").stream()
                 .sorted(Comparator.comparing(Conta::getSetor).thenComparing(Conta::getCargo))
                 .map(c -> {
                     Map<String, Object> m = new LinkedHashMap<>();
@@ -834,14 +1072,25 @@ public class HotelService {
     }
 
     public List<Reserva> listarReservas() {
+        return listarReservas(0, 500);
+    }
+
+    /** Reservas paginadas (painel da equipe não carrega a tabela toda). */
+    public List<Reserva> listarReservas(int pagina, int tamanho) {
         verificarExpiracoes();
-        return reservasRepo.findAll().stream()
-                .sorted(Comparator.comparing(Reserva::getCriadoEm)).toList();
+        int tam = Math.max(1, Math.min(500, tamanho));
+        return reservasRepo.findAllByOrderByCriadoEmAsc(
+                PageRequest.of(Math.max(0, pagina), tam));
+    }
+
+    public long totalReservas() {
+        return reservasRepo.count();
     }
 
     public List<Reserva> minhasReservas(String contaEmail) {
         verificarExpiracoes();
-        return reservasRepo.findByContaEmailOrderByCriadoEmDesc(contaEmail);
+        return reservasRepo.findByContaEmailOrderByCriadoEmDesc(
+                contaEmail, PageRequest.of(0, 100));
     }
 
     /** O quarto está ocupado nesse período por outra reserva ativa (travada, aguardando PIX ou paga)?
@@ -850,43 +1099,170 @@ public class HotelService {
      *  valendo, porque a limpeza é feita no mesmo dia do check-out.
      *  Um quarto "Em Manutenção" bloqueia qualquer reserva, em qualquer
      *  período, até a manutenção ser encerrada. */
+    /** Manutenção bloqueia check-in até a previsão (manutencaoAte); sem previsão, bloqueia tudo. */
+    private boolean manutencaoBloqueia(Quarto quarto, LocalDate checkin) {
+        if (!quarto.isEmManutencao()) return false;
+        return quarto.getManutencaoAte() == null || !checkin.isAfter(quarto.getManutencaoAte());
+    }
+
     private boolean quartoOcupado(int quartoNumero, LocalDate checkin, LocalDate checkout, String ignorarId) {
-        if (quarto(quartoNumero).map(Quarto::isEmManutencao).orElse(false)) return true;
-        if (checkin != null && !checkin.isAfter(hoje())) {
-            boolean emLimpeza = quarto(quartoNumero).map(Quarto::isEmLimpeza).orElse(false);
-            if (emLimpeza) return true;
-        }
-        return reservasRepo.findAll().stream()
-                .filter(r -> r.getQuartoNumero() == quartoNumero)
-                .filter(r -> !r.getId().equals(ignorarId))
-                .filter(r -> r.getStatus() == Reserva.Status.TRAVADA
-                        || r.getStatus() == Reserva.Status.AGUARDANDO_PIX
-                        || r.getStatus() == Reserva.Status.PAGA)
-                .anyMatch(r -> checkin.isBefore(r.getCheckout()) && checkout.isAfter(r.getCheckin()));
+        Optional<Quarto> q = quarto(quartoNumero);
+        if (q.isPresent() && manutencaoBloqueia(q.get(), checkin)) return true;
+        // Limpeza bloqueia check-in de hoje (e o passado já é recusado antes).
+        if (!checkin.isAfter(hoje()) && q.map(Quarto::isEmLimpeza).orElse(false)) return true;
+        return reservasRepo.contarConflitos(quartoNumero, STATUS_BLOQUEANTES,
+                ignorarId, checkin, checkout) > 0;
     }
 
     /** Expiração automática: trava de 15 min e PIX de 30 min cancelam sozinhos e liberam o quarto. */
     public void verificarExpiracoes() {
-        verificarExpiracoes(agora());
+        travar();
+        try {
+            verificarExpiracoes(agora());
+    
+        } finally {
+            destravar();
+        }
+    }
+
+    /** Agendador: expira travas/PIX mesmo sem ninguém abrir o site. */
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    public void verificarExpiracoesAgendado() {
+        try {
+            verificarExpiracoes();
+        } catch (RuntimeException e) {
+            LOG.warn("Falha na expiração agendada de travas/PIX: {}", e.getMessage());
+        }
     }
 
     public void verificarExpiracoes(Instant agora) {
-        List<Reserva> todas = reservasRepo.findAll();
-        for (Reserva r : todas) {
-            if (r.getStatus() == Reserva.Status.TRAVADA
-                    && r.getTravaExpiraEm() != null && agora.isAfter(r.getTravaExpiraEm())) {
-                r.setStatus(Reserva.Status.CANCELADA);
-                r.setMotivoBloqueio("Trava de 15 minutos expirou sem pagamento. Quarto liberado.");
-                reservasRepo.save(r);
+        travar();
+        try {
+            List<Reserva> expiradas = reservasRepo.findExpiradas(
+                    List.of(Reserva.Status.TRAVADA, Reserva.Status.CHECKIN_BLOQUEADO),
+                    Reserva.Status.AGUARDANDO_PIX, agora);
+            for (Reserva r : expiradas) {
+                if (r.getStatus() == Reserva.Status.TRAVADA
+                        && r.getTravaExpiraEm() != null && agora.isAfter(r.getTravaExpiraEm())) {
+                    r.setStatus(Reserva.Status.CANCELADA);
+                    r.setMotivoBloqueio("Trava de 15 minutos expirou sem pagamento. Quarto liberado.");
+                    revogarChave(r);
+                    reservasRepo.save(r);
+                } else if (r.getStatus() == Reserva.Status.CHECKIN_BLOQUEADO
+                        && r.getTravaExpiraEm() != null && agora.isAfter(r.getTravaExpiraEm())) {
+                    // Pagamento recusado e hóspede não voltou: libera o quarto.
+                    r.setStatus(Reserva.Status.CANCELADA);
+                    r.setMotivoBloqueio("Pagamento recusado e a trava expirou. Quarto liberado.");
+                    revogarChave(r);
+                    reservasRepo.save(r);
+                } else if (r.getStatus() == Reserva.Status.AGUARDANDO_PIX
+                        && r.getPixExpiraEm() != null && agora.isAfter(r.getPixExpiraEm())) {
+                    // PIX pago no limite: antes de cancelar, confirma no
+                    // provedor. Se já caiu, a reserva é confirmada, não cancelada.
+                    if (pixJaPago(r, r.getPagamentoExternoId(), r.totalAPagar())) {
+                        liberarPagamento(r, "PIX (" + pagamento.nome() + ")");
+                        continue;
+                    }
+                    cancelarPagamentoExternoSeHouver(r);
+                    r.setStatus(Reserva.Status.CANCELADA);
+                    r.setMotivoBloqueio("PIX não pago em 30 minutos. Reserva cancelada e quarto liberado.");
+                    revogarChave(r);
+                    reservasRepo.save(r);
+                }
             }
-            if (r.getStatus() == Reserva.Status.AGUARDANDO_PIX
-                    && r.getPixExpiraEm() != null && agora.isAfter(r.getPixExpiraEm())) {
-                cancelarPagamentoExternoSeHouver(r);
-                r.setStatus(Reserva.Status.CANCELADA);
-                r.setMotivoBloqueio("PIX não pago em 30 minutos. Reserva cancelada e quarto liberado.");
-                reservasRepo.save(r);
+            // PIX de diferença/saldo vencido em reserva PAGA: confirma se já
+            // caiu; senão limpa o PIX pendente (a reserva continua PAGA).
+            for (Reserva r : reservasRepo.findPagasComPixVencido(agora)) {
+                boolean mexeu = false;
+                if (r.getPixDiferencaExpiraEm() != null && agora.isAfter(r.getPixDiferencaExpiraEm())
+                        && r.getPixDiferencaCopiaCola() != null) {
+                    if (r.getDiferencaPendente() != null && r.getDiferencaPendente().signum() > 0
+                            && pixJaPago(r, r.getPixDiferencaExternoId(), r.getDiferencaPendente())) {
+                        limparPixDiferenca(r);
+                        quitarDiferenca(r, "PIX (" + pagamento.nome() + ")");
+                    } else {
+                        cancelarExterno(r.getPixDiferencaExternoId());
+                        limparPixDiferenca(r);
+                        mexeu = true;
+                    }
+                }
+                if (r.getPagamentoSaldoExternoId() != null && r.getPixExpiraEm() != null
+                        && agora.isAfter(r.getPixExpiraEm())) {
+                    if (r.saldoRestante().signum() > 0
+                            && pixJaPago(r, r.getPagamentoSaldoExternoId(), r.saldoRestante())) {
+                        confirmarSaldoPix(r);
+                    } else {
+                        cancelarExterno(r.getPagamentoSaldoExternoId());
+                        r.setPagamentoSaldoExternoId(null);
+                        r.setPixCopiaCola(null);
+                        r.setPixQrCodeImagem(null);
+                        r.setPixExpiraEm(null);
+                        mexeu = true;
+                    }
+                }
+                if (mexeu) reservasRepo.save(r);
             }
+    
+        } finally {
+            destravar();
         }
+    }
+
+    private void limparPixDiferenca(Reserva r) {
+        r.setPixDiferencaCopiaCola(null);
+        r.setPixDiferencaExpiraEm(null);
+        r.setPixDiferencaQrCodeImagem(null);
+        r.setPixDiferencaExternoId(null);
+    }
+
+    private void cancelarExterno(String externoId) {
+        if (externoId == null || externoId.isBlank()) return;
+        try {
+            pagamento.cancelarPagamento(externoId);
+        } catch (RuntimeException ignored) {
+            // Best-effort.
+        }
+    }
+
+    /**
+     * Consulta o provedor: a cobrança já foi paga (mesmo depois do prazo)
+     * e com o valor esperado? Valor divergente alerta a Recepção e NÃO
+     * confirma. Falha de consulta devolve false (fluxo normal segue).
+     */
+    private boolean pixJaPago(Reserva r, String externoId, BigDecimal esperado) {
+        if (externoId == null || externoId.isBlank()) return false;
+        try {
+            var externo = pagamento.consultarPagamento(externoId);
+            if (!"RECEIVED".equals(externo.status()) && !"CONFIRMED".equals(externo.status())) {
+                return false;
+            }
+            if (esperado != null && externo.valor() != null
+                    && externo.valor().subtract(esperado).abs()
+                            .compareTo(new BigDecimal("0.01")) > 0) {
+                LOG.warn("PIX da reserva {} pago com valor divergente (esperado {}, veio {}).",
+                        r.getId(), esperado, externo.valor());
+                alertasRepo.save(new Alerta("recepcao",
+                        "PIX com valor divergente na reserva " + r.getId()
+                                + " (esperado " + brl(esperado) + ", recebido "
+                                + brl(externo.valor()) + "). Conferir antes de confirmar.",
+                        agora()));
+                registrarAuditoria("sistema", "Sistema", "WEBHOOK_VALOR_DIVERGENTE",
+                        "reserva:" + r.getId(), brl(esperado), brl(externo.valor()),
+                        "Pagamento externo com valor diferente do esperado; não confirmado.");
+                return false;
+            }
+            return true;
+        } catch (RuntimeException e) {
+            LOG.warn("Não foi possível consultar o PIX da reserva {}: {}", r.getId(), e.getMessage());
+            return false;
+        }
+    }
+
+    /** Revoga a chave digital (cancelamento/no-show/conclusão). */
+    private void revogarChave(Reserva r) {
+        r.setChaveDigital(null);
+        r.setChaveLiberada(false);
+        r.setChaveExpiraEm(null);
     }
 
     // ---- trilha de auditoria (história 3) --------------------------------
@@ -900,13 +1276,13 @@ public class HotelService {
                                         String valorAnterior, String valorNovo, String detalhes) {
         Auditoria a = new Auditoria();
         a.setQuando(agora());
-        a.setUsuario(usuario == null || usuario.isBlank() ? "sistema" : usuario);
-        a.setCargo(cargo == null || cargo.isBlank() ? "Sistema" : cargo);
-        a.setAcao(acao);
-        a.setEntidade(entidade);
-        a.setValorAnterior(valorAnterior == null ? "" : valorAnterior);
-        a.setValorNovo(valorNovo == null ? "" : valorNovo);
-        a.setDetalhes(detalhes == null ? "" : detalhes);
+        a.setUsuario(cortar(usuario == null || usuario.isBlank() ? "sistema" : usuario, 200));
+        a.setCargo(cortar(cargo == null || cargo.isBlank() ? "Sistema" : cargo, 80));
+        a.setAcao(cortar(acao, 60));
+        a.setEntidade(cortar(entidade, 200));
+        a.setValorAnterior(cortar(valorAnterior == null ? "" : valorAnterior, 200));
+        a.setValorNovo(cortar(valorNovo == null ? "" : valorNovo, 200));
+        a.setDetalhes(cortar(detalhes == null ? "" : detalhes, 1000));
         return auditoriasRepo.save(a);
     }
 
@@ -924,17 +1300,27 @@ public class HotelService {
         String mensagem = "Recuperação de senha solicitada para " + alvo
                 + " — ajudar o hóspede pelo canal cadastrado.";
         Instant limite = agora().minus(Duration.ofHours(1));
-        boolean recente = alertasRepo.findByParaOrderByQuandoDesc("recepcao").stream()
-                .anyMatch(a -> mensagem.equals(a.getMensagem())
-                        && a.getQuando() != null && a.getQuando().isAfter(limite));
+        boolean recente = alertasRepo.existsByParaAndMensagemAndQuandoAfter(
+                "recepcao", mensagem, limite);
         if (!recente) {
             alertasRepo.save(new Alerta("recepcao", mensagem, agora()));
         }
     }
 
+    static String cortar(String texto, int max) {
+        if (texto == null) return null;
+        return texto.length() <= max ? texto : texto.substring(0, max);
+    }
+
     /** Log de auditoria completo, do mais recente para o mais antigo. */
     public List<Auditoria> listarAuditoria() {
-        return auditoriasRepo.findAllByOrderByQuandoDesc();
+        return listarAuditoria(0, 200);
+    }
+
+    public List<Auditoria> listarAuditoria(int pagina, int tamanho) {
+        int tam = Math.max(1, Math.min(200, tamanho));
+        return auditoriasRepo.findAllByOrderByQuandoDesc(
+                PageRequest.of(Math.max(0, pagina), tam));
     }
 
     // ---- política de cancelamento (história 1) ----------------------------
@@ -962,7 +1348,10 @@ public class HotelService {
         if (janelaHoras < 0 || janelaHoras > 720) {
             throw new IllegalArgumentException("A janela gratuita vai de 0 a 720 horas.");
         }
-        String modo = "PERCENTUAL".equalsIgnoreCase(modoMulta) ? "PERCENTUAL" : "DIARIA";
+        String modo = modoMulta == null ? "" : modoMulta.trim().toUpperCase();
+        if (!modo.equals("PERCENTUAL") && !modo.equals("DIARIA")) {
+            throw new IllegalArgumentException("Modo de multa inválido: use DIARIA ou PERCENTUAL.");
+        }
         if ("PERCENTUAL".equals(modo)
                 && (percentual == null || percentual.compareTo(BigDecimal.ZERO) <= 0
                     || percentual.compareTo(new BigDecimal("100")) > 0)) {
@@ -1004,7 +1393,7 @@ public class HotelService {
                 multa = pago.multiply(p.getPercentualMulta())
                         .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
             } else {
-                multa = reserva.getDiaria() == null ? BigDecimal.ZERO : reserva.getDiaria();
+                multa = multaUmaDiaria(reserva);
             }
             // A multa nunca passa do que foi pago.
             if (multa.compareTo(pago) > 0) multa = pago;
@@ -1014,6 +1403,28 @@ public class HotelService {
         return new PrevisaoCancelamento(gratuita, multa.setScale(2, RoundingMode.HALF_UP),
                 liquido, pago.setScale(2, RoundingMode.HALF_UP),
                 p.getJanelaGratuitaHoras(), p.getModoMulta(), horas);
+    }
+
+    /**
+     * Multa de 1 diária: primeira noite REAL (preço travado, com fim de
+     * semana/temporada) líquida dos descontos proporcionais + taxa de 10%.
+     * Antes era a diária base crua (sem fim de semana, sem desconto, sem taxa).
+     */
+    private BigDecimal multaUmaDiaria(Reserva reserva) {
+        BigDecimal primeiraNoite = reserva.getPrecosNoite() == null
+                || reserva.getPrecosNoite().isEmpty()
+                ? (reserva.getDiaria() == null ? BigDecimal.ZERO : reserva.getDiaria())
+                : reserva.getPrecosNoite().stream()
+                        .min(Comparator.comparing(com.imperialpalace.model.PrecoNoite::getData))
+                        .map(com.imperialpalace.model.PrecoNoite::getValor)
+                        .orElse(BigDecimal.ZERO);
+        BigDecimal totalDiarias = reserva.totalDiarias();
+        BigDecimal subtotal = reserva.subtotalDiarias();
+        BigDecimal liquida = totalDiarias.signum() > 0
+                ? primeiraNoite.multiply(subtotal)
+                        .divide(totalDiarias, 2, RoundingMode.HALF_UP)
+                : primeiraNoite;
+        return liquida.multiply(new BigDecimal("1.10")).setScale(2, RoundingMode.HALF_UP);
     }
 
     /** Prévia do cancelamento para a tela de confirmação (multa + líquido antes de confirmar). */
@@ -1030,18 +1441,63 @@ public class HotelService {
     private BigDecimal tentarReembolso(Reserva reserva, BigDecimal liquido) {
         if (liquido == null || liquido.signum() <= 0) return BigDecimal.ZERO;
         if (reserva.getPagamentoExternoId() == null || reserva.getPagamentoExternoId().isBlank()) {
-            return liquido;
+            // Sem id da cobrança: na demonstração registra; com provedor
+            // real NÃO finge que reembolsou — fica pendente p/ a equipe.
+            return "DEMO".equals(pagamento.nome()) ? liquido : BigDecimal.ZERO;
         }
         try {
             return pagamento.reembolsar(reserva.getPagamentoExternoId(), liquido) ? liquido : BigDecimal.ZERO;
-        } catch (Exception ignored) {
+        } catch (RuntimeException e) {
+            LOG.warn("Reembolso da reserva {} falhou: {}", reserva.getId(), e.getMessage());
             return BigDecimal.ZERO;
+        }
+    }
+
+    /** Registra reembolso pendente + alerta quando o líquido não voltou. */
+    private void registrarReembolsoPendente(Reserva reserva, BigDecimal liquido,
+                                            BigDecimal reembolsado) {
+        BigDecimal pendente = liquido.subtract(reembolsado).max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+        reserva.setReembolsoPendente(pendente);
+        if (pendente.signum() > 0) {
+            alertasRepo.save(new Alerta("recepcao",
+                    "Reembolso pendente de " + brl(pendente) + " na reserva " + reserva.getId()
+                            + " (" + reserva.getHospedeNome() + "). Processar manualmente.",
+                    agora()));
+            registrarAuditoria("sistema", "Sistema", "REEMBOLSO_PENDENTE",
+                    "reserva:" + reserva.getId(), "", brl(pendente),
+                    "Reembolso não confirmado no provedor; pendente para a equipe.");
+        }
+    }
+
+    /** Cancelamento devolve os pontos usados no desconto e o uso do cupom. */
+    private void devolverPontosECupom(Reserva reserva) {
+        if (reserva.isPontosDebitados() && reserva.getPontosUsados() > 0
+                && reserva.getContaEmail() != null) {
+            contasRepo.findById(reserva.getContaEmail()).ifPresent(conta -> {
+                conta.setPontos(conta.getPontos() + reserva.getPontosUsados());
+                contasRepo.save(conta);
+            });
+            reserva.setPontosDebitados(false);
+        }
+        if (reserva.isCupomUsoContabilizado() && reserva.getCupomCodigo() != null) {
+            cuponsRepo.findByCodigoIgnoreCase(reserva.getCupomCodigo()).ifPresent(c -> {
+                c.setUsos(Math.max(0, c.getUsos() - 1));
+                cuponsRepo.save(c);
+            });
+            reserva.setCupomUsoContabilizado(false);
         }
     }
 
     /** Cancela uma reserva. Se o check-in já tinha creditado pontos, eles são estornados. */
     public Reserva cancelarReserva(String id) {
-        return cancelarReserva(id, null, null);
+        travar();
+        try {
+            return cancelarReserva(id, null, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /**
@@ -1052,36 +1508,49 @@ public class HotelService {
      * imediatamente e gera registro de auditoria.
      */
     public Reserva cancelarReserva(String id, String usuario, String cargo) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (reserva.getStatus() == Reserva.Status.CONCLUIDA) {
-            throw new IllegalStateException("Esta estadia já foi concluída — não pode ser cancelada.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() == Reserva.Status.CONCLUIDA) {
+                throw new IllegalStateException("Esta estadia já foi concluída — não pode ser cancelada.");
+            }
+            if (reserva.getStatus() == Reserva.Status.CANCELADA) {
+                return reserva;
+            }
+            if (reserva.getStatus() == Reserva.Status.NO_SHOW) {
+                throw new IllegalStateException("Esta reserva já foi marcada como No-Show.");
+            }
+            PrevisaoCancelamento prev = calcularMulta(reserva);
+            estornarPontos(reserva);
+            devolverPontosECupom(reserva);
+            cancelarPagamentoExternoSeHouver(reserva);
+            BigDecimal reembolsado = tentarReembolso(reserva, prev.valorLiquido());
+            registrarReembolsoPendente(reserva, prev.valorLiquido(), reembolsado);
+            revogarChave(reserva);
+            limparPixDiferenca(reserva);
+            reserva.setPixCopiaCola(null);
+            reserva.setPixQrCodeImagem(null);
+            reserva.setPixExpiraEm(null);
+            reserva.setMultaCancelamento(prev.multa());
+            reserva.setReembolsoRegistrado(reembolsado);
+            reserva.setCanceladoEm(agora());
+            reserva.setStatus(Reserva.Status.CANCELADA);
+            reserva.setMotivoBloqueio("Reserva cancelada"
+                    + (prev.gratuita() ? " sem multa (dentro da janela gratuita de "
+                            + prev.janelaHoras() + "h)." : " com multa de " + brl(prev.multa())
+                            + " (líquido " + brl(prev.valorLiquido()) + ")."));
+            Reserva salva = reservasRepo.save(reserva);
+            removerTarefasAdicionais(reserva.getId());
+            registrarAuditoria(usuario, cargo, "CANCELAMENTO", "reserva:" + reserva.getId(),
+                    "Ativa — pago " + brl(prev.totalPago()),
+                    "CANCELADA — multa " + brl(prev.multa()) + ", líquido " + brl(prev.valorLiquido()),
+                    "Cancelamento da reserva do quarto " + reserva.getQuartoNumero()
+                            + " (" + reserva.getHospedeNome() + ").");
+            return salva;
+    
+        } finally {
+            destravar();
         }
-        if (reserva.getStatus() == Reserva.Status.CANCELADA) {
-            return reserva;
-        }
-        if (reserva.getStatus() == Reserva.Status.NO_SHOW) {
-            throw new IllegalStateException("Esta reserva já foi marcada como No-Show.");
-        }
-        PrevisaoCancelamento prev = calcularMulta(reserva);
-        estornarPontos(reserva);
-        cancelarPagamentoExternoSeHouver(reserva);
-        BigDecimal reembolsado = tentarReembolso(reserva, prev.valorLiquido());
-        reserva.setMultaCancelamento(prev.multa());
-        reserva.setReembolsoRegistrado(reembolsado);
-        reserva.setCanceladoEm(agora());
-        reserva.setStatus(Reserva.Status.CANCELADA);
-        reserva.setMotivoBloqueio("Reserva cancelada"
-                + (prev.gratuita() ? " sem multa (dentro da janela gratuita de "
-                        + prev.janelaHoras() + "h)." : " com multa de " + brl(prev.multa())
-                        + " (líquido " + brl(prev.valorLiquido()) + ")."));
-        Reserva salva = reservasRepo.save(reserva);
-        removerTarefasAdicionais(reserva.getId());
-        registrarAuditoria(usuario, cargo, "CANCELAMENTO", "reserva:" + reserva.getId(),
-                "Ativa — pago " + brl(prev.totalPago()),
-                "CANCELADA — multa " + brl(prev.multa()) + ", líquido " + brl(prev.valorLiquido()),
-                "Cancelamento da reserva do quarto " + reserva.getQuartoNumero()
-                        + " (" + reserva.getHospedeNome() + ").");
-        return salva;
     }
 
     /**
@@ -1090,7 +1559,13 @@ public class HotelService {
      * Depois do check-in, só a Recepção cancela ("fale com a Recepção").
      */
     public Reserva cancelarReservaAutoatendimento(String id) {
-        return cancelarReservaAutoatendimento(id, null, null);
+        travar();
+        try {
+            return cancelarReservaAutoatendimento(id, null, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     public Reserva cancelarReservaAutoatendimento(String id, String usuario, String cargo) {
@@ -1110,53 +1585,62 @@ public class HotelService {
      * como reembolso e nenhum ponto é creditado (não houve check-in).
      */
     public Reserva marcarNoShow(String id, String cargo, String setor, String usuario) {
-        if (!com.imperialpalace.auth.AuthService.podeMarcarNoShow(cargo, setor)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Só a Recepção pode marcar uma reserva como No-Show.");
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.podeMarcarNoShow(cargo, setor)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Só a Recepção pode marcar uma reserva como No-Show.");
+            }
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Só uma reserva confirmada (paga) pode ser marcada como No-Show.");
+            }
+            if (reserva.isCheckinFeito()) {
+                throw new IllegalStateException("O check-in já foi feito — não é No-Show.");
+            }
+            if (!reserva.getCheckin().isBefore(hoje())) {
+                throw new IllegalStateException("O check-in é hoje ou no futuro — ainda dá tempo de o hóspede chegar.");
+            }
+            PoliticaCancelamento p = politicaCancelamento();
+            BigDecimal pago = reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago();
+            BigDecimal multa = BigDecimal.ZERO;
+            if (pago.signum() > 0) {
+                multa = "PERCENTUAL".equals(p.getModoMulta())
+                        ? pago.multiply(p.getPercentualMulta()).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP)
+                        : multaUmaDiaria(reserva);
+                if (multa.compareTo(pago) > 0) multa = pago;
+            }
+            BigDecimal liquido = pago.subtract(multa).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            // No-show NÃO devolve pontos usados/cupom (o quarto ficou bloqueado).
+            BigDecimal reembolsado = tentarReembolso(reserva, liquido);
+            registrarReembolsoPendente(reserva, liquido, reembolsado);
+            revogarChave(reserva);
+            reserva.setMultaCancelamento(multa.setScale(2, RoundingMode.HALF_UP));
+            reserva.setReembolsoRegistrado(reembolsado);
+            reserva.setCanceladoEm(agora());
+            reserva.setNoShowEm(agora());
+            reserva.setNoShowPor(cargo + " (" + usuario + ")");
+            reserva.setStatus(Reserva.Status.NO_SHOW);
+            reserva.setMotivoBloqueio("No-Show: o hóspede não compareceu no check-in de "
+                    + dataBr(reserva.getCheckin()) + ". Multa de " + brl(multa)
+                    + " (líquido " + brl(liquido) + ").");
+            Reserva salva = reservasRepo.save(reserva);
+            removerTarefasAdicionais(reserva.getId());
+            alertasRepo.save(new Alerta("recepcao",
+                    "No-Show no quarto " + reserva.getQuartoNumero() + " — reserva "
+                            + reserva.getId() + " (" + reserva.getHospedeNome() + ") sem check-in em "
+                            + dataBr(reserva.getCheckin()) + ". Quarto liberado, multa de "
+                            + brl(multa) + " aplicada.", agora()));
+            registrarAuditoria(usuario, cargo, "NO_SHOW", "reserva:" + reserva.getId(),
+                    "PAGA — pago " + brl(pago),
+                    "NO_SHOW — multa " + brl(multa) + ", líquido " + brl(liquido),
+                    "No-Show da reserva do quarto " + reserva.getQuartoNumero()
+                            + " (" + reserva.getHospedeNome() + ").");
+            return salva;
+    
+        } finally {
+            destravar();
         }
-        Reserva reserva = buscarReservaOuErro(id);
-        if (reserva.getStatus() != Reserva.Status.PAGA) {
-            throw new IllegalStateException("Só uma reserva confirmada (paga) pode ser marcada como No-Show.");
-        }
-        if (reserva.isCheckinFeito()) {
-            throw new IllegalStateException("O check-in já foi feito — não é No-Show.");
-        }
-        if (!reserva.getCheckin().isBefore(hoje())) {
-            throw new IllegalStateException("O check-in é hoje ou no futuro — ainda dá tempo de o hóspede chegar.");
-        }
-        PoliticaCancelamento p = politicaCancelamento();
-        BigDecimal pago = reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago();
-        BigDecimal multa = BigDecimal.ZERO;
-        if (pago.signum() > 0) {
-            multa = "PERCENTUAL".equals(p.getModoMulta())
-                    ? pago.multiply(p.getPercentualMulta()).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP)
-                    : (reserva.getDiaria() == null ? BigDecimal.ZERO : reserva.getDiaria());
-            if (multa.compareTo(pago) > 0) multa = pago;
-        }
-        BigDecimal liquido = pago.subtract(multa).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal reembolsado = tentarReembolso(reserva, liquido);
-        reserva.setMultaCancelamento(multa.setScale(2, RoundingMode.HALF_UP));
-        reserva.setReembolsoRegistrado(reembolsado);
-        reserva.setCanceladoEm(agora());
-        reserva.setNoShowEm(agora());
-        reserva.setNoShowPor(cargo + " (" + usuario + ")");
-        reserva.setStatus(Reserva.Status.NO_SHOW);
-        reserva.setMotivoBloqueio("No-Show: o hóspede não compareceu no check-in de "
-                + dataBr(reserva.getCheckin()) + ". Multa de " + brl(multa)
-                + " (líquido " + brl(liquido) + ").");
-        Reserva salva = reservasRepo.save(reserva);
-        removerTarefasAdicionais(reserva.getId());
-        alertasRepo.save(new Alerta("recepcao",
-                "No-Show no quarto " + reserva.getQuartoNumero() + " — reserva "
-                        + reserva.getId() + " (" + reserva.getHospedeNome() + ") sem check-in em "
-                        + dataBr(reserva.getCheckin()) + ". Quarto liberado, multa de "
-                        + brl(multa) + " aplicada.", agora()));
-        registrarAuditoria(usuario, cargo, "NO_SHOW", "reserva:" + reserva.getId(),
-                "PAGA — pago " + brl(pago),
-                "NO_SHOW — multa " + brl(multa) + ", líquido " + brl(liquido),
-                "No-Show da reserva do quarto " + reserva.getQuartoNumero()
-                        + " (" + reserva.getHospedeNome() + ").");
-        return salva;
     }
 
     /**
@@ -1191,84 +1675,103 @@ public class HotelService {
      */
     public AlteracaoResult alterarDatas(String id, LocalDate novoCheckin,
                                        LocalDate novoCheckout, Integer aceitarTrocaPara) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Só é possível alterar as datas após o pagamento da reserva.");
-        }
-        if (reserva.isCheckinFeito()) {
-            throw new IllegalStateException(
-                    "O check-in já foi feito — para alterar as datas, fale com a Recepção.");
-        }
-        if (novoCheckin == null || novoCheckout == null || !novoCheckout.isAfter(novoCheckin)) {
-            throw new IllegalArgumentException("O novo check-out precisa ser depois do novo check-in.");
-        }
-        if (novoCheckin.isBefore(hoje())) {
-            throw new IllegalArgumentException("A nova data de check-in não pode ser no passado.");
-        }
-        int quartoAlvo = aceitarTrocaPara != null ? aceitarTrocaPara : reserva.getQuartoNumero();
-        if (quartoOcupado(quartoAlvo, novoCheckin, novoCheckout, reserva.getId())) {
-            if (aceitarTrocaPara == null) {
-                int sugerido = quarto(reserva.getQuartoNumero())
-                        .map(q -> sugerirAlternativo(q, novoCheckin, novoCheckout))
-                        .orElse(-1);
-                String mensagem = sugerido > 0
-                        ? "O " + reserva.getQuartoNumero() + " está ocupado nesse período. Quer mudar para o " + sugerido + "?"
-                        : "O " + reserva.getQuartoNumero() + " está ocupado nesse período e não há outro quarto livre. Fale com a recepção.";
-                return new AlteracaoResult(true, mensagem, sugerido > 0 ? sugerido : null,
-                        reserva, reserva.totalAPagar(), BigDecimal.ZERO);
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Só é possível alterar as datas de uma reserva paga e ativa.");
             }
-            throw new IllegalStateException("O quarto " + aceitarTrocaPara + " também está ocupado nesse período.");
+            if (reserva.isCheckinFeito()) {
+                throw new IllegalStateException(
+                        "O check-in já foi feito — para alterar as datas, fale com a Recepção.");
+            }
+            validarPeriodo(novoCheckin, novoCheckout, true);
+            int quartoAlvo = aceitarTrocaPara != null ? aceitarTrocaPara : reserva.getQuartoNumero();
+            Quarto alvo = quarto(quartoAlvo)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoAlvo + " não existe."));
+            if (reserva.getHospedes() > alvo.getCapacidade()) {
+                throw new IllegalArgumentException("O quarto " + quartoAlvo + " é para até "
+                        + alvo.getCapacidade() + " hóspedes — a reserva tem "
+                        + reserva.getHospedes() + ".");
+            }
+            if (quartoOcupado(quartoAlvo, novoCheckin, novoCheckout, reserva.getId())) {
+                if (aceitarTrocaPara == null) {
+                    int sugerido = quarto(reserva.getQuartoNumero())
+                            .map(q -> sugerirAlternativo(q, novoCheckin, novoCheckout))
+                            .orElse(-1);
+                    String mensagem = sugerido > 0
+                            ? "O " + reserva.getQuartoNumero() + " está ocupado nesse período. Quer mudar para o " + sugerido + "?"
+                            : "O " + reserva.getQuartoNumero() + " está ocupado nesse período e não há outro quarto livre. Fale com a recepção.";
+                    return new AlteracaoResult(true, mensagem, sugerido > 0 ? sugerido : null,
+                            reserva, reserva.totalAPagar(), BigDecimal.ZERO);
+                }
+                throw new IllegalStateException("O quarto " + aceitarTrocaPara + " também está ocupado nesse período.");
+            }
+            String datasAntigas = reserva.getCheckin() + " → " + reserva.getCheckout()
+                    + " (quarto " + reserva.getQuartoNumero() + ")";
+            if (aceitarTrocaPara != null && aceitarTrocaPara != reserva.getQuartoNumero()) {
+                int antigo = reserva.getQuartoNumero();
+                reserva.setQuartoNumero(aceitarTrocaPara);
+                // Quarto novo = chave nova (a antiga não abre mais nada).
+                reserva.setChaveDigital("IP-" + aceitarTrocaPara + "-"
+                        + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase());
+                reserva.setChaveLiberada(false);
+                alertasRepo.save(new Alerta("mensageiro",
+                        "Vá ao quarto " + antigo + " às 11h ajudar o cliente a levar as malas para o quarto "
+                                + aceitarTrocaPara + " (alteração de datas).",
+                        agora()));
+            }
+            reserva.setCheckin(novoCheckin);
+            reserva.setCheckout(novoCheckout);
+            // As noites novas têm preço novo (fim de semana/temporada do
+            // período novo, no quarto de destino quando houve troca).
+            Quarto quartoAlvoObj = quarto(quartoAlvo)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoAlvo + " não existe."));
+            reserva.setPrecosNoite(calcularPrecosNoite(quartoAlvoObj, novoCheckin, novoCheckout));
+            // O desconto do plano acompanha as diárias novas (sem plano = sem desconto).
+            Plano plano = Plano.de(reserva.getPlano());
+            reserva.setDescontoPlano(plano == null ? BigDecimal.ZERO
+                    : reserva.totalDiarias().multiply(plano.getDesconto())
+                            .setScale(2, RoundingMode.HALF_UP));
+            recalcularDescontoCupom(reserva);
+            BigDecimal novoTotal = reserva.totalAPagar();
+            // Diferença sempre líquida do que já foi pago: mais caro → a pagar;
+            // mais barato → crédito (abate o saldo do check-out).
+            BigDecimal saldoCredor = (reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago())
+                    .subtract(novoTotal);
+            BigDecimal diferenca;
+            if (saldoCredor.signum() >= 0) {
+                reserva.setCreditoAlteracao(saldoCredor.setScale(2, RoundingMode.HALF_UP));
+                reserva.setDiferencaPendente(BigDecimal.ZERO);
+                diferenca = saldoCredor.negate().setScale(2, RoundingMode.HALF_UP);
+            } else {
+                reserva.setCreditoAlteracao(BigDecimal.ZERO);
+                reserva.setDiferencaPendente(saldoCredor.negate().setScale(2, RoundingMode.HALF_UP));
+                diferenca = saldoCredor.negate().setScale(2, RoundingMode.HALF_UP);
+            }
+            reserva.setChaveExpiraEm(novoCheckout.atTime(14, 0).atZone(ZONA).toInstant());
+            reservasRepo.save(reserva);
+            registrarAuditoria(reserva.getContaEmail(), "Hóspede", "ALTERAR_DATAS",
+                    "reserva:" + reserva.getId(), datasAntigas,
+                    novoCheckin + " → " + novoCheckout + " (quarto " + quartoAlvo + ")",
+                    "Datas alteradas; novo total " + brl(novoTotal) + ".");
+            String mensagem;
+            if (diferenca.signum() > 0) {
+                mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
+                        + ". Novo total " + brl(novoTotal) + " — diferença de " + brl(diferenca) + " a pagar.";
+            } else if (diferenca.signum() < 0) {
+                mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
+                        + ". Novo total " + brl(novoTotal) + " — crédito de " + brl(diferenca.negate())
+                        + " no extrato (abate o saldo do check-out).";
+            } else {
+                mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
+                        + ". O total continua " + brl(novoTotal) + ".";
+            }
+            return new AlteracaoResult(false, mensagem, null, reserva, novoTotal, diferenca);
+    
+        } finally {
+            destravar();
         }
-        if (aceitarTrocaPara != null && aceitarTrocaPara != reserva.getQuartoNumero()) {
-            int antigo = reserva.getQuartoNumero();
-            reserva.setQuartoNumero(aceitarTrocaPara);
-            alertasRepo.save(new Alerta("mensageiro",
-                    "Vá ao quarto " + antigo + " às 11h ajudar o cliente a levar as malas para o quarto "
-                            + aceitarTrocaPara + " (alteração de datas).",
-                    agora()));
-        }
-        reserva.setCheckin(novoCheckin);
-        reserva.setCheckout(novoCheckout);
-        // As noites novas têm preço novo (fim de semana/temporada do
-        // período novo, no quarto de destino quando houve troca).
-        Quarto quartoAlvoObj = quarto(quartoAlvo)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoAlvo + " não existe."));
-        reserva.setPrecosNoite(calcularPrecosNoite(quartoAlvoObj, novoCheckin, novoCheckout));
-        // O desconto do plano acompanha as diárias novas (sem plano = sem desconto).
-        Plano plano = Plano.de(reserva.getPlano());
-        reserva.setDescontoPlano(plano == null ? BigDecimal.ZERO
-                : reserva.totalDiarias().multiply(plano.getDesconto())
-                        .setScale(2, RoundingMode.HALF_UP));
-        recalcularDescontoCupom(reserva);
-        BigDecimal novoTotal = reserva.totalAPagar();
-        // Diferença sempre líquida do que já foi pago: mais caro → a pagar;
-        // mais barato → crédito (abate o saldo do check-out).
-        BigDecimal saldoCredor = (reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago())
-                .subtract(novoTotal);
-        BigDecimal diferenca;
-        if (saldoCredor.signum() >= 0) {
-            reserva.setCreditoAlteracao(saldoCredor.setScale(2, RoundingMode.HALF_UP));
-            reserva.setDiferencaPendente(BigDecimal.ZERO);
-            diferenca = saldoCredor.negate().setScale(2, RoundingMode.HALF_UP);
-        } else {
-            reserva.setCreditoAlteracao(BigDecimal.ZERO);
-            reserva.setDiferencaPendente(saldoCredor.negate().setScale(2, RoundingMode.HALF_UP));
-            diferenca = saldoCredor.negate().setScale(2, RoundingMode.HALF_UP);
-        }
-        reservasRepo.save(reserva);
-        String mensagem;
-        if (diferenca.signum() > 0) {
-            mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
-                    + ". Novo total " + brl(novoTotal) + " — diferença de " + brl(diferenca) + " a pagar.";
-        } else if (diferenca.signum() < 0) {
-            mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
-                    + ". Novo total " + brl(novoTotal) + " — crédito de " + brl(diferenca.negate())
-                    + " no extrato (abate o saldo do check-out).";
-        } else {
-            mensagem = "Datas alteradas para " + novoCheckin + " → " + novoCheckout
-                    + ". O total continua " + brl(novoTotal) + ".";
-        }
-        return new AlteracaoResult(false, mensagem, null, reserva, novoTotal, diferenca);
     }
 
     private String brl(BigDecimal valor) {
@@ -1290,13 +1793,87 @@ public class HotelService {
 
     // ---- pagamento ------------------------------------------------------
 
+    private int validarParcelas(int parcelas) {
+        if (parcelas < 1 || parcelas > 12) {
+            throw new IllegalArgumentException("As parcelas vão de 1 a 12.");
+        }
+        return parcelas;
+    }
+
+    /** Valida titular/validade/CVV ANTES de cobrar (string longa não derruba depois). */
+    private void validarDadosCartao(String nomeTitular, String validade, String cvv) {
+        if (nomeTitular != null && nomeTitular.length() > 120) {
+            throw new IllegalArgumentException("Nome do titular longo demais.");
+        }
+        if (validade != null && !validade.isBlank()
+                && !validade.trim().matches("(0[1-9]|1[0-2])/\\d{2,4}")) {
+            throw new IllegalArgumentException("Validade do cartão inválida (use MM/AA).");
+        }
+        if (cvv != null && !cvv.isBlank() && !cvv.trim().matches("\\d{3,4}")) {
+            throw new IllegalArgumentException("CVV inválido.");
+        }
+    }
+
+    private void exigirPagavel(Reserva reserva) {
+        if (reserva.getStatus() == Reserva.Status.CANCELADA
+                || reserva.getStatus() == Reserva.Status.CONCLUIDA
+                || reserva.getStatus() == Reserva.Status.NO_SHOW) {
+            throw new IllegalStateException("Reserva " + reserva.getStatus()
+                    + " — não é possível pagar.");
+        }
+    }
+
+    private boolean jaPagaSemDiferenca(Reserva reserva) {
+        return reserva.getStatus() == Reserva.Status.PAGA
+                && (reserva.getDiferencaPendente() == null
+                        || reserva.getDiferencaPendente().signum() <= 0);
+    }
+
+    /**
+     * Revalida o cupom na hora de pagar: se expirou/estourou o limite
+     * depois da criação (fora da trava de 15 min), o desconto sai e o
+     * hóspede confirma o novo total antes de qualquer cobrança.
+     */
+    private void revalidarCupomPagamento(Reserva reserva) {
+        if (reserva.getCupomCodigo() == null || reserva.getDescontoCupom().signum() <= 0) return;
+        if (reserva.getTravaExpiraEm() != null && agora().isBefore(reserva.getTravaExpiraEm())) return;
+        BigDecimal base = reserva.totalDiarias().subtract(reserva.getDescontoPlano())
+                .max(BigDecimal.ZERO);
+        ValidacaoCupom v = validarCupom(reserva.getCupomCodigo(), base);
+        if (!v.valido()) {
+            reserva.setDescontoCupom(BigDecimal.ZERO);
+            String codigo = reserva.getCupomCodigo();
+            reserva.setCupomCodigo(null);
+            reservasRepo.save(reserva);
+            throw new IllegalStateException("O cupom " + codigo + " não vale mais ("
+                    + v.mensagem() + ") Novo total: " + brl(reserva.totalAPagar())
+                    + ". Confirme o pagamento com o novo valor.");
+        }
+        if (v.desconto().compareTo(reserva.getDescontoCupom()) != 0) {
+            reserva.setDescontoCupom(v.desconto());
+            reservasRepo.save(reserva);
+        }
+    }
+
     public Reserva pagarCartao(String id, String numeroCartao, int parcelas) {
-        return pagarCartao(id, numeroCartao, parcelas, null);
+        travar();
+        try {
+            return pagarCartao(id, numeroCartao, parcelas, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /** Paga com cartão. Se salvarCartao=true, guarda o cartão (só bandeira + últimos 4). */
     public Reserva pagarCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao) {
-        return pagarCartao(id, numeroCartao, parcelas, salvarCartao, null, null, null, null);
+        travar();
+        try {
+            return pagarCartao(id, numeroCartao, parcelas, salvarCartao, null, null, null, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /**
@@ -1306,254 +1883,373 @@ public class HotelService {
      */
     public Reserva pagarCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao,
                                String nomeTitular, String validade, String cvv, String remoteIp) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (reserva.getStatus() == Reserva.Status.CANCELADA
-                || reserva.getStatus() == Reserva.Status.CONCLUIDA) {
-            throw new IllegalStateException("Reserva " + reserva.getStatus() + " — não é possível pagar.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            exigirPagavel(reserva);
+            parcelas = validarParcelas(parcelas);
+            validarDadosCartao(nomeTitular, validade, cvv);
+            // Reserva já paga com diferença pendente: cobra só a diferença.
+            if (reserva.getStatus() == Reserva.Status.PAGA
+                    && reserva.getDiferencaPendente() != null
+                    && reserva.getDiferencaPendente().signum() > 0) {
+                return pagarDiferencaCartao(id, numeroCartao, parcelas, salvarCartao,
+                        nomeTitular, validade, cvv, remoteIp);
+            }
+            // Já paga e sem diferença: idempotente — não cobra de novo nem
+            // troca a chave (clique duplo/retry seguro).
+            if (jaPagaSemDiferenca(reserva)) return reserva;
+            revalidarCupomPagamento(reserva);
+            if (reserva.totalAPagar().signum() <= 0) {
+                liberarPagamento(reserva, "Sem valor a pagar");
+                return reserva;
+            }
+            String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
+            if (!DemoPaymentProvider.luhnValido(digitos)) {
+                throw new IllegalArgumentException(erroCartaoInvalido());
+            }
+            String ultimos4 = digitos.substring(digitos.length() - 4);
+            PaymentProvider.CartaoDados dados = new PaymentProvider.CartaoDados(
+                    numeroCartao, nomeTitular == null || nomeTitular.isBlank()
+                    ? reserva.getHospedeNome() : nomeTitular.trim(), validade, cvv);
+            // Pagando no cartão com PIX pendente: cancela a cobrança PIX antes
+            // para não pagar duas vezes.
+            if (reserva.getStatus() == Reserva.Status.AGUARDANDO_PIX) {
+                cancelarExterno(reserva.getPagamentoExternoId());
+                reserva.setPagamentoExternoId(null);
+                reserva.setPixCopiaCola(null);
+                reserva.setPixQrCodeImagem(null);
+                reserva.setPixExpiraEm(null);
+            }
+            PaymentProvider.PaymentResult resultado =
+                    pagamento.cobrarCartaoDados(id, reserva.totalAPagar(), dados,
+                            pagadorDe(reserva, remoteIp), parcelas);
+            if (!resultado.aprovado()) {
+                // Trava de calote: cartão recusado bloqueia check-in e chave;
+                // a trava renova por 15 min para o hóspede tentar de novo.
+                reserva.setStatus(Reserva.Status.CHECKIN_BLOQUEADO);
+                reserva.setMotivoBloqueio(cortar(resultado.motivo(), 1000));
+                reserva.setTravaExpiraEm(agora().plus(TRAVA_MINUTOS));
+                return reservasRepo.save(reserva);
+            }
+            guardarClienteExterno(reserva, resultado);
+            if (resultado.pagamentoExternoId() != null) {
+                // Id da cobrança do cartão: é ele que permite reembolsar depois.
+                reserva.setPagamentoExternoId(resultado.pagamentoExternoId());
+            }
+            if (Boolean.TRUE.equals(salvarCartao) && reserva.getContaEmail() != null) {
+                try {
+                    salvarCartao(reserva.getContaEmail(), numeroCartao, dados.titular(),
+                            validade, resultado.cartaoToken());
+                } catch (RuntimeException e) {
+                    LOG.warn("Pagamento aprovado, mas salvar cartão falhou: {}", e.getMessage());
+                }
+            }
+            liberarPagamento(reserva, "Cartão •••• " + ultimos4 + " em " + parcelas + "x");
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        // Reserva já paga com diferença pendente (alteração de datas para um
-        // período mais caro): cobra só a diferença, sem gerar nova chave.
-        if (reserva.getStatus() == Reserva.Status.PAGA
-                && reserva.getDiferencaPendente() != null
-                && reserva.getDiferencaPendente().signum() > 0) {
-            return pagarDiferencaCartao(id, numeroCartao, parcelas, salvarCartao,
-                    nomeTitular, validade, cvv, remoteIp);
-        }
-        String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
-        if (!DemoPaymentProvider.luhnValido(digitos)) {
-            throw new IllegalArgumentException(erroCartaoInvalido());
-        }
-        String ultimos4 = digitos.substring(digitos.length() - 4);
-        PaymentProvider.CartaoDados dados = new PaymentProvider.CartaoDados(
-                numeroCartao, nomeTitular == null || nomeTitular.isBlank()
-                ? reserva.getHospedeNome() : nomeTitular, validade, cvv);
-        PaymentProvider.PaymentResult resultado =
-                pagamento.cobrarCartaoDados(id, reserva.totalAPagar(), dados,
-                        pagadorDe(reserva, remoteIp), Math.max(1, parcelas));
-        if (!resultado.aprovado()) {
-            // Trava de calote: cartão recusado bloqueia check-in e chave digital.
-            reserva.setStatus(Reserva.Status.CHECKIN_BLOQUEADO);
-            reserva.setMotivoBloqueio(resultado.motivo());
-            return reservasRepo.save(reserva);
-        }
-        guardarClienteExterno(reserva, resultado);
-        if (Boolean.TRUE.equals(salvarCartao) && reserva.getContaEmail() != null) {
-            salvarCartao(reserva.getContaEmail(), numeroCartao, dados.titular(),
-                    validade, resultado.cartaoToken());
-        }
-        liberarPagamento(reserva, "Cartão •••• " + ultimos4 + " em " + Math.max(1, parcelas) + "x");
-        return reserva;
     }
 
     /** Paga com um cartão já salvo na conta (só bandeira + últimos 4 vão para o provedor). */
     public Reserva pagarComCartaoSalvo(String id, long cartaoId, int parcelas) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (reserva.getStatus() == Reserva.Status.PAGA
-                && reserva.getDiferencaPendente() != null
-                && reserva.getDiferencaPendente().signum() > 0) {
-            return pagarDiferencaCartaoSalvo(id, cartaoId, parcelas);
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            exigirPagavel(reserva);
+            parcelas = validarParcelas(parcelas);
+            if (reserva.getStatus() == Reserva.Status.PAGA
+                    && reserva.getDiferencaPendente() != null
+                    && reserva.getDiferencaPendente().signum() > 0) {
+                return pagarDiferencaCartaoSalvo(id, cartaoId, parcelas);
+            }
+            if (jaPagaSemDiferenca(reserva)) return reserva;
+            revalidarCupomPagamento(reserva);
+            CartaoSalvo cartao = cartaoDoDono(reserva, cartaoId);
+            if (reserva.totalAPagar().signum() <= 0) {
+                liberarPagamento(reserva, "Sem valor a pagar");
+                return reserva;
+            }
+            if (reserva.getStatus() == Reserva.Status.AGUARDANDO_PIX) {
+                cancelarExterno(reserva.getPagamentoExternoId());
+                reserva.setPagamentoExternoId(null);
+                reserva.setPixCopiaCola(null);
+                reserva.setPixQrCodeImagem(null);
+                reserva.setPixExpiraEm(null);
+            }
+            PaymentProvider.PaymentResult resultado = cobrarCartaoSalvo(
+                    id, reserva.totalAPagar(), cartao, reserva, parcelas);
+            if (!resultado.aprovado()) {
+                reserva.setStatus(Reserva.Status.CHECKIN_BLOQUEADO);
+                reserva.setMotivoBloqueio(cortar(resultado.motivo(), 1000));
+                reserva.setTravaExpiraEm(agora().plus(TRAVA_MINUTOS));
+                return reservasRepo.save(reserva);
+            }
+            guardarClienteExterno(reserva, resultado);
+            if (resultado.pagamentoExternoId() != null) {
+                reserva.setPagamentoExternoId(resultado.pagamentoExternoId());
+            }
+            liberarPagamento(reserva, cartao.getBandeira() + " •••• " + cartao.getUltimos4()
+                    + " em " + parcelas + "x");
+            return reserva;
+    
+        } finally {
+            destravar();
         }
+    }
+
+    /** Cartão salvo SÓ do dono da reserva (anti-IDOR em todos os caminhos). */
+    private CartaoSalvo cartaoDoDono(Reserva reserva, long cartaoId) {
         CartaoSalvo cartao = cartoesRepo.findById(cartaoId)
                 .orElseThrow(() -> new IllegalArgumentException("Cartão salvo não encontrado."));
-        if (reserva.getContaEmail() == null || !reserva.getContaEmail().equals(cartao.getContaEmail())) {
-            throw new IllegalStateException("Este cartão não pertence a esta reserva.");
+        if (reserva.getContaEmail() == null
+                || !reserva.getContaEmail().equalsIgnoreCase(cartao.getContaEmail())) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Este cartão não pertence a esta reserva.");
         }
-        PaymentProvider.PaymentResult resultado;
+        return cartao;
+    }
+
+    private PaymentProvider.PaymentResult cobrarCartaoSalvo(String id, BigDecimal valor,
+            CartaoSalvo cartao, Reserva reserva, int parcelas) {
         if (cartao.getTokenAsaas() != null && !cartao.getTokenAsaas().isBlank()) {
-            // Asaas: cobra com o token guardado, sem os dados do cartão.
-            resultado = pagamento.cobrarCartaoToken(id, reserva.totalAPagar(), cartao.getTokenAsaas(),
-                    pagadorDe(reserva, null), Math.max(1, parcelas));
-        } else {
-            if ("ASAAS".equals(pagamento.nome())) {
-                throw new IllegalStateException(
-                        "Este cartão salvo não tem token Asaas — digite o número do cartão para pagar.");
-            }
-            resultado = pagamento.cobrarCartao(id, reserva.totalAPagar(),
-                    cartao.getUltimos4(), Math.max(1, parcelas));
+            return pagamento.cobrarCartaoToken(id, valor, cartao.getTokenAsaas(),
+                    pagadorDe(reserva, null), parcelas);
         }
-        if (!resultado.aprovado()) {
-            reserva.setStatus(Reserva.Status.CHECKIN_BLOQUEADO);
-            reserva.setMotivoBloqueio(resultado.motivo());
-            return reservasRepo.save(reserva);
+        if ("ASAAS".equals(pagamento.nome())) {
+            throw new IllegalStateException(
+                    "Este cartão salvo não tem token Asaas — digite o número do cartão para pagar.");
         }
-        guardarClienteExterno(reserva, resultado);
-        liberarPagamento(reserva, cartao.getBandeira() + " •••• " + cartao.getUltimos4()
-                + " em " + Math.max(1, parcelas) + "x");
-        return reserva;
+        return pagamento.cobrarCartao(id, valor, cartao.getUltimos4(), parcelas);
     }
 
     public Reserva gerarPix(String id) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (reserva.getStatus() == Reserva.Status.CANCELADA
-                || reserva.getStatus() == Reserva.Status.CONCLUIDA) {
-            throw new IllegalStateException("Reserva " + reserva.getStatus() + " — não é possível gerar PIX.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            exigirPagavel(reserva);
+            if (reserva.getStatus() == Reserva.Status.PAGA
+                    && reserva.getDiferencaPendente() != null
+                    && reserva.getDiferencaPendente().signum() > 0) {
+                return gerarPixDiferenca(id);
+            }
+            if (jaPagaSemDiferenca(reserva)) return reserva;
+            // PIX já vigente: devolve o mesmo (não cria cobrança nova a cada clique).
+            if (reserva.getStatus() == Reserva.Status.AGUARDANDO_PIX
+                    && reserva.getPixCopiaCola() != null
+                    && reserva.getPixExpiraEm() != null
+                    && agora().isBefore(reserva.getPixExpiraEm())) {
+                return reserva;
+            }
+            revalidarCupomPagamento(reserva);
+            if (reserva.totalAPagar().signum() <= 0) {
+                liberarPagamento(reserva, "Sem valor a pagar");
+                return reserva;
+            }
+            PaymentProvider.PaymentResult resultado =
+                    pagamento.criarPix(id, reserva.totalAPagar(), pagadorDe(reserva, null));
+            if (!resultado.aprovado()) {
+                throw new IllegalStateException("Não consegui gerar o PIX: " + resultado.motivo());
+            }
+            guardarClienteExterno(reserva, resultado);
+            reserva.setStatus(Reserva.Status.AGUARDANDO_PIX);
+            reserva.setPixCopiaCola(resultado.pixCopiaCola());
+            reserva.setPixQrCodeImagem(resultado.pixQrCodeImagem());
+            reserva.setPagamentoExternoId(resultado.pagamentoExternoId());
+            reserva.setPixExpiraEm(agora().plus(PIX_MINUTOS));
+            reserva.setPagoCom("PIX (aguardando pagamento)");
+            return reservasRepo.save(reserva);
+    
+        } finally {
+            destravar();
         }
-        if (reserva.getStatus() == Reserva.Status.PAGA
-                && reserva.getDiferencaPendente() != null
-                && reserva.getDiferencaPendente().signum() > 0) {
-            return gerarPixDiferenca(id);
-        }
-        PaymentProvider.PaymentResult resultado =
-                pagamento.criarPix(id, reserva.totalAPagar(), pagadorDe(reserva, null));
-        if (!resultado.aprovado()) {
-            throw new IllegalStateException("Não consegui gerar o PIX: " + resultado.motivo());
-        }
-        guardarClienteExterno(reserva, resultado);
-        reserva.setStatus(Reserva.Status.AGUARDANDO_PIX);
-        reserva.setPixCopiaCola(resultado.pixCopiaCola());
-        reserva.setPixQrCodeImagem(resultado.pixQrCodeImagem());
-        reserva.setPagamentoExternoId(resultado.pagamentoExternoId());
-        reserva.setPixExpiraEm(agora().plus(PIX_MINUTOS));
-        reserva.setPagoCom("PIX (aguardando pagamento)");
-        return reservasRepo.save(reserva);
     }
 
     /** Demonstração: simula a confirmação do PIX (no modo real, quem confirma é o polling/webhook). */
     public Reserva simularPixPago(String id) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (reserva.getPagamentoExternoId() != null && !reserva.getPagamentoExternoId().isBlank()) {
-            throw new IllegalStateException(
-                    "PIX real via Asaas — a confirmação é automática após o pagamento. "
-                    + "Use o botão \"Já paguei\" para verificar.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getPagamentoExternoId() != null && !reserva.getPagamentoExternoId().isBlank()) {
+                throw new IllegalStateException(
+                        "PIX real via Asaas — a confirmação é automática após o pagamento. "
+                        + "Use o botão \"Já paguei\" para verificar.");
+            }
+            // PIX da diferença (reserva continua PAGA): confirma só a diferença.
+            if (reserva.getStatus() == Reserva.Status.PAGA
+                    && reserva.getPixDiferencaCopiaCola() != null) {
+                return simularPixDiferencaPago(id);
+            }
+            verificarExpiracoes();
+            if (reserva.getStatus() == Reserva.Status.CANCELADA) {
+                throw new IllegalStateException("PIX expirou (30 min). A reserva foi cancelada — gere uma nova reserva.");
+            }
+            if (reserva.getStatus() != Reserva.Status.AGUARDANDO_PIX) {
+                throw new IllegalStateException("Não há PIX aguardando pagamento para esta reserva.");
+            }
+            liberarPagamento(reserva, "PIX (demonstração)");
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        // PIX da diferença (reserva continua PAGA): confirma só a diferença.
-        if (reserva.getStatus() == Reserva.Status.PAGA
-                && reserva.getPixDiferencaCopiaCola() != null) {
-            return simularPixDiferencaPago(id);
-        }
-        verificarExpiracoes();
-        if (reserva.getStatus() == Reserva.Status.CANCELADA) {
-            throw new IllegalStateException("PIX expirou (30 min). A reserva foi cancelada — gere uma nova reserva.");
-        }
-        if (reserva.getStatus() != Reserva.Status.AGUARDANDO_PIX) {
-            throw new IllegalStateException("Não há PIX aguardando pagamento para esta reserva.");
-        }
-        liberarPagamento(reserva, "PIX (demonstração)");
-        return reserva;
     }
 
     // ---- pagamento da diferença (alteração de datas para período mais caro) ----
 
     /** Paga só a diferença com cartão (reserva já PAGA: não gera nova chave). */
     public Reserva pagarDiferencaCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao) {
-        return pagarDiferencaCartao(id, numeroCartao, parcelas, salvarCartao, null, null, null, null);
+        travar();
+        try {
+            return pagarDiferencaCartao(id, numeroCartao, parcelas, salvarCartao, null, null, null, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /** Paga só a diferença com cartão, com os dados completos (Asaas tokeniza no servidor). */
     public Reserva pagarDiferencaCartao(String id, String numeroCartao, int parcelas, Boolean salvarCartao,
                                        String nomeTitular, String validade, String cvv, String remoteIp) {
-        Reserva reserva = buscarReservaOuErro(id);
-        BigDecimal diferenca = reserva.getDiferencaPendente() == null
-                ? BigDecimal.ZERO : reserva.getDiferencaPendente();
-        if (diferenca.signum() <= 0) {
-            throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            exigirPagavel(reserva);
+            parcelas = validarParcelas(parcelas);
+            validarDadosCartao(nomeTitular, validade, cvv);
+            BigDecimal diferenca = reserva.getDiferencaPendente() == null
+                    ? BigDecimal.ZERO : reserva.getDiferencaPendente();
+            if (diferenca.signum() <= 0) {
+                throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
+            }
+            String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
+            if (!DemoPaymentProvider.luhnValido(digitos)) {
+                throw new IllegalArgumentException(erroCartaoInvalido());
+            }
+            String ultimos4 = digitos.substring(digitos.length() - 4);
+            PaymentProvider.CartaoDados dados = new PaymentProvider.CartaoDados(
+                    numeroCartao, nomeTitular == null || nomeTitular.isBlank()
+                    ? reserva.getHospedeNome() : nomeTitular, validade, cvv);
+            PaymentProvider.PaymentResult resultado =
+                    pagamento.cobrarCartaoDados(id, diferenca, dados,
+                            pagadorDe(reserva, remoteIp), parcelas);
+            if (!resultado.aprovado()) {
+                throw new IllegalStateException("Pagamento da diferença recusado: " + resultado.motivo());
+            }
+            guardarClienteExterno(reserva, resultado);
+            if (Boolean.TRUE.equals(salvarCartao) && reserva.getContaEmail() != null) {
+                salvarCartao(reserva.getContaEmail(), numeroCartao, dados.titular(),
+                        validade, resultado.cartaoToken());
+            }
+            quitarDiferenca(reserva, "Cartão •••• " + ultimos4 + " em " + parcelas + "x");
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
-        if (!DemoPaymentProvider.luhnValido(digitos)) {
-            throw new IllegalArgumentException(erroCartaoInvalido());
-        }
-        String ultimos4 = digitos.substring(digitos.length() - 4);
-        PaymentProvider.CartaoDados dados = new PaymentProvider.CartaoDados(
-                numeroCartao, nomeTitular == null || nomeTitular.isBlank()
-                ? reserva.getHospedeNome() : nomeTitular, validade, cvv);
-        PaymentProvider.PaymentResult resultado =
-                pagamento.cobrarCartaoDados(id, diferenca, dados,
-                        pagadorDe(reserva, remoteIp), Math.max(1, parcelas));
-        if (!resultado.aprovado()) {
-            throw new IllegalStateException("Pagamento da diferença recusado: " + resultado.motivo());
-        }
-        guardarClienteExterno(reserva, resultado);
-        if (Boolean.TRUE.equals(salvarCartao) && reserva.getContaEmail() != null) {
-            salvarCartao(reserva.getContaEmail(), numeroCartao, dados.titular(),
-                    validade, resultado.cartaoToken());
-        }
-        quitarDiferenca(reserva, "Cartão •••• " + ultimos4 + " em " + Math.max(1, parcelas) + "x");
-        return reserva;
     }
 
     /** Paga só a diferença com um cartão já salvo na conta. */
     public Reserva pagarDiferencaCartaoSalvo(String id, long cartaoId, int parcelas) {
-        Reserva reserva = buscarReservaOuErro(id);
-        BigDecimal diferenca = reserva.getDiferencaPendente() == null
-                ? BigDecimal.ZERO : reserva.getDiferencaPendente();
-        if (diferenca.signum() <= 0) {
-            throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
-        }
-        CartaoSalvo cartao = cartoesRepo.findById(cartaoId)
-                .orElseThrow(() -> new IllegalArgumentException("Cartão salvo não encontrado."));
-        if (reserva.getContaEmail() == null || !reserva.getContaEmail().equals(cartao.getContaEmail())) {
-            throw new IllegalStateException("Este cartão não pertence a esta reserva.");
-        }
-        PaymentProvider.PaymentResult resultado;
-        if (cartao.getTokenAsaas() != null && !cartao.getTokenAsaas().isBlank()) {
-            resultado = pagamento.cobrarCartaoToken(id, diferenca, cartao.getTokenAsaas(),
-                    pagadorDe(reserva, null), Math.max(1, parcelas));
-        } else {
-            if ("ASAAS".equals(pagamento.nome())) {
-                throw new IllegalStateException(
-                        "Este cartão salvo não tem token Asaas — digite o número do cartão para pagar.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            exigirPagavel(reserva);
+            parcelas = validarParcelas(parcelas);
+            BigDecimal diferenca = reserva.getDiferencaPendente() == null
+                    ? BigDecimal.ZERO : reserva.getDiferencaPendente();
+            if (diferenca.signum() <= 0) {
+                throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
             }
-            resultado = pagamento.cobrarCartao(id, diferenca, cartao.getUltimos4(), Math.max(1, parcelas));
+            CartaoSalvo cartao = cartaoDoDono(reserva, cartaoId);
+            PaymentProvider.PaymentResult resultado = cobrarCartaoSalvo(
+                    id, diferenca, cartao, reserva, parcelas);
+            if (!resultado.aprovado()) {
+                throw new IllegalStateException("Pagamento da diferença recusado: " + resultado.motivo());
+            }
+            guardarClienteExterno(reserva, resultado);
+            quitarDiferenca(reserva, cartao.getBandeira() + " •••• " + cartao.getUltimos4()
+                    + " em " + parcelas + "x");
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        if (!resultado.aprovado()) {
-            throw new IllegalStateException("Pagamento da diferença recusado: " + resultado.motivo());
-        }
-        guardarClienteExterno(reserva, resultado);
-        quitarDiferenca(reserva, cartao.getBandeira() + " •••• " + cartao.getUltimos4()
-                + " em " + Math.max(1, parcelas) + "x");
-        return reserva;
     }
 
     /** Gera o PIX só da diferença (30 min; a reserva continua PAGA). */
     public Reserva gerarPixDiferenca(String id) {
-        Reserva reserva = buscarReservaOuErro(id);
-        BigDecimal diferenca = reserva.getDiferencaPendente() == null
-                ? BigDecimal.ZERO : reserva.getDiferencaPendente();
-        if (diferenca.signum() <= 0) {
-            throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            exigirPagavel(reserva);
+            if (reserva.getPixDiferencaCopiaCola() != null
+                    && reserva.getPixDiferencaExpiraEm() != null
+                    && agora().isBefore(reserva.getPixDiferencaExpiraEm())) {
+                return reserva;
+            }
+            BigDecimal diferenca = reserva.getDiferencaPendente() == null
+                    ? BigDecimal.ZERO : reserva.getDiferencaPendente();
+            if (diferenca.signum() <= 0) {
+                throw new IllegalStateException("Não há diferença a pagar nesta reserva.");
+            }
+            PaymentProvider.PaymentResult resultado =
+                    pagamento.criarPix(id, diferenca, pagadorDe(reserva, null));
+            if (!resultado.aprovado()) {
+                throw new IllegalStateException("Não consegui gerar o PIX: " + resultado.motivo());
+            }
+            guardarClienteExterno(reserva, resultado);
+            reserva.setPixDiferencaCopiaCola(resultado.pixCopiaCola());
+            reserva.setPixDiferencaQrCodeImagem(resultado.pixQrCodeImagem());
+            reserva.setPixDiferencaExternoId(resultado.pagamentoExternoId());
+            reserva.setPixDiferencaExpiraEm(agora().plus(PIX_MINUTOS));
+            return reservasRepo.save(reserva);
+    
+        } finally {
+            destravar();
         }
-        PaymentProvider.PaymentResult resultado =
-                pagamento.criarPix(id, diferenca, pagadorDe(reserva, null));
-        if (!resultado.aprovado()) {
-            throw new IllegalStateException("Não consegui gerar o PIX: " + resultado.motivo());
-        }
-        guardarClienteExterno(reserva, resultado);
-        reserva.setPixDiferencaCopiaCola(resultado.pixCopiaCola());
-        reserva.setPixDiferencaQrCodeImagem(resultado.pixQrCodeImagem());
-        reserva.setPixDiferencaExternoId(resultado.pagamentoExternoId());
-        reserva.setPixDiferencaExpiraEm(agora().plus(PIX_MINUTOS));
-        return reservasRepo.save(reserva);
     }
 
     /** Demonstração: confirma o PIX da diferença (no modo real, pelo polling/webhook). */
     public Reserva simularPixDiferencaPago(String id) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (reserva.getPixDiferencaExternoId() != null && !reserva.getPixDiferencaExternoId().isBlank()) {
-            throw new IllegalStateException(
-                    "PIX real via Asaas — a confirmação é automática após o pagamento. "
-                    + "Use o botão \"Já paguei\" para verificar.");
-        }
-        if (reserva.getPixDiferencaCopiaCola() == null) {
-            throw new IllegalStateException("Não há PIX de diferença aguardando pagamento para esta reserva.");
-        }
-        if (reserva.getPixDiferencaExpiraEm() != null
-                && agora().isAfter(reserva.getPixDiferencaExpiraEm())) {
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getPixDiferencaExternoId() != null && !reserva.getPixDiferencaExternoId().isBlank()) {
+                throw new IllegalStateException(
+                        "PIX real via Asaas — a confirmação é automática após o pagamento. "
+                        + "Use o botão \"Já paguei\" para verificar.");
+            }
+            if (reserva.getPixDiferencaCopiaCola() == null) {
+                throw new IllegalStateException("Não há PIX de diferença aguardando pagamento para esta reserva.");
+            }
+            if (reserva.getPixDiferencaExpiraEm() != null
+                    && agora().isAfter(reserva.getPixDiferencaExpiraEm())) {
+                reserva.setPixDiferencaCopiaCola(null);
+                reserva.setPixDiferencaExpiraEm(null);
+                reservasRepo.save(reserva);
+                throw new IllegalStateException("O PIX da diferença expirou (30 min) — gere outro.");
+            }
             reserva.setPixDiferencaCopiaCola(null);
             reserva.setPixDiferencaExpiraEm(null);
-            reservasRepo.save(reserva);
-            throw new IllegalStateException("O PIX da diferença expirou (30 min) — gere outro.");
+            reserva.setPixDiferencaQrCodeImagem(null);
+            reserva.setPixDiferencaExternoId(null);
+            quitarDiferenca(reserva, "PIX (demonstração)");
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        reserva.setPixDiferencaCopiaCola(null);
-        reserva.setPixDiferencaExpiraEm(null);
-        reserva.setPixDiferencaQrCodeImagem(null);
-        reserva.setPixDiferencaExternoId(null);
-        quitarDiferenca(reserva, "PIX (demonstração)");
-        return reserva;
     }
 
     /** Quita a diferença da alteração de datas: soma ao valor pago, sem gerar nova chave. */
     private void quitarDiferenca(Reserva reserva, String meio) {
-        BigDecimal diferenca = reserva.getDiferencaPendente();
+        BigDecimal diferenca = reserva.getDiferencaPendente() == null
+                ? BigDecimal.ZERO : reserva.getDiferencaPendente();
+        if (diferenca.signum() <= 0) return;
+        limparPixDiferenca(reserva);
         reserva.setValorPago((reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago())
                 .add(diferenca));
         reserva.setDiferencaPendente(BigDecimal.ZERO);
@@ -1561,6 +2257,9 @@ public class HotelService {
         reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ")
                 + "Diferença " + brl(diferenca) + " (" + meio + ")");
         reservasRepo.save(reserva);
+        registrarAuditoria(reserva.getContaEmail(), "Hóspede", "PAGAMENTO_DIFERENCA",
+                "reserva:" + reserva.getId(), "", brl(diferenca),
+                "Diferença paga via " + meio + ".");
         if (reserva.getContaEmail() != null) {
             notificar(reserva.getContaEmail(), "Diferença paga",
                     "A diferença de " + brl(diferenca) + " da alteração de datas do quarto "
@@ -1568,111 +2267,239 @@ public class HotelService {
         }
     }
 
-    /** Webhook do Mercado Pago (modo real): confirma o pagamento pelo external_reference. */
-    public Reserva confirmarPagamentoWebhook(String reservaId) {
-        Reserva reserva = buscarReservaOuErro(reservaId);
-        if (reserva.getStatus() == Reserva.Status.AGUARDANDO_PIX
-                || reserva.getStatus() == Reserva.Status.TRAVADA) {
-            liberarPagamento(reserva, "Mercado Pago (webhook)");
+    /**
+     * Confirma pagamento externo já verificado (assinatura + consulta na
+     * API do provedor feita pelo controller): confere estado e VALOR
+     * antes de liberar. Reserva cancelada/concluída NÃO confirma — alerta
+     * a Recepção para reembolsar/conciliar.
+     */
+    public Reserva confirmarPagamentoExterno(String reservaId, String pagamentoExternoId,
+                                             BigDecimal valorPago, String meio) {
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(reservaId);
+            if (reserva.getStatus() == Reserva.Status.CANCELADA
+                    || reserva.getStatus() == Reserva.Status.CONCLUIDA
+                    || reserva.getStatus() == Reserva.Status.NO_SHOW) {
+                alertasRepo.save(new Alerta("recepcao",
+                        "Pagamento externo recebido para reserva " + reserva.getStatus()
+                                + " (" + reservaId + ", " + brl(valorPago)
+                                + "). Não confirmado — verificar reembolso.", agora()));
+                registrarAuditoria("sistema", "Sistema", "WEBHOOK_RESERVA_TERMINAL",
+                        "reserva:" + reservaId, "", brl(valorPago),
+                        "Webhook de pagamento para reserva terminal; não confirmado.");
+                return reserva;
+            }
+            if (jaPagaSemDiferenca(reserva)) return reserva;
+            if (reserva.getStatus() == Reserva.Status.PAGA
+                    && reserva.getDiferencaPendente() != null
+                    && reserva.getDiferencaPendente().signum() > 0) {
+                if (!valorConfere(valorPago, reserva.getDiferencaPendente())) {
+                    alertarValorDivergente(reserva, reserva.getDiferencaPendente(), valorPago);
+                    return reserva;
+                }
+                limparPixDiferenca(reserva);
+                quitarDiferenca(reserva, meio);
+                return reserva;
+            }
+            if (!valorConfere(valorPago, reserva.totalAPagar())) {
+                alertarValorDivergente(reserva, reserva.totalAPagar(), valorPago);
+                return reserva;
+            }
+            if (pagamentoExternoId != null && !pagamentoExternoId.isBlank()) {
+                reserva.setPagamentoExternoId(pagamentoExternoId);
+            }
+            liberarPagamento(reserva, meio);
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        return reserva;
+    }
+
+    private boolean valorConfere(BigDecimal veio, BigDecimal esperado) {
+        return veio == null || esperado == null
+                || veio.subtract(esperado).abs().compareTo(new BigDecimal("0.01")) <= 0;
+    }
+
+    private void alertarValorDivergente(Reserva reserva, BigDecimal esperado, BigDecimal veio) {
+        alertasRepo.save(new Alerta("recepcao",
+                "Pagamento com valor divergente na reserva " + reserva.getId()
+                        + " (esperado " + brl(esperado) + ", recebido " + brl(veio)
+                        + "). Não confirmado — conferir.", agora()));
+        registrarAuditoria("sistema", "Sistema", "WEBHOOK_VALOR_DIVERGENTE",
+                "reserva:" + reserva.getId(), brl(esperado), brl(veio),
+                "Valor do pagamento externo diferente do esperado; não confirmado.");
+    }
+
+    /** Compatibilidade interna: confirma pelo id (controller valida antes). */
+    public Reserva confirmarPagamentoWebhook(String reservaId) {
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(reservaId);
+            if (reserva.getStatus() == Reserva.Status.AGUARDANDO_PIX
+                    || reserva.getStatus() == Reserva.Status.TRAVADA) {
+                liberarPagamento(reserva, "Mercado Pago (webhook)");
+            }
+            return reserva;
+    
+        } finally {
+            destravar();
+        }
     }
 
     /**
-     * Consulta o status de um pagamento real (Asaas) e confirma na hora,
-     * se já foi pago. É o polling que o site usa enquanto não tem URL
-     * pública para o webhook: a aba PIX chama
-     * GET /api/reservas/{id}/status-pagamento a cada 15 s. No modo
-     * demonstração (sem cobrança externa) só devolve o estado atual.
+     * Polling de status (site chama a cada 15 s na aba PIX): consulta o
+     * provedor conferindo VALOR antes de confirmar. No modo demonstração
+     * só devolve o estado atual.
      */
     public Map<String, Object> consultarStatusPagamento(String id) {
-        Reserva reserva = buscarReservaOuErro(id);
-        verificarExpiracoes();
-        reserva = buscarReservaOuErro(id);
-        boolean pago = false;
-        if (reserva.getStatus() == Reserva.Status.AGUARDANDO_PIX
-                && reserva.getPagamentoExternoId() != null) {
-            String st = pagamento.consultarStatusPagamento(reserva.getPagamentoExternoId());
-            if ("RECEIVED".equals(st) || "CONFIRMED".equals(st)) {
-                liberarPagamento(reserva, "PIX (Asaas)");
-                pago = true;
+        travar();
+        try {
+            verificarExpiracoes();
+            Reserva reserva = buscarReservaOuErro(id);
+            boolean pago = false;
+            if (reserva.getStatus() == Reserva.Status.AGUARDANDO_PIX
+                    && reserva.getPagamentoExternoId() != null) {
+                if (pixJaPago(reserva, reserva.getPagamentoExternoId(), reserva.totalAPagar())) {
+                    liberarPagamento(reserva, "PIX (" + pagamento.nome() + ")");
+                    pago = true;
+                }
+            } else if (reserva.isPago() && reserva.getPixDiferencaExternoId() != null
+                    && reserva.getDiferencaPendente() != null
+                    && reserva.getDiferencaPendente().signum() > 0) {
+                if (pixJaPago(reserva, reserva.getPixDiferencaExternoId(),
+                        reserva.getDiferencaPendente())) {
+                    limparPixDiferenca(reserva);
+                    quitarDiferenca(reserva, "PIX (" + pagamento.nome() + ")");
+                    pago = true;
+                }
+            } else if (reserva.isPago() && reserva.getPagamentoSaldoExternoId() != null
+                    && reserva.saldoRestante().signum() > 0) {
+                if (pixJaPago(reserva, reserva.getPagamentoSaldoExternoId(),
+                        reserva.saldoRestante())) {
+                    confirmarSaldoPix(reserva);
+                    pago = true;
+                }
             }
-        } else if (reserva.isPago() && reserva.getPixDiferencaExternoId() != null
-                && reserva.getDiferencaPendente() != null
-                && reserva.getDiferencaPendente().signum() > 0) {
-            String st = pagamento.consultarStatusPagamento(reserva.getPixDiferencaExternoId());
-            if ("RECEIVED".equals(st) || "CONFIRMED".equals(st)) {
-                reserva.setPixDiferencaCopiaCola(null);
-                reserva.setPixDiferencaExpiraEm(null);
-                reserva.setPixDiferencaQrCodeImagem(null);
-                reserva.setPixDiferencaExternoId(null);
-                quitarDiferenca(reserva, "PIX (Asaas)");
-                pago = true;
-            }
-        } else if (reserva.isPago() && reserva.getPagamentoSaldoExternoId() != null
-                && reserva.saldoRestante().signum() > 0) {
-            String st = pagamento.consultarStatusPagamento(reserva.getPagamentoSaldoExternoId());
-            if ("RECEIVED".equals(st) || "CONFIRMED".equals(st)) {
-                confirmarSaldoPix(reserva);
-                pago = true;
-            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("id", reserva.getId());
+            out.put("status", reserva.getStatus().name());
+            out.put("pago", pago || reserva.isPago());
+            out.put("saldoRestante", reserva.saldoRestante());
+            out.put("pixExpiraEm", reserva.getPixExpiraEm() == null ? "" : reserva.getPixExpiraEm().toString());
+            return out;
+    
+        } finally {
+            destravar();
         }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("id", reserva.getId());
-        out.put("status", reserva.getStatus().name());
-        out.put("pago", pago);
-        out.put("saldoRestante", reserva.saldoRestante());
-        out.put("pixExpiraEm", reserva.getPixExpiraEm() == null ? "" : reserva.getPixExpiraEm().toString());
-        return out;
     }
 
     /**
-     * Webhook do Asaas (POST /api/asaas/webhook): confirma o pagamento pelo
-     * id da cobrança ("pay_..."). Devolve true quando achou a reserva.
+     * Webhook do Asaas: confirma pelo id da cobrança conferindo status e
+     * VALOR no provedor. Se a cobrança não estiver ligada a nenhuma
+     * reserva (criada mas o banco deu rollback), reconcilia pelo
+     * externalReference. Devolve true quando achou a reserva.
      */
     public boolean confirmarPagamentoAsaas(String pagamentoExternoId) {
-        if (pagamentoExternoId == null || pagamentoExternoId.isBlank()) return false;
-        Optional<Reserva> porPrincipal = reservasRepo.findByPagamentoExternoId(pagamentoExternoId);
-        if (porPrincipal.isPresent()) {
-            Reserva r = porPrincipal.get();
-            if (r.getStatus() == Reserva.Status.AGUARDANDO_PIX
-                    || r.getStatus() == Reserva.Status.TRAVADA) {
-                liberarPagamento(r, "PIX (Asaas)");
+        travar();
+        try {
+            if (pagamentoExternoId == null || pagamentoExternoId.isBlank()) return false;
+            var externo = pagamento.consultarPagamento(pagamentoExternoId);
+            boolean pago = "RECEIVED".equals(externo.status()) || "CONFIRMED".equals(externo.status());
+            if (!pago && "DESCONHECIDO".equals(externo.status())) {
+                // Provedor sem consulta completa: cai para o status simples.
+                String st = pagamento.consultarStatusPagamento(pagamentoExternoId);
+                pago = "RECEIVED".equals(st) || "CONFIRMED".equals(st);
+                if (!pago && "DEMO".equals(pagamento.nome())) {
+                    // Demonstração: o evento já veio autenticado pelo token
+                    // do webhook; não há provedor real para consultar.
+                    pago = true;
+                }
             }
-            return true;
-        }
-        Optional<Reserva> porDiferenca = reservasRepo.findByPixDiferencaExternoId(pagamentoExternoId);
-        if (porDiferenca.isPresent()) {
-            Reserva r = porDiferenca.get();
-            if (r.getDiferencaPendente() != null && r.getDiferencaPendente().signum() > 0) {
-                r.setPixDiferencaCopiaCola(null);
-                r.setPixDiferencaExpiraEm(null);
-                r.setPixDiferencaQrCodeImagem(null);
-                r.setPixDiferencaExternoId(null);
-                quitarDiferenca(r, "PIX (Asaas)");
+            Optional<Reserva> porPrincipal = reservasRepo.findByPagamentoExternoId(pagamentoExternoId);
+            if (porPrincipal.isPresent()) {
+                Reserva r = porPrincipal.get();
+                if (!pago) return true;
+                if (r.getStatus() == Reserva.Status.AGUARDANDO_PIX
+                        || r.getStatus() == Reserva.Status.TRAVADA
+                        || r.getStatus() == Reserva.Status.CHECKIN_BLOQUEADO) {
+                    if (valorConfere(externo.valor(), r.totalAPagar())) {
+                        liberarPagamento(r, "PIX (Asaas)");
+                    } else {
+                        alertarValorDivergente(r, r.totalAPagar(), externo.valor());
+                    }
+                } else if (r.getStatus() == Reserva.Status.CANCELADA
+                        || r.getStatus() == Reserva.Status.CONCLUIDA
+                        || r.getStatus() == Reserva.Status.NO_SHOW) {
+                    alertasRepo.save(new Alerta("recepcao",
+                            "PIX recebido para reserva " + r.getStatus() + " (" + r.getId()
+                                    + ", " + brl(externo.valor())
+                                    + "). Não confirmado — verificar reembolso.", agora()));
+                    registrarAuditoria("sistema", "Sistema", "WEBHOOK_RESERVA_TERMINAL",
+                            "reserva:" + r.getId(), "", brl(externo.valor()),
+                            "Webhook Asaas para reserva terminal; não confirmado.");
+                }
+                return true;
             }
-            return true;
+            Optional<Reserva> porDiferenca = reservasRepo.findByPixDiferencaExternoId(pagamentoExternoId);
+            if (porDiferenca.isPresent()) {
+                Reserva r = porDiferenca.get();
+                if (pago && r.getDiferencaPendente() != null
+                        && r.getDiferencaPendente().signum() > 0) {
+                    if (valorConfere(externo.valor(), r.getDiferencaPendente())) {
+                        limparPixDiferenca(r);
+                        quitarDiferenca(r, "PIX (Asaas)");
+                    } else {
+                        alertarValorDivergente(r, r.getDiferencaPendente(), externo.valor());
+                    }
+                }
+                return true;
+            }
+            Optional<Reserva> porSaldo = reservasRepo.findByPagamentoSaldoExternoId(pagamentoExternoId);
+            if (porSaldo.isPresent()) {
+                Reserva r = porSaldo.get();
+                if (pago && r.saldoRestante().signum() > 0) {
+                    if (valorConfere(externo.valor(), r.saldoRestante())) {
+                        confirmarSaldoPix(r);
+                    } else {
+                        alertarValorDivergente(r, r.saldoRestante(), externo.valor());
+                    }
+                }
+                return true;
+            }
+            // Reconciliação: cobrança paga sem reserva ligada (rollback depois
+            // de criar a cobrança). O externalReference é o id da reserva.
+            if (pago && externo.externalReference() != null) {
+                Optional<Reserva> r = reservasRepo.findById(externo.externalReference());
+                if (r.isPresent()) {
+                    confirmarPagamentoExterno(r.get().getId(), pagamentoExternoId,
+                            externo.valor(), "PIX (Asaas)");
+                    return true;
+                }
+            }
+            return false;
+    
+        } finally {
+            destravar();
         }
-        Optional<Reserva> porSaldo = reservasRepo.findByPagamentoSaldoExternoId(pagamentoExternoId);
-        if (porSaldo.isPresent()) {
-            Reserva r = porSaldo.get();
-            if (r.saldoRestante().signum() > 0) confirmarSaldoPix(r);
-            return true;
-        }
-        return false;
     }
 
-    /** Confirma o PIX do saldo (quitar saldo / check-out): soma ao valor pago, sem nova chave. */
+    /** Confirma o PIX do saldo: soma ao valor pago, sem nova chave. */
     private void confirmarSaldoPix(Reserva reserva) {
         BigDecimal saldo = reserva.saldoRestante();
+        if (saldo.signum() <= 0) return;
         reserva.setValorPago((reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago())
                 .add(saldo));
-        reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ") + "PIX (Asaas)");
+        reserva.setPagoCom(cortar((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ")
+                + "PIX (" + pagamento.nome() + ")", 1000));
         reserva.setPixCopiaCola(null);
         reserva.setPixQrCodeImagem(null);
         reserva.setPixExpiraEm(null);
         reserva.setPagamentoSaldoExternoId(null);
         reservasRepo.save(reserva);
+        registrarAuditoria(reserva.getContaEmail(), "Hóspede", "PAGAMENTO_SALDO",
+                "reserva:" + reserva.getId(), "", brl(saldo), "Saldo pago via PIX.");
         if (reserva.getContaEmail() != null) {
             notificar(reserva.getContaEmail(), "Saldo pago",
                     "O saldo de " + brl(saldo) + " da reserva do quarto "
@@ -1704,16 +2531,20 @@ public class HotelService {
         });
     }
 
-    /** Cancela no provedor as cobranças pendentes da reserva (best-effort, nunca quebra o cancelamento). */
+    /**
+     * Cancela no provedor SÓ as cobranças ainda pendentes (best-effort).
+     * Cobrança já paga NÃO é cancelada aqui — quem trata é o reembolso.
+     */
     private void cancelarPagamentoExternoSeHouver(Reserva reserva) {
         for (String externoId : new String[]{reserva.getPagamentoExternoId(),
                 reserva.getPixDiferencaExternoId(), reserva.getPagamentoSaldoExternoId()}) {
-            if (externoId != null && !externoId.isBlank()) {
-                try {
-                    pagamento.cancelarPagamento(externoId);
-                } catch (Exception ignored) {
-                    // Best-effort: o cancelamento da reserva não pode falhar por isso.
-                }
+            if (externoId == null || externoId.isBlank()) continue;
+            try {
+                String st = pagamento.consultarStatusPagamento(externoId);
+                if ("RECEIVED".equals(st) || "CONFIRMED".equals(st)) continue;
+                pagamento.cancelarPagamento(externoId);
+            } catch (RuntimeException ignored) {
+                // Best-effort: o cancelamento da reserva não pode falhar por isso.
             }
         }
     }
@@ -1726,24 +2557,38 @@ public class HotelService {
     }
 
     private void liberarPagamento(Reserva reserva, String meio) {
+        if (reserva.getStatus() == Reserva.Status.PAGA
+                || reserva.getStatus() == Reserva.Status.CONCLUIDA) {
+            return; // idempotente: já liberado, não cobra/debita/gera chave de novo
+        }
         reserva.setStatus(Reserva.Status.PAGA);
-        reserva.setPagoCom(meio);
+        reserva.setPagoCom(cortar(meio, 1000));
         reserva.setMotivoBloqueio(null);
         reserva.setValorPago(reserva.totalAPagar());
+        reserva.setPixCopiaCola(null);
+        reserva.setPixQrCodeImagem(null);
+        reserva.setPixExpiraEm(null);
+        // Chave digital: 12 hex (era 6) e expira no check-out às 14h.
         reserva.setChaveDigital("IP-" + reserva.getQuartoNumero() + "-"
-                + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase());
         reserva.setChaveLiberada(false);
-        // Uso do cupom: contabilizado UMA vez, no pagamento (não na criação).
+        reserva.setChaveExpiraEm(reserva.getCheckout().atTime(14, 0).atZone(ZONA).toInstant());
+        // Uso do cupom: contabilizado UMA vez, no pagamento.
         contabilizarUsoCupom(reserva);
-        // Pontos usados no desconto são debitados agora (não na criação).
-        if (reserva.getPontosUsados() > 0 && reserva.getContaEmail() != null) {
+        // Pontos do desconto debitados UMA vez.
+        if (reserva.getPontosUsados() > 0 && !reserva.isPontosDebitados()
+                && reserva.getContaEmail() != null) {
             contasRepo.findById(reserva.getContaEmail()).ifPresent(conta -> {
                 conta.setPontos(Math.max(0, conta.getPontos() - reserva.getPontosUsados()));
                 contasRepo.save(conta);
             });
+            reserva.setPontosDebitados(true);
         }
         reservasRepo.save(reserva);
         criarTarefasAdicionais(reserva);
+        registrarAuditoria(reserva.getContaEmail(), "Hóspede", "PAGAMENTO",
+                "reserva:" + reserva.getId(), "", brl(reserva.getValorPago()),
+                "Pagamento confirmado via " + meio + ".");
         if (reserva.getContaEmail() != null) {
             notificar(reserva.getContaEmail(), "Pagamento confirmado",
                     "Sua reserva do quarto " + reserva.getQuartoNumero() + " foi confirmada. Faça o check-in online para liberar a chave digital às 11h do dia da chegada.",
@@ -1815,82 +2660,126 @@ public class HotelService {
                                        String telefone, String endereco, List<String> acompanhantes,
                                        String horaChegadaPrevista, String pedidosEspeciais,
                                        boolean aceitouTermos) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Check-in online só depois do pagamento confirmado.");
-        }
-        if (hoje().isBefore(reserva.getCheckin())) {
-            throw new IllegalStateException("O check-in só abre no dia da chegada ("
-                    + dataBr(reserva.getCheckin()) + "). Sua chegada é "
-                    + dataBr(reserva.getCheckin()) + " — volte nesse dia.");
-        }
-        if (reserva.isCheckinFeito()) {
-            throw new IllegalStateException("O check-in online desta reserva já foi feito.");
-        }
-        if (!aceitouTermos) {
-            throw new IllegalArgumentException("É preciso aceitar os termos da estadia para fazer o check-in online.");
-        }
-        if (nomeCompleto == null || nomeCompleto.isBlank()) {
-            throw new IllegalArgumentException("Informe o nome completo.");
-        }
-        if (!CpfValidator.documentoValido(documento, documentoTipo)) {
-            if ("PASSAPORTE".equalsIgnoreCase(documentoTipo)) {
-                throw new IllegalArgumentException("Passaporte inválido — informe de 6 a 20 caracteres alfanuméricos.");
-            }
-            throw new IllegalArgumentException("CPF inválido — confira os 11 dígitos (ex.: 529.982.247-25).");
-        }
-        reserva.setHospedeNome(nomeCompleto.trim());
-        reserva.setDocumento(documento.replaceAll("\\s+", ""));
-        reserva.setDocumentoTipo("PASSAPORTE".equalsIgnoreCase(documentoTipo) ? "PASSAPORTE" : "CPF");
-        reserva.setTelefone(telefone);
-        reserva.setEndereco(endereco);
+        travar();
         try {
-            reserva.setAcompanhantesJson(acompanhantes == null ? "[]"
-                    : JSON.writeValueAsString(acompanhantes));
-        } catch (JsonProcessingException e) {
-            reserva.setAcompanhantesJson("[]");
-        }
-        reserva.setHoraChegadaPrevista(horaChegadaPrevista);
-        reserva.setPedidosEspeciais(pedidosEspeciais);
-        reserva.setCheckinFeito(true);
-        reserva.setCheckinFeitoEm(agora());
-
-        long pontosGanhos = 0;
-        if (reserva.getContaEmail() != null) {
-            Optional<Conta> contaOpt = contasRepo.findById(reserva.getContaEmail());
-            if (contaOpt.isPresent()) {
-                Conta conta = contaOpt.get();
-                if (dataNascimento != null && conta.getDataNascimento() == null) {
-                    conta.setDataNascimento(dataNascimento);
-                }
-                BigDecimal mult = ClubeImperial.multiplicadorEfetivo(
-                        conta.getPontosVitalicios(), conta.getDataNascimento(), hoje());
-                pontosGanhos = ClubeImperial.pontosPorValor(reserva.getValorPago(), mult);
-                conta.setPontos(conta.getPontos() + pontosGanhos);
-                conta.setPontosVitalicios(conta.getPontosVitalicios() + pontosGanhos);
-                contasRepo.save(conta);
-                reserva.setPontosCreditadosBase(pontosGanhos);
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Check-in online só depois do pagamento confirmado.");
             }
+            if (!hoje().isBefore(reserva.getCheckout())) {
+                throw new IllegalStateException("A estadia já terminou — check-in não é mais possível.");
+            }
+            if (hoje().isBefore(reserva.getCheckin())) {
+                throw new IllegalStateException("O check-in só abre no dia da chegada ("
+                        + dataBr(reserva.getCheckin()) + "). Sua chegada é "
+                        + dataBr(reserva.getCheckin()) + " — volte nesse dia.");
+            }
+            if (reserva.isCheckinFeito()) {
+                throw new IllegalStateException("O check-in online desta reserva já foi feito.");
+            }
+            if (!aceitouTermos) {
+                throw new IllegalArgumentException("É preciso aceitar os termos da estadia para fazer o check-in online.");
+            }
+            if (nomeCompleto == null || nomeCompleto.isBlank() || nomeCompleto.trim().length() > 120) {
+                throw new IllegalArgumentException("Informe o nome completo (até 120 caracteres).");
+            }
+            if ((telefone != null && telefone.length() > 30)
+                    || (endereco != null && endereco.length() > 300)
+                    || (horaChegadaPrevista != null && horaChegadaPrevista.length() > 20)
+                    || (pedidosEspeciais != null && pedidosEspeciais.length() > 1000)) {
+                throw new IllegalArgumentException("Algum campo do check-in está longo demais.");
+            }
+            if (acompanhantes != null && (acompanhantes.size() > 10
+                    || acompanhantes.stream().anyMatch(a -> a == null || a.length() > 120))) {
+                throw new IllegalArgumentException("Acompanhantes inválidos (máximo 10, nome até 120 caracteres).");
+            }
+            if (acompanhantes != null && acompanhantes.size() + 1 > reserva.getHospedes()) {
+                throw new IllegalArgumentException("A reserva é para " + reserva.getHospedes()
+                        + " hóspede(s) — acompanhantes acima da quantidade reservada.");
+            }
+            if (dataNascimento != null && (dataNascimento.isAfter(hoje())
+                    || dataNascimento.isBefore(LocalDate.of(1900, 1, 1)))) {
+                throw new IllegalArgumentException("Data de nascimento inválida.");
+            }
+            if (!CpfValidator.documentoValido(documento, documentoTipo)) {
+                if ("PASSAPORTE".equalsIgnoreCase(documentoTipo)) {
+                    throw new IllegalArgumentException("Passaporte inválido — informe de 6 a 20 caracteres alfanuméricos.");
+                }
+                throw new IllegalArgumentException("CPF inválido — confira os 11 dígitos (ex.: 529.982.247-25).");
+            }
+            // Documento de outra pessoa: se a conta já tem documento, o
+            // check-in tem que ser com o mesmo (não troca a identidade).
+            if (reserva.getContaEmail() != null) {
+                contasRepo.findById(reserva.getContaEmail()).ifPresent(conta -> {
+                    if (conta.getDocumento() != null && !conta.getDocumento().isBlank()
+                            && !conta.getDocumento().replaceAll("[^0-9A-Za-z]", "")
+                                    .equalsIgnoreCase(documento.replaceAll("[^0-9A-Za-z]", ""))) {
+                        throw new IllegalArgumentException(
+                                "O documento não bate com o da conta. Use o documento do titular.");
+                    }
+                });
+            }
+            reserva.setHospedeNome(nomeCompleto.trim());
+            reserva.setDocumento(documento.replaceAll("\\s+", ""));
+            reserva.setDocumentoTipo("PASSAPORTE".equalsIgnoreCase(documentoTipo) ? "PASSAPORTE" : "CPF");
+            reserva.setTelefone(telefone);
+            reserva.setEndereco(endereco);
+            try {
+                reserva.setAcompanhantesJson(acompanhantes == null ? "[]"
+                        : JSON.writeValueAsString(acompanhantes));
+            } catch (JsonProcessingException e) {
+                reserva.setAcompanhantesJson("[]");
+            }
+            reserva.setHoraChegadaPrevista(horaChegadaPrevista);
+            reserva.setPedidosEspeciais(pedidosEspeciais);
+            reserva.setCheckinFeito(true);
+            reserva.setCheckinFeitoEm(agora());
+
+            long pontosGanhos = 0;
+            if (reserva.getContaEmail() != null) {
+                Optional<Conta> contaOpt = contasRepo.findById(reserva.getContaEmail());
+                if (contaOpt.isPresent()) {
+                    Conta conta = contaOpt.get();
+                    if (dataNascimento != null && conta.getDataNascimento() == null) {
+                        conta.setDataNascimento(dataNascimento);
+                    }
+                    BigDecimal mult = ClubeImperial.multiplicadorEfetivo(
+                            conta.getPontosVitalicios(), conta.getDataNascimento(), hoje());
+                    // Base do Clube = valor pago NESTE momento; o complemento
+                    // do check-out é sobre o que passar disso (consumo etc.).
+                    BigDecimal base = reserva.getValorPago() == null
+                            ? BigDecimal.ZERO : reserva.getValorPago();
+                    reserva.setValorBasePontosCreditada(base);
+                    pontosGanhos = ClubeImperial.pontosPorValor(base, mult);
+                    conta.setPontos(conta.getPontos() + pontosGanhos);
+                    conta.setPontosVitalicios(conta.getPontosVitalicios() + pontosGanhos);
+                    contasRepo.save(conta);
+                    reserva.setPontosCreditadosBase(pontosGanhos);
+                }
+            }
+            reservasRepo.save(reserva);
+            alertasRepo.save(new Alerta("recepcao",
+                    "Check-in online feito — quarto " + reserva.getQuartoNumero() + " (" + reserva.getHospedeNome()
+                            + "), chegada " + reserva.getCheckin() + " às " + (horaChegadaPrevista == null ? "11h" : horaChegadaPrevista) + ".",
+                    agora()));
+            notificar("gerente.recepcao@imperialpalace.com", "Check-in online feito",
+                    "O hóspede " + reserva.getHospedeNome() + " fez o check-in online do quarto "
+                            + reserva.getQuartoNumero() + ".", "checkin");
+            String mensagem = pontosGanhos > 0
+                    ? "Check-in feito! Você ganhou " + pontosGanhos + " pontos do Clube Imperial."
+                    : "Check-in feito! A chave digital será liberada às 11h do dia da chegada.";
+            // Saldo pendente no check-in (consumos/pedidos lançados antes dele):
+            // avisa o valor na mensagem, em vez de deixar passar em silêncio.
+            BigDecimal saldo = reserva.saldoRestante();
+            if (saldo.signum() > 0) {
+                mensagem += " Atenção: ainda há um saldo de " + brl(saldo)
+                        + " pendente (consumos/pedidos) — quite agora no app ou pague no check-out.";
+            }
+            return new CheckinResult(reserva, pontosGanhos, mensagem, saldo);
+    
+        } finally {
+            destravar();
         }
-        reservasRepo.save(reserva);
-        alertasRepo.save(new Alerta("recepcao",
-                "Check-in online feito — quarto " + reserva.getQuartoNumero() + " (" + reserva.getHospedeNome()
-                        + "), chegada " + reserva.getCheckin() + " às " + (horaChegadaPrevista == null ? "11h" : horaChegadaPrevista) + ".",
-                agora()));
-        notificar("gerente.recepcao@imperialpalace.com", "Check-in online feito",
-                "O hóspede " + reserva.getHospedeNome() + " fez o check-in online do quarto "
-                        + reserva.getQuartoNumero() + ".", "checkin");
-        String mensagem = pontosGanhos > 0
-                ? "Check-in feito! Você ganhou " + pontosGanhos + " pontos do Clube Imperial."
-                : "Check-in feito! A chave digital será liberada às 11h do dia da chegada.";
-        // Saldo pendente no check-in (consumos/pedidos lançados antes dele):
-        // avisa o valor na mensagem, em vez de deixar passar em silêncio.
-        BigDecimal saldo = reserva.saldoRestante();
-        if (saldo.signum() > 0) {
-            mensagem += " Atenção: ainda há um saldo de " + brl(saldo)
-                    + " pendente (consumos/pedidos) — quite agora no app ou pague no check-out.";
-        }
-        return new CheckinResult(reserva, pontosGanhos, mensagem, saldo);
     }
 
     /** Data no formato dd/MM/aaaa para as mensagens (ex.: 04/12/2026). */
@@ -1903,30 +2792,43 @@ public class HotelService {
      * confirmado + check-in online feito + dia da chegada + a partir das 11h.
      */
     public Reserva liberarChave(String id) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("A chave digital só é liberada após a confirmação do pagamento.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("A chave digital só é liberada após a confirmação do pagamento.");
+            }
+            if (!hoje().isBefore(reserva.getCheckout())
+                    || (reserva.getChaveExpiraEm() != null && agora().isAfter(reserva.getChaveExpiraEm()))) {
+                throw new IllegalStateException("A estadia já terminou — a chave não abre mais.");
+            }
+            if (reserva.getChaveDigital() == null) {
+                throw new IllegalStateException("Esta reserva não tem chave digital ativa.");
+            }
+            if (!reserva.isCheckinFeito()) {
+                throw new IllegalStateException("Faça o check-in online primeiro — a chave só é liberada para quem fez o check-in.");
+            }
+            LocalDate dia = hoje();
+            if (dia.isBefore(reserva.getCheckin())) {
+                throw new IllegalStateException("A chave só abre no dia da chegada (" + reserva.getCheckin() + "), às 11h.");
+            }
+            if (dia.equals(reserva.getCheckin())
+                    && agoraLocal().toLocalTime().isBefore(HORA_LIBERACAO_CHAVE)) {
+                throw new IllegalStateException("A chave será liberada às 11h de hoje (" + reserva.getCheckin() + ").");
+            }
+            reserva.setChaveLiberada(true);
+            reserva.setChaveLiberadaEm(agora());
+            reservasRepo.save(reserva);
+            if (reserva.getContaEmail() != null) {
+                notificar(reserva.getContaEmail(), "Chave digital liberada",
+                        "Sua chave digital do quarto " + reserva.getQuartoNumero() + " está liberada: "
+                                + reserva.getChaveDigital(), "chave");
+            }
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        if (!reserva.isCheckinFeito()) {
-            throw new IllegalStateException("Faça o check-in online primeiro — a chave só é liberada para quem fez o check-in.");
-        }
-        LocalDate dia = hoje();
-        if (dia.isBefore(reserva.getCheckin())) {
-            throw new IllegalStateException("A chave só abre no dia da chegada (" + reserva.getCheckin() + "), às 11h.");
-        }
-        if (dia.equals(reserva.getCheckin())
-                && agoraLocal().toLocalTime().isBefore(HORA_LIBERACAO_CHAVE)) {
-            throw new IllegalStateException("A chave será liberada às 11h de hoje (" + reserva.getCheckin() + ").");
-        }
-        reserva.setChaveLiberada(true);
-        reserva.setChaveLiberadaEm(agora());
-        reservasRepo.save(reserva);
-        if (reserva.getContaEmail() != null) {
-            notificar(reserva.getContaEmail(), "Chave digital liberada",
-                    "Sua chave digital do quarto " + reserva.getQuartoNumero() + " está liberada: "
-                            + reserva.getChaveDigital(), "chave");
-        }
-        return reserva;
     }
 
     /** Check-in na recepção: valida o pagamento e a data, e marca a
@@ -1937,29 +2839,106 @@ public class HotelService {
      *  online, que o hóspede ainda pode fazer depois (a chave só abre
      *  com o check-in online feito). */
     public Reserva checkin(String id) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Check-in bloqueado: "
-                    + (reserva.getMotivoBloqueio() != null ? reserva.getMotivoBloqueio()
-                    : "pagamento ainda não confirmado. Regularize pelo app ou na recepção."));
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Check-in bloqueado: "
+                        + (reserva.getMotivoBloqueio() != null ? reserva.getMotivoBloqueio()
+                        : "pagamento ainda não confirmado. Regularize pelo app ou na recepção."));
+            }
+            if (hoje().isBefore(reserva.getCheckin())) {
+                throw new IllegalStateException("O check-in só abre no dia da chegada ("
+                        + dataBr(reserva.getCheckin()) + "). A chegada desta reserva é "
+                        + dataBr(reserva.getCheckin()) + ".");
+            }
+            if (!hoje().isBefore(reserva.getCheckout())) {
+                throw new IllegalStateException("A estadia já terminou — check-in não é mais possível.");
+            }
+            if (!reserva.isCheckinRecepcaoFeito()) {
+                reserva.setCheckinRecepcaoFeito(true);
+                reservasRepo.save(reserva);
+                alertasRepo.save(new Alerta("recepcao",
+                        "Check-in de recepção feito — quarto " + reserva.getQuartoNumero()
+                                + " (" + reserva.getHospedeNome() + ").",
+                        agora()));
+            }
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        if (hoje().isBefore(reserva.getCheckin())) {
-            throw new IllegalStateException("O check-in só abre no dia da chegada ("
-                    + dataBr(reserva.getCheckin()) + "). A chegada desta reserva é "
-                    + dataBr(reserva.getCheckin()) + ".");
-        }
-        if (!reserva.isCheckinRecepcaoFeito()) {
-            reserva.setCheckinRecepcaoFeito(true);
-            reservasRepo.save(reserva);
-            alertasRepo.save(new Alerta("recepcao",
-                    "Check-in de recepção feito — quarto " + reserva.getQuartoNumero()
-                            + " (" + reserva.getHospedeNome() + ").",
-                    agora()));
-        }
-        return reserva;
     }
 
     // ---- check-out digital ----------------------------------------------
+
+    /** Check-out exige reserva PAGA, check-in feito e estadia começada. */
+    private void exigirCheckoutPossivel(Reserva reserva) {
+        if (reserva.getStatus() != Reserva.Status.PAGA) {
+            throw new IllegalStateException("Check-out só pode ser feito após o pagamento da reserva.");
+        }
+        if (reserva.isCheckoutFeito()) {
+            throw new IllegalStateException("O check-out desta reserva já foi feito.");
+        }
+        if (!reserva.isCheckinFeito() && !reserva.isCheckinRecepcaoFeito()) {
+            throw new IllegalStateException("O check-in ainda não foi feito — não há check-out a fazer.");
+        }
+        if (hoje().isBefore(reserva.getCheckin())) {
+            throw new IllegalStateException("A estadia ainda não começou — check-out só a partir de "
+                    + dataBr(reserva.getCheckin()) + ".");
+        }
+    }
+
+    /** Late check-out: 50% da diária como consumo, uma única vez. */
+    private void lancarLateCheckoutSePreciso(Reserva reserva) {
+        boolean jaLancado = reserva.getConsumos().stream()
+                .anyMatch(c -> "Late check-out (50% da diária)".equals(c.getDescricao()));
+        if (jaLancado) return;
+        BigDecimal valor = (reserva.getDiaria() == null ? BigDecimal.ZERO : reserva.getDiaria())
+                .multiply(new BigDecimal("0.50")).setScale(2, RoundingMode.HALF_UP);
+        Consumo c = new Consumo("Late check-out (50% da diária)", valor, agora());
+        c.setSetor("Recepção");
+        reserva.getConsumos().add(c);
+        reservasRepo.save(reserva);
+    }
+
+    /**
+     * Pontos complemento do check-out: sobre (total geral − base já
+     * creditada no check-in), uma única vez. Sem check-in online a base
+     * é zero e o total inteiro pontua aqui.
+     */
+    private long creditarPontosComplemento(Reserva reserva) {
+        if (reserva.isPontosComplementoCreditado() || reserva.getContaEmail() == null) return 0;
+        Optional<Conta> contaOpt = contasRepo.findById(reserva.getContaEmail());
+        if (contaOpt.isEmpty()) return 0;
+        Conta conta = contaOpt.get();
+        BigDecimal mult = ClubeImperial.multiplicadorEfetivo(
+                conta.getPontosVitalicios(), conta.getDataNascimento(), hoje());
+        BigDecimal base = reserva.getValorBasePontosCreditada() == null
+                ? BigDecimal.ZERO : reserva.getValorBasePontosCreditada();
+        BigDecimal restante = reserva.totalGeral().subtract(base).max(BigDecimal.ZERO);
+        long pontos = ClubeImperial.pontosPorValor(restante, mult);
+        if (pontos > 0) {
+            conta.setPontos(conta.getPontos() + pontos);
+            conta.setPontosVitalicios(conta.getPontosVitalicios() + pontos);
+            contasRepo.save(conta);
+            reserva.setPontosCreditadosConsumo(
+                    reserva.getPontosCreditadosConsumo() + pontos);
+        }
+        reserva.setPontosComplementoCreditado(true);
+        return pontos;
+    }
+
+    /** Recibo único no formato REC-<n>-<ano> (não duplica em concorrência). */
+    private String proximoRecibo() {
+        long n = reservasRepo.countByStatus(Reserva.Status.CONCLUIDA) + 1;
+        String recibo = "REC-" + n + "-" + hoje().getYear();
+        while (reservasRepo.existsByReciboNumero(recibo)) {
+            n++;
+            recibo = "REC-" + n + "-" + hoje().getYear();
+        }
+        return recibo;
+    }
 
     public record CheckoutResult(Reserva reserva, String recibo, BigDecimal saldoPago,
                                  long pontosComplemento, boolean aguardandoPix) {}
@@ -1976,8 +2955,14 @@ public class HotelService {
     public CheckoutResult checkoutDigital(String id, String meioPagamento, String numeroCartao,
                                           Long cartaoSalvoId, boolean lateCheckout,
                                           Integer avaliacaoNota, String avaliacaoComentario) {
-        return checkoutDigital(id, meioPagamento, numeroCartao, cartaoSalvoId, lateCheckout,
-                avaliacaoNota, avaliacaoComentario, null, null, null, null);
+        travar();
+        try {
+            return checkoutDigital(id, meioPagamento, numeroCartao, cartaoSalvoId, lateCheckout,
+                    avaliacaoNota, avaliacaoComentario, null, null, null, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /** Check-out digital, com os dados completos do cartão (Asaas tokeniza no servidor). */
@@ -1985,100 +2970,101 @@ public class HotelService {
                                           Long cartaoSalvoId, boolean lateCheckout,
                                           Integer avaliacaoNota, String avaliacaoComentario,
                                           String nomeTitular, String validade, String cvv, String remoteIp) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Check-out só pode ser feito após o pagamento da reserva.");
-        }
-        if (reserva.isCheckoutFeito()) {
-            throw new IllegalStateException("O check-out desta reserva já foi feito.");
-        }
-        BigDecimal saldo = reserva.saldoRestante();
-        if (saldo.signum() > 0) {
-            pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId,
-                    nomeTitular, validade, cvv, remoteIp);
-            if (reserva.getPagamentoSaldoExternoId() != null
-                    && reserva.saldoRestante().signum() > 0) {
-                // PIX real: o saldo ficou pendente — o check-out só conclui
-                // depois que o pagamento for confirmado (polling/webhook).
-                reservasRepo.save(reserva);
-                return new CheckoutResult(reserva, null, BigDecimal.ZERO, 0, true);
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            exigirCheckoutPossivel(reserva);
+            if (avaliacaoNota != null && (avaliacaoNota < 1 || avaliacaoNota > 5)) {
+                throw new IllegalArgumentException("A avaliação vai de 1 a 5.");
             }
-        }
-        // Complemento de pontos: só o que ainda não foi creditado (consumo + extensão).
-        // A base já creditada no check-in foi o valorPago da época do pagamento;
-        // o complemento é sobre (total geral − base já creditada).
-        long pontosComplemento = 0;
-        if (reserva.getContaEmail() != null) {
-            Optional<Conta> contaOpt = contasRepo.findById(reserva.getContaEmail());
-            if (contaOpt.isPresent()) {
-                Conta conta = contaOpt.get();
-                BigDecimal mult = ClubeImperial.multiplicadorEfetivo(
-                        conta.getPontosVitalicios(), conta.getDataNascimento(), hoje());
-                BigDecimal baseJaCreditada = reserva.getValorPago()
-                        .subtract(saldo.signum() > 0 ? saldo : BigDecimal.ZERO);
-                BigDecimal restante = reserva.totalGeral().subtract(baseJaCreditada);
-                pontosComplemento = ClubeImperial.pontosPorValor(restante.max(BigDecimal.ZERO), mult);
-                if (pontosComplemento > 0) {
-                    conta.setPontos(conta.getPontos() + pontosComplemento);
-                    conta.setPontosVitalicios(conta.getPontosVitalicios() + pontosComplemento);
-                    contasRepo.save(conta);
-                    reserva.setPontosCreditadosConsumo(pontosComplemento);
+            if (avaliacaoComentario != null && avaliacaoComentario.length() > 500) {
+                throw new IllegalArgumentException("Comentário da avaliação longo demais (até 500 caracteres).");
+            }
+            validarDadosCartao(nomeTitular, validade, cvv);
+            if (lateCheckout) {
+                lancarLateCheckoutSePreciso(reserva);
+            }
+            BigDecimal saldo = reserva.saldoRestante();
+            if (saldo.signum() > 0) {
+                pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId,
+                        nomeTitular, validade, cvv, remoteIp);
+                if (reserva.getPagamentoSaldoExternoId() != null
+                        && reserva.saldoRestante().signum() > 0) {
+                    // PIX real: o saldo ficou pendente — o check-out só conclui
+                    // depois que o pagamento for confirmado (polling/webhook).
+                    reservasRepo.save(reserva);
+                    return new CheckoutResult(reserva, null, BigDecimal.ZERO, 0, true);
                 }
             }
-        }
-        long concluidas = reservasRepo.countByStatus(Reserva.Status.CONCLUIDA);
-        reserva.setReciboNumero("REC-" + (concluidas + 1) + "-" + hoje().getYear());
-        reserva.setLateCheckout(lateCheckout);
-        reserva.setAvaliacaoNota(avaliacaoNota);
-        reserva.setAvaliacaoComentario(avaliacaoComentario);
-        reserva.setCheckoutFeito(true);
-        reserva.setChaveLiberada(false);
-        reserva.setStatus(Reserva.Status.CONCLUIDA);
-        reservasRepo.save(reserva);
+            // Complemento de pontos: só o que ainda não foi creditado (consumo + extensão).
+            // A base já creditada no check-in foi o valorPago da época do pagamento;
+            // o complemento é sobre (total geral − base já creditada).
+            long pontosComplemento = creditarPontosComplemento(reserva);
+            reserva.setReciboNumero(proximoRecibo());
+            reserva.setLateCheckout(lateCheckout);
+            reserva.setAvaliacaoNota(avaliacaoNota);
+            reserva.setAvaliacaoComentario(avaliacaoComentario);
+            reserva.setCheckoutFeito(true);
+            revogarChave(reserva);
+            reserva.setStatus(Reserva.Status.CONCLUIDA);
+            reservasRepo.save(reserva);
 
-        alertasRepo.save(new Alerta("camareira",
-                "O quarto " + reserva.getQuartoNumero() + " foi pago e está vazio, pode ir limpar!",
-                agora()));
-        alertasRepo.save(new Alerta("mensageiro",
-                "Check-out do quarto " + reserva.getQuartoNumero() + " — recolher as malas se o hóspede pedir.",
-                agora()));
-        alertasRepo.save(new Alerta("recepcao",
-                "Check-out digital concluído — quarto " + reserva.getQuartoNumero()
-                        + " (" + reserva.getHospedeNome() + "). Recibo " + reserva.getReciboNumero() + ".",
-                agora()));
-        // Ciclo de limpeza: o quarto entra em "Aguardando Limpeza" e só
-        // volta a "Disponível" quando a Governança marcar a limpeza feita.
-        marcarEmLimpeza(reserva);
-        if (reserva.getContaEmail() != null) {
-            notificar(reserva.getContaEmail(), "Check-out concluído",
-                    "Obrigado pela estadia! Recibo " + reserva.getReciboNumero()
-                            + (pontosComplemento > 0 ? " Você ganhou mais " + pontosComplemento + " pontos do Clube Imperial." : ""),
-                    "checkout");
+            alertasRepo.save(new Alerta("camareira",
+                    "O quarto " + reserva.getQuartoNumero() + " foi pago e está vazio, pode ir limpar!",
+                    agora()));
+            alertasRepo.save(new Alerta("mensageiro",
+                    "Check-out do quarto " + reserva.getQuartoNumero() + " — recolher as malas se o hóspede pedir.",
+                    agora()));
+            alertasRepo.save(new Alerta("recepcao",
+                    "Check-out digital concluído — quarto " + reserva.getQuartoNumero()
+                            + " (" + reserva.getHospedeNome() + "). Recibo " + reserva.getReciboNumero() + ".",
+                    agora()));
+            // Ciclo de limpeza: o quarto entra em "Aguardando Limpeza" e só
+            // volta a "Disponível" quando a Governança marcar a limpeza feita.
+            marcarEmLimpeza(reserva);
+            if (reserva.getContaEmail() != null) {
+                notificar(reserva.getContaEmail(), "Check-out concluído",
+                        "Obrigado pela estadia! Recibo " + reserva.getReciboNumero()
+                                + (pontosComplemento > 0 ? " Você ganhou mais " + pontosComplemento + " pontos do Clube Imperial." : ""),
+                        "checkout");
+            }
+            return new CheckoutResult(reserva, reserva.getReciboNumero(), saldo, pontosComplemento, false);
+    
+        } finally {
+            destravar();
         }
-        return new CheckoutResult(reserva, reserva.getReciboNumero(), saldo, pontosComplemento, false);
     }
 
     /** Check-out simples (compatibilidade): avisa a camareira. O check-out
      *  SÓ conclui com o saldo zerado (lote 2, história 1): com saldo
      *  pendente, bloqueia com o valor — quite antes ("Pagar agora"). */
     public Reserva checkout(String id) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Check-out só pode ser pago após o pagamento da reserva.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            exigirCheckoutPossivel(reserva);
+            BigDecimal saldo = reserva.saldoRestante();
+            if (saldo.signum() > 0) {
+                throw new IllegalStateException("Check-out bloqueado: saldo pendente de " + brl(saldo)
+                        + " — quite o saldo antes de concluir.");
+            }
+            creditarPontosComplemento(reserva);
+            if (reserva.getReciboNumero() == null) {
+                reserva.setReciboNumero(proximoRecibo());
+            }
+            reserva.setStatus(Reserva.Status.CONCLUIDA);
+            reserva.setCheckoutFeito(true);
+            revogarChave(reserva);
+            reservasRepo.save(reserva);
+            alertasRepo.save(new Alerta("camareira",
+                    "O quarto " + reserva.getQuartoNumero() + " foi pago e está vazio, pode ir limpar!",
+                    agora()));
+            marcarEmLimpeza(reserva);
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        BigDecimal saldo = reserva.saldoRestante();
-        if (saldo.signum() > 0) {
-            throw new IllegalStateException("Check-out bloqueado: saldo pendente de " + brl(saldo)
-                    + " — quite o saldo antes de concluir.");
-        }
-        reserva.setStatus(Reserva.Status.CONCLUIDA);
-        reserva.setCheckoutFeito(true);
-        reservasRepo.save(reserva);
-        alertasRepo.save(new Alerta("camareira",
-                "O quarto " + reserva.getQuartoNumero() + " foi pago e está vazio, pode ir limpar!",
-                agora()));
-        marcarEmLimpeza(reserva);
-        return reserva;
     }
 
     // ---- ciclo de limpeza -------------------------------------------------
@@ -2185,39 +3171,81 @@ public class HotelService {
      */
     public Map<String, Object> iniciarManutencao(int numero, String cargo, String setor,
                                                  String usuario, String motivo) {
-        if (!com.imperialpalace.auth.AuthService.podeGerenciarManutencao(cargo, setor)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Só a Governança ou a Recepção podem colocar um quarto em manutenção.");
+        travar();
+        try {
+            return iniciarManutencao(numero, cargo, setor, usuario, motivo, null);
+    
+        } finally {
+            destravar();
         }
-        Quarto q = quartosRepo.findById(numero)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
-        if (q.isEmManutencao()) {
-            throw new IllegalStateException("O quarto " + numero + " já está em manutenção.");
+    }
+
+    public Map<String, Object> iniciarManutencao(int numero, String cargo, String setor,
+                                                 String usuario, String motivo,
+                                                 LocalDate manutencaoAte) {
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.podeGerenciarManutencao(cargo, setor)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Só a Governança ou a Recepção podem colocar um quarto em manutenção.");
+            }
+            Quarto q = quartosRepo.findById(numero)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
+            if (q.isEmManutencao()) {
+                throw new IllegalStateException("O quarto " + numero + " já está em manutenção.");
+            }
+            if (quartoOcupadoHoje(numero)) {
+                throw new IllegalStateException("O quarto " + numero + " está ocupado hoje — não pode entrar em manutenção agora.");
+            }
+            if (motivo != null && motivo.length() > 500) {
+                throw new IllegalArgumentException("Motivo da manutenção longo demais (até 500 caracteres).");
+            }
+            // Previsão de liberação: padrão 7 dias. Só bloqueia check-ins até
+            // essa data — reserva depois da previsão continua vendável.
+            LocalDate ate = manutencaoAte == null ? hoje().plusDays(7) : manutencaoAte;
+            if (ate.isBefore(hoje()) || ate.isAfter(hoje().plusDays(365))) {
+                throw new IllegalArgumentException("A previsão de liberação vai de hoje até 1 ano.");
+            }
+            q.setEmManutencao(true);
+            q.setManutencaoMotivo(motivo == null ? "" : motivo.trim());
+            q.setManutencaoDesde(agora());
+            q.setManutencaoPor(cargo + " (" + usuario + ")");
+            q.setManutencaoAte(ate);
+            q.setManutencaoEncerradaEm(null);
+            quartosRepo.save(q);
+            long futurasAfetadas = reservasRepo
+                    .findByQuartoNumeroAndStatusInAndCheckoutAfterOrderByCheckinAsc(
+                            numero, STATUS_BLOQUEANTES, hoje()).stream()
+                    .filter(r -> !r.getCheckin().isAfter(ate)).count();
+            if (futurasAfetadas > 0) {
+                alertasRepo.save(new Alerta("recepcao",
+                        "Atenção: o quarto " + numero + " entrou em manutenção até " + ate
+                                + " e tem " + futurasAfetadas
+                                + " reserva(s) futura(s) nesse período — realocar os hóspedes.",
+                        agora()));
+            }
+            alertasRepo.save(new Alerta("governanca",
+                    "Quarto " + numero + " em manutenção"
+                            + (q.getManutencaoMotivo().isBlank() ? "." : " — " + q.getManutencaoMotivo() + ".")
+                            + " Não aparece como disponível até o fim da manutenção.",
+                    agora()));
+            registrarAuditoria(usuario, cargo, "MANUTENCAO_INICIO", "quarto:" + numero,
+                    "Disponível", "Em Manutenção",
+                    "Quarto " + numero + " em manutenção"
+                            + (q.getManutencaoMotivo().isBlank() ? "." : " — " + q.getManutencaoMotivo() + "."));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("quarto", numero);
+            out.put("emManutencao", true);
+            out.put("manutencaoMotivo", q.getManutencaoMotivo());
+            out.put("manutencaoDesde", q.getManutencaoDesde().toString());
+            out.put("manutencaoPor", q.getManutencaoPor());
+            out.put("manutencaoAte", q.getManutencaoAte().toString());
+            out.put("reservasFuturasAfetadas", futurasAfetadas);
+            return out;
+    
+        } finally {
+            destravar();
         }
-        if (quartoOcupadoHoje(numero)) {
-            throw new IllegalStateException("O quarto " + numero + " está ocupado hoje — não pode entrar em manutenção agora.");
-        }
-        q.setEmManutencao(true);
-        q.setManutencaoMotivo(motivo == null ? "" : motivo.trim());
-        q.setManutencaoDesde(agora());
-        q.setManutencaoPor(cargo + " (" + usuario + ")");
-        quartosRepo.save(q);
-        alertasRepo.save(new Alerta("governanca",
-                "Quarto " + numero + " em manutenção"
-                        + (q.getManutencaoMotivo().isBlank() ? "." : " — " + q.getManutencaoMotivo() + ".")
-                        + " Não aparece como disponível até o fim da manutenção.",
-                agora()));
-        registrarAuditoria(usuario, cargo, "MANUTENCAO_INICIO", "quarto:" + numero,
-                "Disponível", "Em Manutenção",
-                "Quarto " + numero + " em manutenção"
-                        + (q.getManutencaoMotivo().isBlank() ? "." : " — " + q.getManutencaoMotivo() + "."));
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("quarto", numero);
-        out.put("emManutencao", true);
-        out.put("manutencaoMotivo", q.getManutencaoMotivo());
-        out.put("manutencaoDesde", q.getManutencaoDesde().toString());
-        out.put("manutencaoPor", q.getManutencaoPor());
-        return out;
     }
 
     /**
@@ -2226,37 +3254,42 @@ public class HotelService {
      * "Aguardando Limpeza" e só a Governança libera com "Limpeza concluída".
      */
     public Map<String, Object> encerrarManutencao(int numero, String cargo, String setor, String usuario) {
-        if (!com.imperialpalace.auth.AuthService.podeGerenciarManutencao(cargo, setor)) {
-            throw new com.imperialpalace.web.AcessoNegadoException(
-                    "Só a Governança ou a Recepção podem encerrar a manutenção de um quarto.");
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.podeGerenciarManutencao(cargo, setor)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Só a Governança ou a Recepção podem encerrar a manutenção de um quarto.");
+            }
+            Quarto q = quartosRepo.findById(numero)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
+            if (!q.isEmManutencao()) {
+                throw new IllegalStateException("O quarto " + numero + " não está em manutenção.");
+            }
+            q.setEmManutencao(false);
+            // Histórico preservado: motivo/desde/por ficam; só marca o fim.
+            q.setManutencaoEncerradaEm(agora());
+            q.setEmLimpeza(true);
+            q.setLimpezaDesde(agora());
+            q.setLimpezaReservaId(null);
+            q.setLimpezaMarcadaPor(null);
+            q.setLimpezaConcluidaEm(null);
+            quartosRepo.save(q);
+            alertasRepo.save(new Alerta("governanca",
+                    "Manutenção do quarto " + numero + " encerrada por " + cargo + " (" + usuario + ")"
+                            + " — quarto aguardando limpeza antes de voltar à venda.",
+                    agora()));
+            registrarAuditoria(usuario, cargo, "MANUTENCAO_FIM", "quarto:" + numero,
+                    "Em Manutenção", "Aguardando Limpeza",
+                    "Manutenção do quarto " + numero + " encerrada; quarto em conferência/limpeza.");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("quarto", numero);
+            out.put("emManutencao", false);
+            out.put("emLimpeza", true);
+            return out;
+    
+        } finally {
+            destravar();
         }
-        Quarto q = quartosRepo.findById(numero)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + numero + " não existe."));
-        if (!q.isEmManutencao()) {
-            throw new IllegalStateException("O quarto " + numero + " não está em manutenção.");
-        }
-        q.setEmManutencao(false);
-        q.setManutencaoMotivo(null);
-        q.setManutencaoDesde(null);
-        q.setManutencaoPor(null);
-        q.setEmLimpeza(true);
-        q.setLimpezaDesde(agora());
-        q.setLimpezaReservaId(null);
-        q.setLimpezaMarcadaPor(null);
-        q.setLimpezaConcluidaEm(null);
-        quartosRepo.save(q);
-        alertasRepo.save(new Alerta("governanca",
-                "Manutenção do quarto " + numero + " encerrada por " + cargo + " (" + usuario + ")"
-                        + " — quarto aguardando limpeza antes de voltar à venda.",
-                agora()));
-        registrarAuditoria(usuario, cargo, "MANUTENCAO_FIM", "quarto:" + numero,
-                "Em Manutenção", "Aguardando Limpeza",
-                "Manutenção do quarto " + numero + " encerrada; quarto em conferência/limpeza.");
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("quarto", numero);
-        out.put("emManutencao", false);
-        out.put("emLimpeza", true);
-        return out;
     }
 
     /** Quartos em manutenção, com motivo, desde quando e quem bloqueou. */
@@ -2272,6 +3305,7 @@ public class HotelService {
                     linha.put("motivo", q.getManutencaoMotivo() == null ? "" : q.getManutencaoMotivo());
                     linha.put("desde", q.getManutencaoDesde() == null ? "" : q.getManutencaoDesde().toString());
                     linha.put("por", q.getManutencaoPor() == null ? "" : q.getManutencaoPor());
+                    linha.put("ate", q.getManutencaoAte() == null ? "" : q.getManutencaoAte().toString());
                     return linha;
                 }).toList();
     }
@@ -2295,6 +3329,10 @@ public class HotelService {
     public BigDecimal pagarSaldoRestante(Reserva reserva, String meioPagamento,
                                          String numeroCartao, Long cartaoSalvoId,
                                          String nomeTitular, String validade, String cvv, String remoteIp) {
+        if (reserva.getStatus() != Reserva.Status.PAGA) {
+            throw new IllegalStateException("Só é possível quitar o saldo de uma reserva paga e ativa.");
+        }
+        validarDadosCartao(nomeTitular, validade, cvv);
         BigDecimal saldo = reserva.saldoRestante();
         if (saldo.signum() <= 0) {
             throw new IllegalStateException("Não há saldo pendente nesta reserva.");
@@ -2330,18 +3368,9 @@ public class HotelService {
             String digitos;
             PaymentProvider.PaymentResult resultado;
             if (cartaoSalvoId != null) {
-                CartaoSalvo cartao = cartoesRepo.findById(cartaoSalvoId)
-                        .orElseThrow(() -> new IllegalArgumentException("Cartão salvo não encontrado."));
-                if (cartao.getTokenAsaas() != null && !cartao.getTokenAsaas().isBlank()) {
-                    resultado = pagamento.cobrarCartaoToken(reserva.getId(), saldo, cartao.getTokenAsaas(),
-                            pagadorDe(reserva, remoteIp), 1);
-                } else {
-                    if ("ASAAS".equals(pagamento.nome())) {
-                        throw new IllegalStateException(
-                                "Este cartão salvo não tem token Asaas — digite o número do cartão para pagar.");
-                    }
-                    resultado = pagamento.cobrarCartao(reserva.getId(), saldo, cartao.getUltimos4(), 1);
-                }
+                // Cartão salvo só do dono da reserva (anti-IDOR no saldo).
+                CartaoSalvo cartao = cartaoDoDono(reserva, cartaoSalvoId);
+                resultado = cobrarCartaoSalvo(reserva.getId(), saldo, cartao, reserva, 1);
                 digitos = cartao.getUltimos4();
             } else {
                 digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
@@ -2362,25 +3391,40 @@ public class HotelService {
             reserva.setPagoCom((reserva.getPagoCom() == null ? "" : reserva.getPagoCom() + " + ")
                     + "Cartão •••• " + digitos);
         }
-        reserva.setValorPago(reserva.getValorPago().add(saldo));
+        reserva.setValorPago((reserva.getValorPago() == null ? BigDecimal.ZERO
+                : reserva.getValorPago()).add(saldo));
+        registrarAuditoria(reserva.getContaEmail(), "Hóspede", "PAGAMENTO_SALDO",
+                "reserva:" + reserva.getId(), "", brl(saldo), "Saldo quitado.");
         return saldo;
     }
 
     /** Quita o saldo restante de uma reserva PAGA (check-in: "pagar o saldo agora"). */
     public Reserva quitarSaldo(String id, String meioPagamento, String numeroCartao, Long cartaoSalvoId) {
-        return quitarSaldo(id, meioPagamento, numeroCartao, cartaoSalvoId, null, null, null, null);
+        travar();
+        try {
+            return quitarSaldo(id, meioPagamento, numeroCartao, cartaoSalvoId, null, null, null, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /** Quita o saldo restante, com os dados completos do cartão (Asaas tokeniza no servidor). */
     public Reserva quitarSaldo(String id, String meioPagamento, String numeroCartao, Long cartaoSalvoId,
                               String nomeTitular, String validade, String cvv, String remoteIp) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Só é possível quitar o saldo depois do pagamento da reserva.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Só é possível quitar o saldo de uma reserva paga e ativa.");
+            }
+            pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId,
+                    nomeTitular, validade, cvv, remoteIp);
+            return reservasRepo.save(reserva);
+    
+        } finally {
+            destravar();
         }
-        pagarSaldoRestante(reserva, meioPagamento, numeroCartao, cartaoSalvoId,
-                nomeTitular, validade, cvv, remoteIp);
-        return reservasRepo.save(reserva);
     }
 
     // ---- chegadas e saídas de hoje (recepção) ----------------------------
@@ -2412,21 +3456,51 @@ public class HotelService {
         linha.put("checkinFeito", r.isCheckinFeito());
         linha.put("checkinRecepcaoFeito", r.isCheckinRecepcaoFeito());
         linha.put("checkoutFeito", r.isCheckoutFeito());
-        linha.put("documento", r.getDocumento() == null ? "" : r.getDocumento());
-        linha.put("telefone", r.getTelefone() == null ? "" : r.getTelefone());
+        linha.put("documento", mascararDocumento(r.getDocumento()));
+        linha.put("telefone", mascararTelefone(r.getTelefone()));
         linha.put("horaChegada", r.getHoraChegadaPrevista() == null ? "" : r.getHoraChegadaPrevista());
         return linha;
+    }
+
+    public static String mascararDocumento(String documento) {
+        if (documento == null || documento.isBlank()) return "";
+        String d = documento.replaceAll("[^0-9A-Za-z]", "");
+        if (d.length() <= 4) return "••••";
+        return "•••" + d.substring(d.length() - 4);
+    }
+
+    public static String mascararTelefone(String telefone) {
+        if (telefone == null || telefone.isBlank()) return "";
+        String d = telefone.replaceAll("\\D", "");
+        if (d.length() <= 4) return "••••";
+        return "•••" + d.substring(d.length() - 4);
     }
 
     // ---- extrato ao vivo / ficar mais dias -------------------------------
 
     public Reserva lancarConsumo(String reservaId, String descricao, BigDecimal valor) {
-        Reserva reserva = buscarReservaOuErro(reservaId);
-        if (descricao == null || descricao.isBlank() || valor == null || valor.signum() <= 0) {
-            throw new IllegalArgumentException("Informe descrição e valor maior que zero.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(reservaId);
+            validarConsumo(reserva, descricao, valor);
+            reserva.addConsumo(new Consumo(descricao.trim(), valor, agora()));
+            return reservasRepo.save(reserva);
+    
+        } finally {
+            destravar();
         }
-        reserva.addConsumo(new Consumo(descricao.trim(), valor, agora()));
-        return reservasRepo.save(reserva);
+    }
+
+    private void validarConsumo(Reserva reserva, String descricao, BigDecimal valor) {
+        if (reserva.getStatus() != Reserva.Status.PAGA) {
+            throw new IllegalStateException("Só é possível lançar consumo numa reserva paga e ativa.");
+        }
+        if (descricao == null || descricao.isBlank() || descricao.trim().length() > 200
+                || valor == null || valor.signum() <= 0
+                || valor.compareTo(new BigDecimal("50000")) > 0) {
+            throw new IllegalArgumentException(
+                    "Informe descrição (até 200 caracteres) e valor entre R$ 0,01 e R$ 50.000.");
+        }
     }
 
     /**
@@ -2440,22 +3514,29 @@ public class HotelService {
      */
     public Reserva lancarConsumo(String reservaId, String descricao, BigDecimal valor,
                                  String setor, String cargo, String setorChamador, String usuario) {
-        if (!com.imperialpalace.auth.AuthService.podeLancarConsumo(cargo, setorChamador)) {
-            throw new AcessoNegadoException("Só a Recepção, o Spa e o Concierge lançam consumos no fólio.");
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.podeLancarConsumo(cargo, setorChamador)) {
+                throw new AcessoNegadoException("Só a Recepção, o Spa e o Concierge lançam consumos no fólio.");
+            }
+            Reserva reserva = buscarReservaOuErro(reservaId);
+            if (!reserva.isHospedada()) {
+                throw new IllegalStateException("Só é possível lançar consumo numa reserva hospedada (check-in feito).");
+            }
+            validarConsumo(reserva, descricao, valor);
+            String setorNormalizado = normalizarSetorConsumo(setor, cargo, setorChamador);
+            Consumo consumo = new Consumo(descricao.trim(), valor, agora());
+            consumo.setSetor(setorNormalizado);
+            consumo.setResponsavel(usuario == null ? cargo : cargo + " (" + usuario + ")");
+            reserva.addConsumo(consumo);
+            Reserva salva = reservasRepo.save(reserva);
+            registrarAuditoria(usuario, cargo, "CONSUMO_LANCADO", "reserva:" + reservaId,
+                    "", brl(valor), "Consumo lançado: " + descricao.trim() + " (" + setorNormalizado + ").");
+            return salva;
+    
+        } finally {
+            destravar();
         }
-        Reserva reserva = buscarReservaOuErro(reservaId);
-        if (!reserva.isHospedada()) {
-            throw new IllegalStateException("Só é possível lançar consumo numa reserva hospedada (check-in feito).");
-        }
-        if (descricao == null || descricao.isBlank() || valor == null || valor.signum() <= 0) {
-            throw new IllegalArgumentException("Informe descrição e valor maior que zero.");
-        }
-        String setorNormalizado = normalizarSetorConsumo(setor, cargo, setorChamador);
-        Consumo consumo = new Consumo(descricao.trim(), valor, agora());
-        consumo.setSetor(setorNormalizado);
-        consumo.setResponsavel(usuario == null ? cargo : cargo + " (" + usuario + ")");
-        reserva.addConsumo(consumo);
-        return reservasRepo.save(reserva);
     }
 
     /** Setor do lançamento: o da própria equipe; Gerente Geral e
@@ -2497,20 +3578,30 @@ public class HotelService {
 
     /** Pedido no quarto / frigobar: item da lista, com preço por unidade e quantidade. */
     public Reserva pedirNoQuarto(String reservaId, String item, int quantidade) {
-        Reserva reserva = buscarReservaOuErro(reservaId);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Faça o pagamento da reserva antes de pedir no quarto.");
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(reservaId);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Faça o pagamento da reserva antes de pedir no quarto.");
+            }
+            BigDecimal preco = FRIGOBAR.get(item);
+            if (preco == null) {
+                throw new IllegalArgumentException("Item indisponível: " + item
+                        + ". Itens: " + String.join(", ", FRIGOBAR.keySet()));
+            }
+            if (quantidade < 1 || quantidade > 20) {
+                throw new IllegalArgumentException("Quantidade de 1 a 20.");
+            }
+            reserva.addConsumo(new Consumo(item, preco, quantidade, agora()));
+            Reserva salva = reservasRepo.save(reserva);
+            registrarAuditoria(reserva.getContaEmail(), "Hóspede", "PEDIDO_QUARTO",
+                    "reserva:" + reservaId, "", brl(preco.multiply(BigDecimal.valueOf(quantidade))),
+                    "Pedido no quarto: " + quantidade + "× " + item + ".");
+            return salva;
+    
+        } finally {
+            destravar();
         }
-        BigDecimal preco = FRIGOBAR.get(item);
-        if (preco == null) {
-            throw new IllegalArgumentException("Item indisponível: " + item
-                    + ". Itens: " + String.join(", ", FRIGOBAR.keySet()));
-        }
-        if (quantidade < 1 || quantidade > 20) {
-            throw new IllegalArgumentException("Quantidade de 1 a 20.");
-        }
-        reserva.addConsumo(new Consumo(item, preco, quantidade, agora()));
-        return reservasRepo.save(reserva);
     }
 
     /**
@@ -2518,24 +3609,61 @@ public class HotelService {
      * Igual ao comportamento do site ao vivo: só depois do pagamento.
      */
     public Reserva removerConsumo(String reservaId, String item) {
-        Reserva reserva = buscarReservaOuErro(reservaId);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Faça o pagamento da reserva antes de ajustar o extrato.");
+        travar();
+        try {
+            return removerConsumo(reservaId, item, null, null, false);
+    
+        } finally {
+            destravar();
         }
-        Consumo linha = reserva.getConsumos().stream()
-                .filter(c -> c.getDescricao().equals(item))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Item não encontrado no extrato."));
-        linha.setQuantidade(linha.getQuantidade() - 1);
-        if (linha.getQuantidade() <= 0) {
-            reserva.getConsumos().remove(linha);
+    }
+
+    /**
+     * Remover consumo com RBAC: hóspede (equipe=false) só remove itens do
+     * frigobar/pedido dele; consumo lançado pela equipe só Recepção/Direção
+     * remove (equipe=true exige podeRemoverConsumoEquipe no controller).
+     */
+    public Reserva removerConsumo(String reservaId, String item, String usuario,
+                                  String cargo, boolean equipe) {
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(reservaId);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Faça o pagamento da reserva antes de ajustar o extrato.");
+            }
+            Consumo linha = reserva.getConsumos().stream()
+                    .filter(c -> c.getDescricao().equals(item))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Item não encontrado no extrato."));
+            if (!equipe && linha.getSetor() != null && !linha.getSetor().isBlank()) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Este consumo foi lançado pela equipe (" + linha.getSetor()
+                                + ") — para remover, fale com a Recepção.");
+            }
+            linha.setQuantidade(linha.getQuantidade() - 1);
+            if (linha.getQuantidade() <= 0) {
+                reserva.getConsumos().remove(linha);
+            }
+            Reserva salva = reservasRepo.save(reserva);
+            registrarAuditoria(usuario != null ? usuario : reserva.getContaEmail(),
+                    cargo != null ? cargo : "Hóspede", "CONSUMO_REMOVIDO",
+                    "reserva:" + reservaId, item, "", "Uma unidade removida do extrato.");
+            return salva;
+    
+        } finally {
+            destravar();
         }
-        return reservasRepo.save(reserva);
     }
 
     /** Lista de usuários para os filtros do painel administrativo (só liderança). */
     public List<Map<String, Object>> listarUsuarios() {
-        return contasRepo.findAll().stream().map(c -> {
+        return listarUsuarios(0, 100);
+    }
+
+    public List<Map<String, Object>> listarUsuarios(int pagina, int tamanho) {
+        int tam = Math.max(1, Math.min(100, tamanho));
+        return contasRepo.findAllByOrderByEmailAsc(PageRequest.of(Math.max(0, pagina), tam))
+                .stream().map(c -> {
             Map<String, Object> linha = new LinkedHashMap<>();
             linha.put("usuario", c.getEmail());
             linha.put("nome", c.getNome());
@@ -2544,7 +3672,6 @@ public class HotelService {
             linha.put("tipo", "GUEST".equals(c.getTipo()) ? "Hóspede" : "Equipe");
             linha.put("plano", c.getPlano());
             linha.put("pontos", c.getPontos());
-            linha.put("dataNascimento", c.getDataNascimento() == null ? "" : c.getDataNascimento().toString());
             return linha;
         }).toList();
     }
@@ -2559,64 +3686,91 @@ public class HotelService {
      * Para aceitar a troca, chame novamente com aceitarTrocaPara=<sugerido>.
      */
     public ExtensaoResult ficarMaisDias(String id, int diasAdicionais, Integer aceitarTrocaPara) {
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Só é possível ficar mais dias após o pagamento da reserva.");
-        }
-        if (diasAdicionais < 1) {
-            throw new IllegalArgumentException("Informe pelo menos 1 dia a mais.");
-        }
-        LocalDate novoCheckout = reserva.getCheckout().plusDays(diasAdicionais);
-        LocalDate checkoutAntigo = reserva.getCheckout();
-        int quartoAlvo = aceitarTrocaPara != null ? aceitarTrocaPara : reserva.getQuartoNumero();
-        if (quartoOcupado(quartoAlvo, reserva.getCheckout(), novoCheckout, reserva.getId())) {
-            if (aceitarTrocaPara == null) {
-                int sugerido = quarto(reserva.getQuartoNumero())
-                        .map(q -> sugerirAlternativo(q, reserva.getCheckout(), novoCheckout))
-                        .orElse(-1);
-                String mensagem = sugerido > 0
-                        ? "O " + reserva.getQuartoNumero() + " está ocupado amanhã. Quer mudar para o " + sugerido + "?"
-                        : "O " + reserva.getQuartoNumero() + " está ocupado amanhã e não há outro quarto livre nesse período. Fale com a recepção.";
-                return new ExtensaoResult(true, mensagem, sugerido > 0 ? sugerido : null, reserva);
+        travar();
+        try {
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Só é possível ficar mais dias numa reserva paga e ativa.");
             }
-            throw new IllegalStateException("O quarto " + aceitarTrocaPara + " também está ocupado nesse período.");
-        }
-        if (aceitarTrocaPara != null && aceitarTrocaPara != reserva.getQuartoNumero()) {
-            int antigo = reserva.getQuartoNumero();
-            reserva.setQuartoNumero(aceitarTrocaPara);
-            reserva.setCheckout(novoCheckout);
-            alertasRepo.save(new Alerta("mensageiro",
-                    "Vá ao quarto " + antigo + " às 11h ajudar o cliente a levar as malas para o quarto " + aceitarTrocaPara + ".",
-                    agora()));
-        } else {
-            reserva.setCheckout(novoCheckout);
-        }
-        // As noites novas entram com o preço delas (fim de semana/
-        // temporada); as noites antigas mantêm o preço travado. Se houve
-        // troca de quarto, as noites novas são no quarto novo.
-        Quarto quartoExtensao = quarto(quartoAlvo)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoAlvo + " não existe."));
-        List<PrecoNoite> precos = reserva.getPrecosNoite() == null
-                ? new ArrayList<>() : new ArrayList<>(reserva.getPrecosNoite());
-        if (precos.isEmpty()) {
-            // Reserva antiga, sem detalhamento: reconstrói a estadia toda.
-            precos = calcularPrecosNoite(quartoExtensao, reserva.getCheckin(), novoCheckout);
-        } else {
-            for (LocalDate d = checkoutAntigo; d.isBefore(novoCheckout); d = d.plusDays(1)) {
-                precos.add(new PrecoNoite(d, precoPorNoite(quartoExtensao, d)));
+            if (diasAdicionais < 1 || diasAdicionais > 30) {
+                throw new IllegalArgumentException("A extensão vai de 1 a 30 dias por vez.");
             }
+            if (ChronoUnit.DAYS.between(reserva.getCheckin(),
+                    reserva.getCheckout().plusDays(diasAdicionais)) > MAX_NOITES) {
+                throw new IllegalArgumentException("A estadia total é de no máximo "
+                        + MAX_NOITES + " noites.");
+            }
+            if (aceitarTrocaPara != null) {
+                Quarto alvo = quarto(aceitarTrocaPara)
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "Quarto " + aceitarTrocaPara + " não existe."));
+                if (reserva.getHospedes() > alvo.getCapacidade()) {
+                    throw new IllegalArgumentException("O quarto " + aceitarTrocaPara
+                            + " é para até " + alvo.getCapacidade() + " hóspedes.");
+                }
+            }
+            LocalDate novoCheckout = reserva.getCheckout().plusDays(diasAdicionais);
+            LocalDate checkoutAntigo = reserva.getCheckout();
+            int quartoAlvo = aceitarTrocaPara != null ? aceitarTrocaPara : reserva.getQuartoNumero();
+            if (quartoOcupado(quartoAlvo, reserva.getCheckout(), novoCheckout, reserva.getId())) {
+                if (aceitarTrocaPara == null) {
+                    int sugerido = quarto(reserva.getQuartoNumero())
+                            .map(q -> sugerirAlternativo(q, reserva.getCheckout(), novoCheckout))
+                            .orElse(-1);
+                    String mensagem = sugerido > 0
+                            ? "O " + reserva.getQuartoNumero() + " está ocupado amanhã. Quer mudar para o " + sugerido + "?"
+                            : "O " + reserva.getQuartoNumero() + " está ocupado amanhã e não há outro quarto livre nesse período. Fale com a recepção.";
+                    return new ExtensaoResult(true, mensagem, sugerido > 0 ? sugerido : null, reserva);
+                }
+                throw new IllegalStateException("O quarto " + aceitarTrocaPara + " também está ocupado nesse período.");
+            }
+            if (aceitarTrocaPara != null && aceitarTrocaPara != reserva.getQuartoNumero()) {
+                int antigo = reserva.getQuartoNumero();
+                reserva.setQuartoNumero(aceitarTrocaPara);
+                reserva.setChaveDigital("IP-" + aceitarTrocaPara + "-"
+                        + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase());
+                reserva.setChaveLiberada(false);
+                reserva.setCheckout(novoCheckout);
+                alertasRepo.save(new Alerta("mensageiro",
+                        "Vá ao quarto " + antigo + " às 11h ajudar o cliente a levar as malas para o quarto " + aceitarTrocaPara + ".",
+                        agora()));
+            } else {
+                reserva.setCheckout(novoCheckout);
+            }
+            // As noites novas entram com o preço delas (fim de semana/
+            // temporada); as noites antigas mantêm o preço travado. Se houve
+            // troca de quarto, as noites novas são no quarto novo.
+            Quarto quartoExtensao = quarto(quartoAlvo)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoAlvo + " não existe."));
+            List<PrecoNoite> precos = reserva.getPrecosNoite() == null
+                    ? new ArrayList<>() : new ArrayList<>(reserva.getPrecosNoite());
+            if (precos.isEmpty()) {
+                // Reserva antiga, sem detalhamento: reconstrói a estadia toda.
+                precos = calcularPrecosNoite(quartoExtensao, reserva.getCheckin(), novoCheckout);
+            } else {
+                for (LocalDate d = checkoutAntigo; d.isBefore(novoCheckout); d = d.plusDays(1)) {
+                    precos.add(new PrecoNoite(d, precoPorNoite(quartoExtensao, d)));
+                }
+            }
+            reserva.setPrecosNoite(precos);
+            // O desconto do plano acompanha as diárias novas (sem plano = sem desconto).
+            Plano plano = Plano.de(reserva.getPlano());
+            reserva.setDescontoPlano(plano == null ? BigDecimal.ZERO
+                    : reserva.totalDiarias().multiply(plano.getDesconto())
+                            .setScale(2, RoundingMode.HALF_UP));
+            recalcularDescontoCupom(reserva);
+            reserva.setChaveExpiraEm(novoCheckout.atTime(14, 0).atZone(ZONA).toInstant());
+            reservasRepo.save(reserva);
+            registrarAuditoria(reserva.getContaEmail(), "Hóspede", "FICAR_MAIS_DIAS",
+                    "reserva:" + reserva.getId(), checkoutAntigo.toString(), novoCheckout.toString(),
+                    "Estadia estendida em " + diasAdicionais + " dia(s).");
+            return new ExtensaoResult(false,
+                    "Estadia estendida até " + novoCheckout + ". A diferença entra no extrato e é paga no check-out.",
+                    null, reserva);
+    
+        } finally {
+            destravar();
         }
-        reserva.setPrecosNoite(precos);
-        // O desconto do plano acompanha as diárias novas (sem plano = sem desconto).
-        Plano plano = Plano.de(reserva.getPlano());
-        reserva.setDescontoPlano(plano == null ? BigDecimal.ZERO
-                : reserva.totalDiarias().multiply(plano.getDesconto())
-                        .setScale(2, RoundingMode.HALF_UP));
-        recalcularDescontoCupom(reserva);
-        reservasRepo.save(reserva);
-        return new ExtensaoResult(false,
-                "Estadia estendida até " + novoCheckout + ". A diferença entra no extrato e é paga no check-out.",
-                null, reserva);
     }
 
     // ---- precificação dinâmica e cupons (lote 2, história 3) --------
@@ -2677,9 +3831,7 @@ public class HotelService {
     public List<Map<String, Object>> precosNoite(int quartoNumero, LocalDate checkin, LocalDate checkout) {
         Quarto quarto = quarto(quartoNumero)
                 .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoNumero + " não existe."));
-        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
-            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
-        }
+        validarPeriodo(checkin, checkout, false);
         List<Map<String, Object>> noites = new ArrayList<>();
         for (LocalDate d = checkin; d.isBefore(checkout); d = d.plusDays(1)) {
             Map<String, Object> linha = new LinkedHashMap<>();
@@ -2723,6 +3875,9 @@ public class HotelService {
                 || multiplicador.compareTo(new BigDecimal("3")) > 0) {
             throw new IllegalArgumentException("O multiplicador de fim de semana precisa estar entre 1,0 e 3,0.");
         }
+        if (temporadas != null && temporadas.size() > 20) {
+            throw new IllegalArgumentException("No máximo 20 temporadas.");
+        }
         List<Temporada> novas = new ArrayList<>();
         if (temporadas != null) {
             for (Temporada t : temporadas) {
@@ -2739,6 +3894,9 @@ public class HotelService {
                             + "\": o multiplicador precisa estar entre 1,0 e 3,0.");
                 }
                 Temporada nova = new Temporada();
+                if (t.getNome().trim().length() > 80) {
+                    throw new IllegalArgumentException("Nome da temporada longo demais.");
+                }
                 nova.setNome(t.getNome().trim());
                 nova.setInicio(t.getInicio());
                 nova.setFim(t.getFim());
@@ -2916,9 +4074,7 @@ public class HotelService {
                                                   LocalDate checkin, LocalDate checkout, String planoNome) {
         Quarto quarto = quarto(quartoNumero)
                 .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoNumero + " não existe."));
-        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
-            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
-        }
+        validarPeriodo(checkin, checkout, true);
         BigDecimal totalDiarias = calcularPrecosNoite(quarto, checkin, checkout).stream()
                 .map(PrecoNoite::getValor).reduce(BigDecimal.ZERO, BigDecimal::add);
         Plano plano = Plano.de(planoNome);
@@ -2936,12 +4092,17 @@ public class HotelService {
             reserva.setDescontoCupom(BigDecimal.ZERO);
             return;
         }
-        cuponsRepo.findByCodigoIgnoreCase(reserva.getCupomCodigo()).ifPresent(c -> {
-            BigDecimal base = reserva.totalDiarias()
-                    .subtract(reserva.getDescontoPlano() == null ? BigDecimal.ZERO : reserva.getDescontoPlano())
-                    .max(BigDecimal.ZERO);
-            reserva.setDescontoCupom(descontoDoCupom(c, base));
-        });
+        BigDecimal base = reserva.totalDiarias()
+                .subtract(reserva.getDescontoPlano() == null ? BigDecimal.ZERO : reserva.getDescontoPlano())
+                .max(BigDecimal.ZERO);
+        ValidacaoCupom v = validarCupom(reserva.getCupomCodigo(), base);
+        if (!v.valido()) {
+            // Cupom venceu/estourou: sai da reserva na alteração.
+            reserva.setDescontoCupom(BigDecimal.ZERO);
+            reserva.setCupomCodigo(null);
+            return;
+        }
+        reserva.setDescontoCupom(v.desconto());
     }
 
     /** Contabiliza o uso do cupom UMA vez, no pagamento da reserva. */
@@ -2975,131 +4136,144 @@ public class HotelService {
      */
     public Reserva realocarReserva(String id, int novoQuartoNumero, boolean isentarDiferenca,
                                    String motivo, String cargo, String setor, String usuario) {
-        if (!com.imperialpalace.auth.AuthService.podeRealocar(cargo, setor)) {
-            throw new AcessoNegadoException("Só a Recepção e o Gerente Geral podem realocar hóspedes.");
-        }
-        if (isentarDiferenca && !com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
-            throw new AcessoNegadoException("Só o Gerente Geral pode isentar a diferença da realocação.");
-        }
-        Reserva reserva = buscarReservaOuErro(id);
-        if (!reserva.isPago()) {
-            throw new IllegalStateException("Só é possível realocar uma reserva confirmada (paga).");
-        }
-        if (reserva.isCheckoutFeito()) {
-            throw new IllegalStateException("Esta estadia já foi concluída — não é possível realocar.");
-        }
-        int antigoNumero = reserva.getQuartoNumero();
-        if (novoQuartoNumero == antigoNumero) {
-            throw new IllegalArgumentException("O hóspede já está no quarto " + novoQuartoNumero + ".");
-        }
-        Quarto novo = quarto(novoQuartoNumero)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + novoQuartoNumero + " não existe."));
-        Quarto antigo = quarto(antigoNumero)
-                .orElseThrow(() -> new IllegalArgumentException("Quarto " + antigoNumero + " não existe."));
-        if (novo.isEmManutencao()) {
-            throw new IllegalStateException("O quarto " + novoQuartoNumero + " está em manutenção.");
-        }
-        if (novo.isEmLimpeza()) {
-            throw new IllegalStateException("O quarto " + novoQuartoNumero + " está aguardando limpeza.");
-        }
-        if (novo.getCapacidade() < reserva.getHospedes()) {
-            throw new IllegalArgumentException("O quarto " + novoQuartoNumero + " é para até "
-                    + novo.getCapacidade() + " hóspedes — a reserva tem " + reserva.getHospedes() + ".");
-        }
-        if (quartoOcupado(novoQuartoNumero, reserva.getCheckin(), reserva.getCheckout(), reserva.getId())) {
-            throw new IllegalStateException("O quarto " + novoQuartoNumero + " está ocupado nesse período.");
-        }
-        // Noites restantes: de hoje (ou do check-in, se a chegada é futura) até o check-out.
-        LocalDate inicioRestante = hoje().isAfter(reserva.getCheckin()) ? hoje() : reserva.getCheckin();
-        BigDecimal deltaDiarias = BigDecimal.ZERO;
-        for (LocalDate d = inicioRestante; d.isBefore(reserva.getCheckout()); d = d.plusDays(1)) {
-            deltaDiarias = deltaDiarias.add(
-                    precoPorNoite(novo, d).subtract(precoPorNoite(antigo, d)));
-        }
-        deltaDiarias = deltaDiarias.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal totalAntigo = reserva.totalAPagar();
-        BigDecimal diferencaAplicada = BigDecimal.ZERO;
-        if (!isentarDiferenca) {
-            // As noites restantes passam a valer o preço do quarto novo
-            // (o total das diárias, o desconto do plano e o cupom são
-            // recalculados — mesmo padrão da troca de datas, para o saldo
-            // continuar certo). A diferença a pagar é o aumento do total
-            // (diárias + taxa de 10% sobre elas).
-            List<PrecoNoite> precos = reserva.getPrecosNoite() == null
-                    ? new ArrayList<>() : new ArrayList<>(reserva.getPrecosNoite());
-            if (precos.isEmpty()) {
-                // Reserva antiga, sem detalhamento: reconstrói a estadia.
-                precos = calcularPrecosNoite(antigo, reserva.getCheckin(), reserva.getCheckout());
+        travar();
+        try {
+            if (!com.imperialpalace.auth.AuthService.podeRealocar(cargo, setor)) {
+                throw new AcessoNegadoException("Só a Recepção e o Gerente Geral podem realocar hóspedes.");
             }
-            List<PrecoNoite> atualizados = new ArrayList<>();
-            for (PrecoNoite p : precos) {
-                if (!p.getData().isBefore(inicioRestante)) {
-                    atualizados.add(new PrecoNoite(p.getData(), precoPorNoite(novo, p.getData())));
-                } else {
-                    atualizados.add(p);
+            if (isentarDiferenca && !com.imperialpalace.auth.AuthService.ehGerenteGeral(cargo)) {
+                throw new AcessoNegadoException("Só o Gerente Geral pode isentar a diferença da realocação.");
+            }
+            if (motivo != null && motivo.length() > 500) {
+                throw new IllegalArgumentException("Motivo longo demais (até 500 caracteres).");
+            }
+            Reserva reserva = buscarReservaOuErro(id);
+            if (reserva.getStatus() != Reserva.Status.PAGA) {
+                throw new IllegalStateException("Só é possível realocar uma reserva confirmada (paga).");
+            }
+            if (reserva.isCheckoutFeito()) {
+                throw new IllegalStateException("Esta estadia já foi concluída — não é possível realocar.");
+            }
+            int antigoNumero = reserva.getQuartoNumero();
+            if (novoQuartoNumero == antigoNumero) {
+                throw new IllegalArgumentException("O hóspede já está no quarto " + novoQuartoNumero + ".");
+            }
+            Quarto novo = quarto(novoQuartoNumero)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + novoQuartoNumero + " não existe."));
+            Quarto antigo = quarto(antigoNumero)
+                    .orElseThrow(() -> new IllegalArgumentException("Quarto " + antigoNumero + " não existe."));
+            if (novo.isEmManutencao()) {
+                throw new IllegalStateException("O quarto " + novoQuartoNumero + " está em manutenção.");
+            }
+            if (novo.isEmLimpeza()) {
+                throw new IllegalStateException("O quarto " + novoQuartoNumero + " está aguardando limpeza.");
+            }
+            if (novo.getCapacidade() < reserva.getHospedes()) {
+                throw new IllegalArgumentException("O quarto " + novoQuartoNumero + " é para até "
+                        + novo.getCapacidade() + " hóspedes — a reserva tem " + reserva.getHospedes() + ".");
+            }
+            if (quartoOcupado(novoQuartoNumero, reserva.getCheckin(), reserva.getCheckout(), reserva.getId())) {
+                throw new IllegalStateException("O quarto " + novoQuartoNumero + " está ocupado nesse período.");
+            }
+            // Noites restantes: de hoje (ou do check-in, se a chegada é futura) até o check-out.
+            LocalDate inicioRestante = hoje().isAfter(reserva.getCheckin()) ? hoje() : reserva.getCheckin();
+            BigDecimal deltaDiarias = BigDecimal.ZERO;
+            for (LocalDate d = inicioRestante; d.isBefore(reserva.getCheckout()); d = d.plusDays(1)) {
+                deltaDiarias = deltaDiarias.add(
+                        precoPorNoite(novo, d).subtract(precoPorNoite(antigo, d)));
+            }
+            deltaDiarias = deltaDiarias.setScale(2, RoundingMode.HALF_UP);
+            BigDecimal totalAntigo = reserva.totalAPagar();
+            BigDecimal diferencaAplicada = BigDecimal.ZERO;
+            if (!isentarDiferenca) {
+                // As noites restantes passam a valer o preço do quarto novo
+                // (o total das diárias, o desconto do plano e o cupom são
+                // recalculados — mesmo padrão da troca de datas, para o saldo
+                // continuar certo). A diferença a pagar é o aumento do total
+                // (diárias + taxa de 10% sobre elas).
+                List<PrecoNoite> precos = reserva.getPrecosNoite() == null
+                        ? new ArrayList<>() : new ArrayList<>(reserva.getPrecosNoite());
+                if (precos.isEmpty()) {
+                    // Reserva antiga, sem detalhamento: reconstrói a estadia.
+                    precos = calcularPrecosNoite(antigo, reserva.getCheckin(), reserva.getCheckout());
+                }
+                List<PrecoNoite> atualizados = new ArrayList<>();
+                for (PrecoNoite p : precos) {
+                    if (!p.getData().isBefore(inicioRestante)) {
+                        atualizados.add(new PrecoNoite(p.getData(), precoPorNoite(novo, p.getData())));
+                    } else {
+                        atualizados.add(p);
+                    }
+                }
+                reserva.setPrecosNoite(atualizados);
+                Plano plano = Plano.de(reserva.getPlano());
+                reserva.setDescontoPlano(plano == null ? BigDecimal.ZERO
+                        : reserva.totalDiarias().multiply(plano.getDesconto())
+                                .setScale(2, RoundingMode.HALF_UP));
+                recalcularDescontoCupom(reserva);
+                BigDecimal deltaTotal = reserva.totalAPagar().subtract(totalAntigo)
+                        .setScale(2, RoundingMode.HALF_UP);
+                diferencaAplicada = deltaTotal;
+                if (deltaTotal.signum() > 0) {
+                    reserva.setDiferencaPendente((reserva.getDiferencaPendente() == null
+                            ? BigDecimal.ZERO : reserva.getDiferencaPendente()).add(deltaTotal));
+                } else if (deltaTotal.signum() < 0) {
+                    // Quarto mais barato: o crédito abate primeiro uma diferença
+                    // pendente; o resto vira crédito no extrato.
+                    BigDecimal credito = deltaTotal.negate();
+                    BigDecimal pendente = reserva.getDiferencaPendente() == null
+                            ? BigDecimal.ZERO : reserva.getDiferencaPendente();
+                    if (pendente.compareTo(credito) >= 0) {
+                        reserva.setDiferencaPendente(pendente.subtract(credito));
+                    } else {
+                        reserva.setDiferencaPendente(BigDecimal.ZERO);
+                        reserva.setCreditoAlteracao((reserva.getCreditoAlteracao() == null
+                                ? BigDecimal.ZERO : reserva.getCreditoAlteracao()).add(credito.subtract(pendente)));
+                    }
                 }
             }
-            reserva.setPrecosNoite(atualizados);
-            Plano plano = Plano.de(reserva.getPlano());
-            reserva.setDescontoPlano(plano == null ? BigDecimal.ZERO
-                    : reserva.totalDiarias().multiply(plano.getDesconto())
-                            .setScale(2, RoundingMode.HALF_UP));
-            recalcularDescontoCupom(reserva);
-            BigDecimal deltaTotal = reserva.totalAPagar().subtract(totalAntigo)
-                    .setScale(2, RoundingMode.HALF_UP);
-            diferencaAplicada = deltaTotal;
-            if (deltaTotal.signum() > 0) {
-                reserva.setDiferencaPendente((reserva.getDiferencaPendente() == null
-                        ? BigDecimal.ZERO : reserva.getDiferencaPendente()).add(deltaTotal));
-            } else if (deltaTotal.signum() < 0) {
-                // Quarto mais barato: o crédito abate primeiro uma diferença
-                // pendente; o resto vira crédito no extrato.
-                BigDecimal credito = deltaTotal.negate();
-                BigDecimal pendente = reserva.getDiferencaPendente() == null
-                        ? BigDecimal.ZERO : reserva.getDiferencaPendente();
-                if (pendente.compareTo(credito) >= 0) {
-                    reserva.setDiferencaPendente(pendente.subtract(credito));
-                } else {
-                    reserva.setDiferencaPendente(BigDecimal.ZERO);
-                    reserva.setCreditoAlteracao((reserva.getCreditoAlteracao() == null
-                            ? BigDecimal.ZERO : reserva.getCreditoAlteracao()).add(credito.subtract(pendente)));
-                }
+            boolean hospedada = reserva.isHospedada();
+            reserva.setQuartoNumero(novoQuartoNumero);
+            reserva.setDiaria(novo.diariaEfetiva());
+            // Quarto novo = chave nova.
+            reserva.setChaveDigital("IP-" + novoQuartoNumero + "-"
+                    + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase());
+            reserva.setChaveLiberada(false);
+            reservasRepo.save(reserva);
+            if (hospedada) {
+                quarto(antigoNumero).ifPresent(q -> {
+                    q.setEmLimpeza(true);
+                    q.setLimpezaDesde(agora());
+                    q.setLimpezaReservaId(reserva.getId());
+                    q.setLimpezaMarcadaPor(null);
+                    q.setLimpezaConcluidaEm(null);
+                    quartosRepo.save(q);
+                });
+                alertasRepo.save(new Alerta("governanca",
+                        "Quarto " + antigoNumero + " aguardando limpeza — realocação da reserva "
+                                + reserva.getId() + " (" + reserva.getHospedeNome() + ").",
+                        agora()));
+                alertasRepo.save(new Alerta("mensageiro",
+                        "Ajudar o hóspede do quarto " + antigoNumero + " a levar as malas para o quarto "
+                                + novoQuartoNumero + " (realocação).",
+                        agora()));
             }
+            String detalhe = "Realocação do quarto " + antigoNumero + " para o " + novoQuartoNumero
+                    + (isentarDiferenca
+                            ? " — diferença de diárias de " + brl(deltaDiarias) + " isenta ("
+                            + (motivo == null || motivo.isBlank() ? "cortesia/manutenção" : motivo.trim()) + ")."
+                            : diferencaAplicada.signum() > 0
+                                    ? " — diárias " + brl(deltaDiarias) + "; diferença de " + brl(diferencaAplicada) + " na conta."
+                                    : diferencaAplicada.signum() < 0
+                                            ? " — diárias " + brl(deltaDiarias) + "; crédito de " + brl(diferencaAplicada.negate()) + " no extrato."
+                                            : " — sem diferença na conta.");
+            registrarAuditoria(usuario, cargo, "REALOCACAO", "reserva:" + reserva.getId(),
+                    "Quarto " + antigoNumero, "Quarto " + novoQuartoNumero, detalhe);
+            return reserva;
+    
+        } finally {
+            destravar();
         }
-        boolean hospedada = reserva.isHospedada();
-        reserva.setQuartoNumero(novoQuartoNumero);
-        reserva.setDiaria(novo.diariaEfetiva());
-        reservasRepo.save(reserva);
-        if (hospedada) {
-            quarto(antigoNumero).ifPresent(q -> {
-                q.setEmLimpeza(true);
-                q.setLimpezaDesde(agora());
-                q.setLimpezaReservaId(reserva.getId());
-                q.setLimpezaMarcadaPor(null);
-                q.setLimpezaConcluidaEm(null);
-                quartosRepo.save(q);
-            });
-            alertasRepo.save(new Alerta("governanca",
-                    "Quarto " + antigoNumero + " aguardando limpeza — realocação da reserva "
-                            + reserva.getId() + " (" + reserva.getHospedeNome() + ").",
-                    agora()));
-            alertasRepo.save(new Alerta("mensageiro",
-                    "Ajudar o hóspede do quarto " + antigoNumero + " a levar as malas para o quarto "
-                            + novoQuartoNumero + " (realocação).",
-                    agora()));
-        }
-        String detalhe = "Realocação do quarto " + antigoNumero + " para o " + novoQuartoNumero
-                + (isentarDiferenca
-                        ? " — diferença de diárias de " + brl(deltaDiarias) + " isenta ("
-                        + (motivo == null || motivo.isBlank() ? "cortesia/manutenção" : motivo.trim()) + ")."
-                        : diferencaAplicada.signum() > 0
-                                ? " — diárias " + brl(deltaDiarias) + "; diferença de " + brl(diferencaAplicada) + " na conta."
-                                : diferencaAplicada.signum() < 0
-                                        ? " — diárias " + brl(deltaDiarias) + "; crédito de " + brl(diferencaAplicada.negate()) + " no extrato."
-                                        : " — sem diferença na conta.");
-        registrarAuditoria(usuario, cargo, "REALOCACAO", "reserva:" + reserva.getId(),
-                "Quarto " + antigoNumero, "Quarto " + novoQuartoNumero, detalhe);
-        return reserva;
     }
 
     /** Quartos livres e limpos que comportam a reserva (para a realocação). */
@@ -3129,24 +4303,60 @@ public class HotelService {
     // ---- notificações (sino) ----------------------------------------------
 
     public void notificar(String destinatario, String titulo, String mensagem, String tipo) {
-        notificacoesRepo.save(new Notificacao(destinatario, titulo, mensagem, tipo, agora()));
+        notificacoesRepo.save(new Notificacao(cortar(destinatario, 254), cortar(titulo, 200),
+                cortar(mensagem, 2000), cortar(tipo, 40), agora()));
     }
 
-    /** Notificações gerais + as da conta, mais recentes primeiro. */
+    /**
+     * Notificações da conta + gerais, mais recentes primeiro (teto 50).
+     * A leitura de uma GERAL é por conta (NotificacaoLeitura): marcar
+     * lida não apaga o sino dos outros. A flag lida devolvida já reflete
+     * a leitura DESTE usuário.
+     */
     public List<Notificacao> listarNotificacoes(String email) {
-        List<String> dest = email == null ? List.of("GERAL") : List.of("GERAL", email);
-        return notificacoesRepo.findByDestinatarioInOrderByCriadoEmDesc(dest);
+        String conta = email == null ? "" : email.trim().toLowerCase();
+        List<Notificacao> lista = notificacoesRepo.findByDestinatarioInOrderByCriadoEmDesc(
+                List.of("GERAL", conta), PageRequest.of(0, 50));
+        if (notificacaoLeiturasRepo == null || conta.isBlank()) return lista;
+        java.util.Set<Long> lidas = notificacaoLeiturasRepo.findByContaEmail(conta)
+                .stream().map(l -> l.getNotificacaoId())
+                .collect(java.util.stream.Collectors.toSet());
+        // Cópias: mutar a entidade gerenciada vazaria a leitura de um
+        // usuário para todos no flush da transação.
+        return lista.stream().map(n -> {
+            if (!"GERAL".equals(n.getDestinatario())) return n;
+            Notificacao copia = new Notificacao(n.getDestinatario(), n.getTitulo(),
+                    n.getMensagem(), n.getTipo(), n.getCriadoEm());
+            copia.setId(n.getId());
+            copia.setLida(lidas.contains(n.getId()));
+            return copia;
+        }).toList();
     }
 
     public long contarNaoLidas(String email) {
-        List<String> dest = email == null ? List.of("GERAL") : List.of("GERAL", email);
-        return notificacoesRepo.countByDestinatarioInAndLidaFalse(dest);
+        String conta = email == null ? "" : email.trim().toLowerCase();
+        long proprias = notificacoesRepo.countByDestinatarioAndLidaFalse(conta);
+        long gerais = notificacoesRepo.countByDestinatarioAndLidaFalse("GERAL");
+        if (notificacaoLeiturasRepo != null && !conta.isBlank() && gerais > 0) {
+            long lidasGerais = notificacaoLeiturasRepo.findByContaEmail(conta).size();
+            gerais = Math.max(0, gerais - lidasGerais);
+        }
+        return proprias + gerais;
     }
 
+    /** Marca lidas SÓ as notificações deste usuário (gerais via leitura por conta). */
     public void marcarNotificacoesLidas(String email) {
-        List<Notificacao> lista = listarNotificacoes(email);
-        for (Notificacao n : lista) {
-            if (!n.isLida()) {
+        String conta = email == null ? "" : email.trim().toLowerCase();
+        if (conta.isBlank()) return;
+        for (Notificacao n : listarNotificacoes(conta)) {
+            if (n.isLida()) continue;
+            if ("GERAL".equals(n.getDestinatario())) {
+                if (notificacaoLeiturasRepo != null
+                        && !notificacaoLeiturasRepo.existsByContaEmailAndNotificacaoId(conta, n.getId())) {
+                    notificacaoLeiturasRepo.save(
+                            new com.imperialpalace.model.NotificacaoLeitura(conta, n.getId(), agora()));
+                }
+            } else {
                 n.setLida(true);
                 notificacoesRepo.save(n);
             }
@@ -3157,25 +4367,90 @@ public class HotelService {
 
     /** Guarda o cartão: só bandeira, últimos 4 dígitos, nome e validade. */
     public CartaoSalvo salvarCartao(String contaEmail, String numeroCartao, String nomeTitular, String validade) {
-        return salvarCartao(contaEmail, numeroCartao, nomeTitular, validade, null);
+        travar();
+        try {
+            return salvarCartao(contaEmail, numeroCartao, nomeTitular, validade, null);
+    
+        } finally {
+            destravar();
+        }
     }
 
     /** Salva o cartão (só bandeira + últimos 4; o token Asaas, quando há, permite pagar sem redigitar). */
     public CartaoSalvo salvarCartao(String contaEmail, String numeroCartao, String nomeTitular,
                                     String validade, String tokenAsaas) {
-        String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
-        if (!DemoPaymentProvider.luhnValido(digitos)) {
-            throw new IllegalArgumentException("Número do cartão inválido.");
+        travar();
+        try {
+            String digitos = numeroCartao == null ? "" : numeroCartao.replaceAll("\\D", "");
+            if (!DemoPaymentProvider.luhnValido(digitos)) {
+                throw new IllegalArgumentException("Número do cartão inválido.");
+            }
+            validarDadosCartao(nomeTitular, validade, null);
+            String ultimos4 = digitos.substring(digitos.length() - 4);
+            String bandeira = bandeiraDoCartao(digitos);
+            // Mesmo cartão já salvo: devolve o existente (atualiza token).
+            for (CartaoSalvo existente : cartoesRepo.findByContaEmailOrderByCriadoEmDesc(contaEmail)) {
+                if (existente.getUltimos4().equals(ultimos4)
+                        && existente.getBandeira().equals(bandeira)) {
+                    if (tokenAsaas != null && !tokenAsaas.isBlank()) {
+                        existente.setTokenAsaas(tokenAsaas);
+                        return cartoesRepo.save(existente);
+                    }
+                    return existente;
+                }
+            }
+            if (cartoesRepo.countByContaEmail(contaEmail) >= 10) {
+                throw new IllegalStateException("Limite de 10 cartões salvos por conta.");
+            }
+            CartaoSalvo cartao = new CartaoSalvo(contaEmail, bandeira, ultimos4,
+                    nomeTitular == null ? "" : nomeTitular.trim(),
+                    validade == null ? "" : validade.trim(), agora());
+            cartao.setTokenAsaas(tokenAsaas);
+            CartaoSalvo salvo = cartoesRepo.save(cartao);
+            registrarAuditoria(contaEmail, "Hóspede", "CARTAO_SALVO", "conta:" + contaEmail,
+                    "", bandeira + " •••• " + ultimos4, "Cartão salvo na conta.");
+            return salvo;
+    
+        } finally {
+            destravar();
         }
-        String bandeira = digitos.startsWith("4") ? "Visa"
-                : digitos.startsWith("5") ? "Mastercard"
-                : digitos.startsWith("3") ? "Amex" : "Cartão";
-        CartaoSalvo cartao = new CartaoSalvo(contaEmail, bandeira,
-                digitos.substring(digitos.length() - 4),
-                nomeTitular == null ? "" : nomeTitular.trim(),
-                validade == null ? "" : validade.trim(), agora());
-        cartao.setTokenAsaas(tokenAsaas);
-        return cartoesRepo.save(cartao);
+    }
+
+    /** Bandeira pelos prefixos reais (Elo, Mastercard 2, Hipercard...). */
+    static String bandeiraDoCartao(String digitos) {
+        if (digitos.startsWith("4011") || digitos.startsWith("4312")
+                || digitos.startsWith("4389") || digitos.startsWith("4514")
+                || digitos.startsWith("4576") || digitos.startsWith("5041")
+                || digitos.startsWith("5066") || digitos.startsWith("5067")
+                || digitos.startsWith("5090") || digitos.startsWith("6277")
+                || digitos.startsWith("6362") || digitos.startsWith("6363")
+                || digitos.startsWith("6500") || digitos.startsWith("6504")
+                || digitos.startsWith("6505") || digitos.startsWith("6507")
+                || digitos.startsWith("6509") || digitos.startsWith("6516")
+                || digitos.startsWith("6550")) return "Elo";
+        if (digitos.startsWith("606282") || digitos.startsWith("3841")) return "Hipercard";
+        if (digitos.startsWith("4")) return "Visa";
+        if (digitos.startsWith("5")) return "Mastercard";
+        if (digitos.length() >= 4) {
+            int prefixo4 = Integer.parseInt(digitos.substring(0, 4));
+            if (prefixo4 >= 2221 && prefixo4 <= 2720) return "Mastercard";
+        }
+        if (digitos.startsWith("34") || digitos.startsWith("37")) return "Amex";
+        if (digitos.startsWith("36") || digitos.startsWith("38")) return "Diners";
+        if (digitos.startsWith("6011") || digitos.startsWith("65")) return "Discover";
+        return "Cartão";
+    }
+
+    /** DTO público do cartão salvo: SEM token e SEM e-mail da conta. */
+    public static Map<String, Object> cartaoView(CartaoSalvo c) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", c.getId());
+        m.put("bandeira", c.getBandeira());
+        m.put("ultimos4", c.getUltimos4());
+        m.put("nomeTitular", c.getNomeTitular());
+        m.put("validade", c.getValidade());
+        m.put("criadoEm", c.getCriadoEm() == null ? "" : c.getCriadoEm().toString());
+        return m;
     }
 
     public List<CartaoSalvo> listarCartoes(String contaEmail) {
@@ -3183,28 +4458,89 @@ public class HotelService {
     }
 
     public void removerCartao(long id, String contaEmail) {
-        CartaoSalvo cartao = cartoesRepo.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Cartão não encontrado."));
-        if (!cartao.getContaEmail().equals(contaEmail)) {
-            throw new IllegalStateException("Este cartão não pertence a esta conta.");
+        travar();
+        try {
+            CartaoSalvo cartao = cartoesRepo.findById(id)
+                    .orElseThrow(() -> new IllegalArgumentException("Cartão não encontrado."));
+            if (!cartao.getContaEmail().equalsIgnoreCase(contaEmail)) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Este cartão não pertence a esta conta.");
+            }
+            cartoesRepo.delete(cartao);
+            registrarAuditoria(contaEmail, "Hóspede", "CARTAO_REMOVIDO", "conta:" + contaEmail,
+                    cartao.getBandeira() + " •••• " + cartao.getUltimos4(), "",
+                    "Cartão removido da conta.");
+    
+        } finally {
+            destravar();
         }
-        cartoesRepo.delete(cartao);
     }
 
     // ---- planos e clube (conta do hóspede) ---------------------------------
 
-    /** Troca o plano da conta; null/vazio cancela o plano (volta a pagar o valor cheio). */
+    /**
+     * Troca de plano: Essencial/cancelar é imediato. Plus/Premium NÃO é
+     * grátis: fica PENDENTE (sem desconto) até o pagamento da assinatura
+     * ser confirmado — a cobrança recorrente via Asaas depende de chave/
+     * decisão do Fabiano. Desconto só do plano real já ativo na conta.
+     */
     public Conta trocarPlano(String contaEmail, String planoNome) {
-        Conta conta = contasRepo.findById(contaEmail)
-                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
-        Plano plano = Plano.de(planoNome);
-        conta.setPlano(plano == null ? null : plano.name());
-        return contasRepo.save(conta);
+        travar();
+        try {
+            Conta conta = contasRepo.findById(contaEmail)
+                    .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+            if (conta.isEquipe()) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "Conta de equipe não assina plano de hóspede.");
+            }
+            if (com.imperialpalace.auth.AuthService.ehContaDemoEfemera(conta.getEmail())) {
+                throw new com.imperialpalace.web.AcessoNegadoException(
+                        "A conta de demonstração não assina plano. Crie sua conta para assinar.");
+            }
+            Plano plano = Plano.de(planoNome);
+            String atual = conta.getPlano();
+            if (plano == null || plano == Plano.ESSENCIAL) {
+                conta.setPlano(null);
+                conta.setPlanoPendente(null);
+                conta.setPlanoPendenteDesde(null);
+                Conta salva = contasRepo.save(conta);
+                registrarAuditoria(contaEmail, "Hóspede", "PLANO_CANCELADO",
+                        "conta:" + contaEmail, atual == null ? "Essencial" : atual, "Essencial",
+                        "Plano cancelado/downgrade para Essencial.");
+                return salva;
+            }
+            if (plano.name().equals(atual)) {
+                return conta; // já é o plano ativo: nada a fazer
+            }
+            conta.setPlanoPendente(plano.name());
+            conta.setPlanoPendenteDesde(agora());
+            Conta salva = contasRepo.save(conta);
+            registrarAuditoria(contaEmail, "Hóspede", "PLANO_PENDENTE",
+                    "conta:" + contaEmail, atual == null ? "Essencial" : atual, plano.name(),
+                    "Upgrade para " + plano.name() + " aguardando pagamento da assinatura ("
+                            + brl(plano.getMensalidade()) + "/mês); desconto só após confirmar.");
+            return salva;
+    
+        } finally {
+            destravar();
+        }
     }
 
     public Conta salvarPreferencias(String contaEmail, String preferenciasJson) {
         Conta conta = contasRepo.findById(contaEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (preferenciasJson != null && preferenciasJson.length() > 4000) {
+            throw new IllegalArgumentException("Preferências longas demais.");
+        }
+        if (preferenciasJson != null && !preferenciasJson.isBlank()) {
+            try {
+                if (!JSON.readTree(preferenciasJson).isObject()) {
+                    throw new IllegalArgumentException("Preferências inválidas.");
+                }
+            } catch (JsonProcessingException e) {
+                throw new IllegalArgumentException("Preferências inválidas.");
+            }
+        }
         conta.setPreferenciasJson(preferenciasJson);
         return contasRepo.save(conta);
     }
@@ -3219,6 +4555,10 @@ public class HotelService {
     public Conta salvarDataNascimento(String contaEmail, LocalDate dataNascimento) {
         Conta conta = contasRepo.findById(contaEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (dataNascimento != null && (dataNascimento.isAfter(hoje())
+                || dataNascimento.isBefore(LocalDate.of(1900, 1, 1)))) {
+            throw new IllegalArgumentException("Data de nascimento inválida.");
+        }
         conta.setDataNascimento(dataNascimento);
         return contasRepo.save(conta);
     }
@@ -3238,6 +4578,7 @@ public class HotelService {
         clube.put("aniversarioEsteMes", ClubeImperial.ehMesAniversario(conta.getDataNascimento(), hoje()));
         clube.put("dataNascimento", conta.getDataNascimento() == null ? "" : conta.getDataNascimento().toString());
         clube.put("plano", conta.getPlano());
+        clube.put("planoPendente", conta.getPlanoPendente());
         return clube;
     }
 
@@ -3245,14 +4586,39 @@ public class HotelService {
 
     /** Documento do painel de um cargo de liderança (6 abas), em JSON. */
     public String painelAdmin(String cargo) {
-        return paineisRepo.findById(cargo)
+        String conteudo = paineisRepo.findById(cargo)
                 .map(PainelDoc::getConteudo)
                 .orElse(painelPadraoJson(cargo));
+        // Documento salvo que é o seed de exemplo ganha o rótulo
+        // demonstrativo (números inventados nunca como reais).
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> doc = JSON.readValue(conteudo, Map.class);
+            if (!Boolean.TRUE.equals(doc.get("demonstrativo"))
+                    && conteudo.contains("R$ 1.284.500")) {
+                doc.put("demonstrativo", true);
+                doc.put("aviso", "Números de exemplo (demonstração) — edite no painel ou veja os KPIs reais.");
+                return JSON.writeValueAsString(doc);
+            }
+        } catch (JsonProcessingException ignored) {
+            // Devolve como está; a validação é na gravação.
+        }
+        return conteudo;
     }
 
     public void salvarPainelAdmin(String cargo, String conteudoJson) {
         if (!com.imperialpalace.auth.AuthService.ehLideranca(cargo)) {
             throw new IllegalStateException("Só os cargos de liderança têm painel administrativo.");
+        }
+        if (conteudoJson == null || conteudoJson.length() > 100_000) {
+            throw new IllegalArgumentException("Conteúdo do painel inválido ou grande demais.");
+        }
+        try {
+            if (!JSON.readTree(conteudoJson).isObject()) {
+                throw new IllegalArgumentException("Conteúdo do painel inválido.");
+            }
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Conteúdo do painel inválido.");
         }
         // Quem não vê o financeiro não pode mudar os números dele: o
         // documento guardado perderia receita/lucro se alguém sem acesso
@@ -3289,13 +4655,20 @@ public class HotelService {
     // ---- equipe ----------------------------------------------------------
 
     public List<Alerta> listarAlertas() {
-        return alertasRepo.findAll().stream()
-                .sorted(Comparator.comparing(Alerta::getQuando).reversed()).toList();
+        return listarAlertas(0, 100);
+    }
+
+    public List<Alerta> listarAlertas(int pagina, int tamanho) {
+        int tam = Math.max(1, Math.min(200, tamanho));
+        return alertasRepo.findAllByOrderByQuandoDesc(PageRequest.of(Math.max(0, pagina), tam));
     }
 
     private Reserva buscarReservaOuErro(String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("Reserva não encontrada.");
+        }
         verificarExpiracoes();
-        return reservasRepo.findById(id)
+        return reservasRepo.findById(id.trim())
                 .orElseThrow(() -> new IllegalArgumentException("Reserva " + id + " não encontrada."));
     }
 

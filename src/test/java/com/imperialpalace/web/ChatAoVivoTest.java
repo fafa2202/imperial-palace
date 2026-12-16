@@ -281,17 +281,20 @@ class ChatAoVivoTest {
         StoryChat velho = new StoryChat(UUID.randomUUID().toString(), hospedeEmail, "Chat Teste",
                 jpegValido(), "Velho", Instant.now().minusSeconds(90000), Instant.now().minusSeconds(3600));
         storiesRepo.save(velho);
-        mock.perform(get("/api/chat/stories").header("X-Auth-Token", hospedeToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+        String lista = mock.perform(get("/api/chat/stories").header("X-Auth-Token", hospedeToken))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertTrue(!lista.contains("Velho"), "story expirado não aparece: " + lista);
+        assertTrue(!lista.contains("autorEmail"), "stories não expõem e-mail do autor");
 
-        // Story novo: a equipe (qualquer cargo) remove.
+        // Story novo: Recepção remove; camareira não.
         MvcResult criado = mock.perform(post("/api/chat/stories")
                         .header("X-Auth-Token", hospedeToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"foto\":\"" + jpegValido() + "\",\"legenda\":\"Para remover\"}"))
                 .andExpect(status().isCreated()).andReturn();
         String storyId = com.jayway.jsonpath.JsonPath.read(criado.getResponse().getContentAsString(), "$.id");
+        mock.perform(delete("/api/chat/stories/" + storyId).header("X-Auth-Token", login("camareira")))
+                .andExpect(status().isForbidden());
         mock.perform(delete("/api/chat/stories/" + storyId).header("X-Auth-Token", login("recepcionista")))
                 .andExpect(status().isOk());
         mock.perform(get("/api/chat/stories").header("X-Auth-Token", hospedeToken))
@@ -310,7 +313,7 @@ class ChatAoVivoTest {
         // A conta exclui (sem reserva ativa) e o chat some junto.
         mock.perform(delete("/api/conta").header("X-Auth-Token", hospedeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"confirmar\":true}"))
+                        .content("{\"confirmar\":true,\"senhaAtual\":\"senha123\"}"))
                 .andExpect(status().isOk());
         String recepcao = login("recepcionista");
         String fila = mock.perform(get("/api/chat/equipe/conversas").header("X-Auth-Token", recepcao))

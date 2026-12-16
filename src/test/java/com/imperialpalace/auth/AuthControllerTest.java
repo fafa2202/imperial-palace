@@ -54,7 +54,7 @@ class AuthControllerTest {
     void loginRapidoEntraSomenteNaContaDemoDeHospede() throws Exception {
         MvcResult resultado = mock.perform(post("/api/auth/login-hospede-demo"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.usuario").value("hospede@teste.com"))
+                .andExpect(jsonPath("$.usuario", containsString("@demo.imperialpalace.local")))
                 .andExpect(jsonPath("$.cargo").value("Cliente"))
                 .andExpect(jsonPath("$.ehLideranca").value(false))
                 .andExpect(jsonPath("$.token").exists())
@@ -67,10 +67,16 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.tipo").value("cliente"))
                 .andExpect(jsonPath("$.indicadores").doesNotExist());
 
-        // Repetir o clique reutiliza a mesma conta demo, sem criar outra.
-        mock.perform(post("/api/auth/login-hospede-demo"))
+        // Cada clique abre uma conta demo ISOLADA (não compartilhada).
+        String usuario1 = com.jayway.jsonpath.JsonPath.read(
+                resultado.getResponse().getContentAsString(), "$.usuario");
+        MvcResult segundo = mock.perform(post("/api/auth/login-hospede-demo"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.usuario").value("hospede@teste.com"));
+                .andExpect(jsonPath("$.cargo").value("Cliente"))
+                .andReturn();
+        String usuario2 = com.jayway.jsonpath.JsonPath.read(
+                segundo.getResponse().getContentAsString(), "$.usuario");
+        org.junit.jupiter.api.Assertions.assertNotEquals(usuario1, usuario2);
     }
 
     @Test
@@ -114,7 +120,7 @@ class AuthControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nome\":\"Curta\",\"email\":\"curta@email.com\",\"senha\":\"123\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.erro", containsString("6 caracteres")));
+                .andExpect(jsonPath("$.erro", containsString("6 a 72 caracteres")));
 
         mock.perform(post("/api/auth/cadastro-cliente")
                         .contentType(MediaType.APPLICATION_JSON)

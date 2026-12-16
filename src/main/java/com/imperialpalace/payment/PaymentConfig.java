@@ -8,14 +8,15 @@ import org.springframework.core.env.Environment;
 
 /**
  * Escolhe o provedor de pagamento pela configuração (nunca no código):
- * - PAYMENT_PROVIDER / pagamento.provedor não definido ou "demo" → Demonstração (padrão)
+ * - PAYMENT_PROVIDER / pagamento.provedor ausente ou "demo" → Demonstração
  * - PAYMENT_PROVIDER=mercadopago → Mercado Pago real (exige MP_ACCESS_TOKEN)
- * - PAYMENT_PROVIDER=asaas → Asaas real (exige ASAAS_API_KEY; sem a chave,
- *   volta para DEMO com um aviso no log, sem quebrar o site)
+ * - PAYMENT_PROVIDER=asaas → Asaas real (exige ASAAS_API_KEY)
  *
- * Asaas: ASAAS_SANDBOX=true|false (padrão true — seguro), ASAAS_BASE_URL
- * (opcional, para apontar para um servidor de testes) e ASAAS_WEBHOOK_TOKEN
- * (token do webhook POST /api/asaas/webhook, lido pelo controller).
+ * Fail-safe (QA): provedor desconhecido (typo) é ERRO claro e o app não
+ * sobe — nunca cai em DEMO em silêncio achando que está cobrando, nem o
+ * contrário. ASAAS_SANDBOX: só "false" explícito liga a produção;
+ * "true"/ausente = sandbox; qualquer outro valor é erro. ASAAS_BASE_URL
+ * precisa ser https (http só em localhost, para testes).
  */
 @Configuration
 public class PaymentConfig {
@@ -27,27 +28,64 @@ public class PaymentConfig {
         String provedor = prop(env, "pagamento.provedor", "PAYMENT_PROVIDER", "demo");
         String mpToken = prop(env, "mercadopago.access-token", "MP_ACCESS_TOKEN", null);
         String asaasChave = prop(env, "asaas.api-key", "ASAAS_API_KEY", null);
-        boolean asaasSandbox = Boolean.parseBoolean(
-                prop(env, "asaas.sandbox", "ASAAS_SANDBOX", "true"));
+        boolean asaasSandbox = parseSandbox(prop(env, "asaas.sandbox", "ASAAS_SANDBOX", null));
         String asaasBaseUrl = prop(env, "asaas.base-url", "ASAAS_BASE_URL", null);
-        return criarProvedor(provedor, mpToken, asaasChave, asaasSandbox, asaasBaseUrl);
+        PaymentProvider p = criarProvedor(provedor, mpToken, asaasChave, asaasSandbox, asaasBaseUrl);
+        log.info("Provedor de pagamento ativo: {}{}", p.nome(),
+                "ASAAS".equals(p.nome()) ? (asaasSandbox ? " (sandbox)" : " (PRODUÇÃO)") : "");
+        return p;
     }
 
-    /** Fábrica testável (sem ler o ambiente): a regra de fallback vive aqui. */
+    /**
+     * ASAAS_SANDBOX fail-safe: ausente/vazio/"true" = sandbox (seguro);
+     * só "false" explícito = produção; qualquer outro valor (typo como
+     * "flase", "nao", "0") é erro de configuração — nunca produção por
+     * acidente.
+     */
+    static boolean parseSandbox(String valor) {
+        if (valor == null || valor.isBlank()) return true;
+        String v = valor.trim().toLowerCase();
+        if ("true".equals(v)) return true;
+        if ("false".equals(v)) return false;
+        throw new IllegalStateException(
+                "ASAAS_SANDBOX inválido: \"" + valor + "\". Use true (sandbox, padrão seguro) "
+                        + "ou false explícito (produção, cobrança real).");
+    }
+
+    /** Base URL do Asaas precisa ser https (http só em localhost p/ testes). */
+    static void validarBaseUrl(String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) return;
+        String u = baseUrl.trim().toLowerCase();
+        if (u.startsWith("https://")) return;
+        if (u.startsWith("http://localhost") || u.startsWith("http://127.0.0.1")) return;
+        throw new IllegalStateException(
+                "ASAAS_BASE_URL precisa ser https (a chave da API não pode viajar em http): " + baseUrl);
+    }
+
+    /** Fábrica testável (sem ler o ambiente). */
     static PaymentProvider criarProvedor(String provedor, String mpToken,
                                          String asaasChave, boolean asaasSandbox, String asaasBaseUrl) {
-        if ("asaas".equalsIgnoreCase(provedor)) {
-            if (asaasChave == null || asaasChave.isBlank()) {
-                log.warn("PAYMENT_PROVIDER=asaas, mas ASAAS_API_KEY não configurada "
-                        + "— voltando para o modo DEMONSTRAÇÃO.");
+        String p = provedor == null ? "" : provedor.trim().toLowerCase();
+        switch (p) {
+            case "", "demo" -> {
                 return new DemoPaymentProvider();
             }
-            return new AsaasPaymentProvider(asaasChave, asaasSandbox, asaasBaseUrl);
+            case "asaas" -> {
+                if (asaasChave == null || asaasChave.isBlank()) {
+                    throw new IllegalStateException(
+                            "PAYMENT_PROVIDER=asaas, mas ASAAS_API_KEY não está configurada. "
+                                    + "Defina a chave ou volte para PAYMENT_PROVIDER=demo.");
+                }
+                validarBaseUrl(asaasBaseUrl);
+                return new AsaasPaymentProvider(asaasChave, asaasSandbox, asaasBaseUrl);
+            }
+            case "mercadopago" -> {
+                return new MercadoPagoPaymentProvider(mpToken);
+            }
+            default -> throw new IllegalStateException(
+                    "PAYMENT_PROVIDER desconhecido: \"" + provedor + "\". "
+                            + "Valores aceitos: demo, asaas, mercadopago.");
         }
-        if ("mercadopago".equalsIgnoreCase(provedor)) {
-            return new MercadoPagoPaymentProvider(mpToken);
-        }
-        return new DemoPaymentProvider();
     }
 
     /** Propriedade Spring (application.properties) ou variável de ambiente. */

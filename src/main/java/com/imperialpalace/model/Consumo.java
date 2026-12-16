@@ -30,6 +30,7 @@ public class Consumo {
     @JsonIgnore
     private Reserva reserva;
 
+    @jakarta.persistence.Column(length = 200)
     private String descricao;
 
     /** Preço de 1 unidade. */

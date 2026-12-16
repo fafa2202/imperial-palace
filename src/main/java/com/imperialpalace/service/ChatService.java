@@ -11,6 +11,7 @@ import com.imperialpalace.repository.ConversaChatRepository;
 import com.imperialpalace.repository.MensagemChatRepository;
 import com.imperialpalace.repository.StoryChatRepository;
 import com.imperialpalace.web.AcessoNegadoException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -53,6 +54,50 @@ public class ChatService {
     private final MensagemChatRepository mensagens;
     private final StoryChatRepository stories;
     private final ContaRepository contas;
+
+    /** Auditoria opcional (setter p/ manter o construtor dos testes). */
+    private com.imperialpalace.repository.AuditoriaRepository auditorias;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditorias(com.imperialpalace.repository.AuditoriaRepository auditorias) {
+        this.auditorias = auditorias;
+    }
+
+    private void auditar(String usuario, String cargo, String acao, String alvo, String detalhes) {
+        if (auditorias == null) return;
+        try {
+            com.imperialpalace.model.Auditoria a = new com.imperialpalace.model.Auditoria();
+            a.setQuando(agora());
+            a.setUsuario(usuario);
+            a.setCargo(cargo);
+            a.setAcao(acao);
+            a.setEntidade(alvo);
+            a.setValorAnterior("");
+            a.setValorNovo("");
+            a.setDetalhes(detalhes);
+            auditorias.save(a);
+        } catch (RuntimeException ignored) {
+            // Auditoria nunca derruba o chat.
+        }
+    }
+
+    /** Anti-spam: no máximo 30 mensagens por minuto por usuário. */
+    private void exigirSemSpam(String email) {
+        long recentes = mensagens.countByRemetenteEmailAndCriadoEmAfter(
+                email, agora().minus(Duration.ofMinutes(1)));
+        if (recentes >= 30) {
+            throw new com.imperialpalace.web.RateLimiter.MuitasRequisicoesException(
+                    "Muitas mensagens em pouco tempo. Aguarde um minuto.");
+        }
+    }
+
+    /** Últimas 200 mensagens da conversa, em ordem cronológica. */
+    private List<Map<String, Object>> ultimasMensagens(String conversaId) {
+        List<MensagemChat> lista = new ArrayList<>(mensagens
+                .findByConversaIdOrderByCriadoEmDescIdDesc(conversaId, PageRequest.of(0, 200)));
+        java.util.Collections.reverse(lista);
+        return lista.stream().map(this::mensagemParaApp).toList();
+    }
 
     public ChatService(Clock clock, ConversaChatRepository conversas,
                        MensagemChatRepository mensagens, StoryChatRepository stories,
@@ -106,10 +151,10 @@ public class ChatService {
         return t;
     }
 
-    private ConversaChat abrirOuCriar(String hospedeEmail, String canal) {
+    private synchronized ConversaChat abrirOuCriar(String hospedeEmail, String canal) {
         exigirCanal(canal);
         return conversas.findByHospedeEmailAndCanal(hospedeEmail, canal)
-                .orElseGet(() -> conversas.save(
+                .orElseGet(() -> conversas.saveAndFlush(
                         new ConversaChat(UUID.randomUUID().toString(), hospedeEmail, canal, agora())));
     }
 
@@ -160,19 +205,33 @@ public class ChatService {
         return lista;
     }
 
-    /** Abre a conversa do hóspede com o canal (cria se ainda não existe). */
+    /** Lê a conversa do hóspede com o canal (GET não cria conversa). */
     public Map<String, Object> abrirParaHospede(String hospedeEmail, String canal) {
-        ConversaChat c = abrirOuCriar(hospedeEmail, canal);
-        Map<String, Object> v = resumoConversa(c, "EQUIPE");
-        v.put("mensagens", mensagens.findByConversaIdOrderByCriadoEmAscIdAsc(c.getId())
-                .stream().map(this::mensagemParaApp).toList());
-        return v;
+        exigirCanal(canal);
+        return conversas.findByHospedeEmailAndCanal(hospedeEmail, canal)
+                .map(c -> {
+                    Map<String, Object> v = resumoConversa(c, "EQUIPE");
+                    v.put("mensagens", ultimasMensagens(c.getId()));
+                    return v;
+                })
+                .orElseGet(() -> {
+                    Map<String, Object> v = new LinkedHashMap<>();
+                    v.put("conversaId", null);
+                    v.put("canal", canal);
+                    v.put("hospedeEmail", hospedeEmail);
+                    v.put("ultimaMensagem", "");
+                    v.put("ultimaHora", "");
+                    v.put("naoLidas", 0L);
+                    v.put("mensagens", List.of());
+                    return v;
+                });
     }
 
-    public Map<String, Object> enviarComoHospede(String hospedeEmail, String canal, String texto, String foto) {
+    public synchronized Map<String, Object> enviarComoHospede(String hospedeEmail, String canal, String texto, String foto) {
         Conta conta = exigirConta(hospedeEmail);
+        exigirSemSpam(hospedeEmail);
         String t = validarTexto(texto, foto);
-        if (foto != null && !foto.isBlank()) AuthService.validarFoto(foto);
+        if (foto != null && !foto.isBlank()) AuthService.validarFoto(foto, 2 * 1024 * 1024);
         ConversaChat c = abrirOuCriar(hospedeEmail, canal);
         MensagemChat m = new MensagemChat();
         m.setConversaId(c.getId());
@@ -208,7 +267,8 @@ public class ChatService {
             throw new AcessoNegadoException("Seu cargo não atende o chat ao vivo.");
         }
         List<Map<String, Object>> lista = new ArrayList<>();
-        for (ConversaChat c : conversas.findByCanalOrderByAtualizadoEmDesc(canal)) {
+        for (ConversaChat c : conversas.findByCanalOrderByAtualizadoEmDesc(
+                canal, PageRequest.of(0, 100))) {
             // Conversa vazia (hóspede abriu e nunca escreveu) não aparece
             // na fila da equipe — só conversa com mensagem.
             if (mensagens.findFirstByConversaIdOrderByCriadoEmDescIdDesc(c.getId()) == null) continue;
@@ -230,15 +290,15 @@ public class ChatService {
             v.put("hospedeNome", h.getNome());
             v.put("hospedeFoto", h.getFotoUrl() == null ? "" : h.getFotoUrl());
         });
-        v.put("mensagens", mensagens.findByConversaIdOrderByCriadoEmAscIdAsc(c.getId())
-                .stream().map(this::mensagemParaApp).toList());
+        v.put("mensagens", ultimasMensagens(c.getId()));
         return v;
     }
 
-    public Map<String, Object> enviarComoEquipe(Usuario usuario, String conversaId, String texto, String foto) {
+    public synchronized Map<String, Object> enviarComoEquipe(Usuario usuario, String conversaId, String texto, String foto) {
         ConversaChat c = exigirConversaDoCanal(usuario, conversaId);
+        exigirSemSpam(usuario.usuario());
         String t = validarTexto(texto, foto);
-        if (foto != null && !foto.isBlank()) AuthService.validarFoto(foto);
+        if (foto != null && !foto.isBlank()) AuthService.validarFoto(foto, 2 * 1024 * 1024);
         MensagemChat m = new MensagemChat();
         m.setConversaId(c.getId());
         m.setRemetenteEmail(usuario.usuario());
@@ -269,6 +329,9 @@ public class ChatService {
                 .orElseThrow(() -> new IllegalArgumentException("Mensagem não encontrada."));
         exigirConversaDoCanal(usuario, m.getConversaId());
         mensagens.delete(m);
+        auditar(usuario.usuario(), usuario.cargo(), "CHAT_MENSAGEM_REMOVIDA",
+                "conversa:" + m.getConversaId(),
+                "Mensagem de " + m.getRemetenteNome() + " removida pela equipe.");
     }
 
     private ConversaChat exigirConversaDoCanal(Usuario usuario, String conversaId) {
@@ -299,10 +362,10 @@ public class ChatService {
     /** Stories ativos (não expirados), do mais novo ao mais antigo. */
     public List<Map<String, Object>> listarStories(String meuEmail) {
         List<Map<String, Object>> lista = new ArrayList<>();
-        for (StoryChat s : stories.findByExpiraEmAfterOrderByCriadoEmDesc(agora())) {
+        for (StoryChat s : stories.findByExpiraEmAfterOrderByCriadoEmDesc(
+                agora(), PageRequest.of(0, 100))) {
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("id", s.getId());
-            v.put("autorEmail", s.getAutorEmail());
             v.put("autorNome", s.getAutorNome());
             v.put("foto", s.getFotoUrl());
             v.put("legenda", s.getLegenda() == null ? "" : s.getLegenda());
@@ -316,12 +379,15 @@ public class ChatService {
         return lista;
     }
 
-    public Map<String, Object> postarStory(String autorEmail, String foto, String legenda) {
+    public synchronized Map<String, Object> postarStory(String autorEmail, String foto, String legenda) {
         Conta conta = exigirConta(autorEmail);
         if (foto == null || foto.isBlank()) {
             throw new IllegalArgumentException("Escolha uma foto para o story.");
         }
-        AuthService.validarFoto(foto);
+        AuthService.validarFoto(foto, 2 * 1024 * 1024);
+        if (stories.countByAutorEmailAndExpiraEmAfter(autorEmail, agora()) >= 10) {
+            throw new IllegalStateException("Você já tem 10 stories ativos. Aguarde expirarem.");
+        }
         String leg = legenda == null ? "" : legenda.trim();
         if (leg.length() > LEGENDA_MAX) {
             throw new IllegalArgumentException("A legenda tem no máximo " + LEGENDA_MAX + " caracteres.");
@@ -342,16 +408,26 @@ public class ChatService {
     }
 
     /**
-     * Remove um story: o autor apaga o próprio; qualquer membro da equipe
-     * remove qualquer story.
+     * Remove um story: o autor apaga o próprio; da equipe, só Recepção,
+     * Direção ou Segurança removem story de outra pessoa.
      */
     public void removerStory(Usuario usuario, String storyId) {
         StoryChat s = stories.findById(storyId)
                 .orElseThrow(() -> new IllegalArgumentException("Story não encontrado."));
         boolean autor = s.getAutorEmail().equalsIgnoreCase(usuario.usuario());
-        if (usuario.isCliente() && !autor) {
-            throw new AcessoNegadoException("Você só apaga o seu próprio story.");
+        if (!autor) {
+            String perfil = AuthService.perfilEquipe(usuario.cargo(), usuario.setor());
+            boolean pode = !usuario.isCliente()
+                    && ("recepcao".equals(perfil) || "seguranca".equals(perfil)
+                            || AuthService.ehLideranca(usuario.cargo()));
+            if (!pode) {
+                throw new AcessoNegadoException("Você só apaga o seu próprio story.");
+            }
         }
         stories.delete(s);
+        if (!autor) {
+            auditar(usuario.usuario(), usuario.cargo(), "STORY_REMOVIDO",
+                    "story:" + storyId, "Story de " + s.getAutorNome() + " removido pela equipe.");
+        }
     }
 }

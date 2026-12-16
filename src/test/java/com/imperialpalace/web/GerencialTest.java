@@ -43,6 +43,9 @@ class GerencialTest {
     @Autowired
     private MockMvc mock;
 
+    @Autowired
+    private com.imperialpalace.repository.ReservaRepository reservasRepo;
+
     private static final String SENHA_DEMO = "imperial123";
     private static final String CARTAO_TESTE = "4111111111111111";
     private static final LocalDate DIA = LocalDate.of(2026, 11, 12);
@@ -181,23 +184,27 @@ class GerencialTest {
         mock.perform(get("/api/reservas/consultar/previsao-cancelamento?codigo=" + id + "&email=" + hospedeEmail))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.gratuita").value(false))
-                .andExpect(jsonPath("$.multa").value(780.0))
-                .andExpect(jsonPath("$.valorLiquido").value(1279.2));
+                .andExpect(jsonPath("$.multa").value(1029.6))
+                .andExpect(jsonPath("$.valorLiquido").value(1029.6));
         mock.perform(get("/api/reservas/consultar/previsao-cancelamento?codigo=" + id + "&email=errado@exemplo.com"))
                 .andExpect(status().isNotFound());
     }
 
     @Test
     void noShowPelaRecepcaoLiberaQuarto() throws Exception {
-        String id = criarReservaPaga(hospedeToken, 404, DIA.minusDays(2), DIA);
+        String id = criarReservaPaga(hospedeToken, 404, DIA, DIA.plusDays(2));
+        var reserva = reservasRepo.findById(id).orElseThrow();
+        reserva.setCheckin(DIA.minusDays(2));
+        reserva.setCheckout(DIA);
+        reservasRepo.save(reserva);
         mock.perform(post("/api/reservas/" + id + "/no-show").header("X-Auth-Token", hospedeToken))
                 .andExpect(status().isForbidden());
         String recepcao = login("recepcionista@imperialpalace.com");
         mock.perform(post("/api/reservas/" + id + "/no-show").header("X-Auth-Token", recepcao))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("NO_SHOW"))
-                .andExpect(jsonPath("$.multaCancelamento").value(1250.0))
-                .andExpect(jsonPath("$.reembolsoRegistrado").value(1500.0));
+                .andExpect(jsonPath("$.multaCancelamento").value(1375.0))
+                .andExpect(jsonPath("$.reembolsoRegistrado").value(1650.0));
         // O quarto já aparece livre para os mesmos dias.
         mock.perform(get("/api/quartos/livres?checkin=" + DIA + "&checkout=" + DIA.plusDays(2)))
                 .andExpect(status().isOk())

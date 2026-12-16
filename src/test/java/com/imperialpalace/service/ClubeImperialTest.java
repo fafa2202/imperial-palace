@@ -86,17 +86,17 @@ class ClubeImperialTest {
         checkin(reserva.getId());
         assertEquals(550, contas.findById(conta.getEmail()).orElseThrow().getPontos());
 
-        // Consumo de R$ 180 (spa) durante a estadia.
+        // Consumo de R$ 150 (spa, preço unificado) durante a estadia.
         hotel.pedirNoQuarto(reserva.getId(), "Spa — massagem 50 min", 1);
 
         HotelService.CheckoutResult checkout = hotel.checkoutDigital(reserva.getId(),
                 "CARTAO", "4111111111111111", null, false, 5, "Ótimo!");
-        // Complemento: só o consumo (R$ 180 × 1,0 Bronze) — a base não conta de novo.
-        assertEquals(180, checkout.pontosComplemento());
-        assertEquals(730, contas.findById(conta.getEmail()).orElseThrow().getPontos(),
-                "550 da base + 180 do consumo = 730");
+        // Complemento: só o consumo (R$ 150 × 1,0 Bronze) — a base não conta de novo.
+        assertEquals(150, checkout.pontosComplemento());
+        assertEquals(700, contas.findById(conta.getEmail()).orElseThrow().getPontos(),
+                "550 da base + 150 do consumo = 700");
         assertEquals("REC-1-2026", checkout.recibo());
-        assertEquals(new BigDecimal("180.00"), checkout.saldoPago(), "saldo era só o consumo");
+        assertEquals(new BigDecimal("150.00"), checkout.saldoPago(), "saldo era só o consumo");
     }
 
     @Test
@@ -130,6 +130,7 @@ class ClubeImperialTest {
         Conta conta = novaConta("clube4@email.com", "Clube Quatro");
         conta.setPontos(1000);
         conta.setPontosVitalicios(1000); // Prata (×1,25)
+        conta.setPlano("PREMIUM"); // plano REAL da conta (assinado)
         contas.save(conta);
 
         // 402 × 2 noites Premium (qui 780 + sex 936 = 1.716): 1.716 − 514,80 (30%) − 50 (1.000 pts) = 1.151,20 + taxa 115,12 = 1.266,32.

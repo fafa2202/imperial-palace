@@ -53,5 +53,32 @@ public class ReparoBanco implements CommandLineRunner {
         } catch (Exception e) {
             LOG.warn("ReparoBanco: coluna reservas.cupom_uso_contabilizado não aplicada ({}).", e.getMessage());
         }
+        // QA backend: colunas novas booleanas NOT NULL e as de trava
+        // otimista (@Version) precisam nascer com DEFAULT nas linhas
+        // antigas, senão o Hibernate não cria a coluna / a trava quebra.
+        String[][] colunas = {
+                {"reservas", "pontos_debitados BOOLEAN DEFAULT FALSE NOT NULL"},
+                {"reservas", "pontos_complemento_creditado BOOLEAN DEFAULT FALSE NOT NULL"},
+                {"reservas", "version BIGINT DEFAULT 0"},
+                {"contas", "version BIGINT DEFAULT 0"},
+                {"quartos", "version BIGINT DEFAULT 0"},
+                {"cupons", "version BIGINT DEFAULT 0"},
+                {"cartoes_salvos", "version BIGINT DEFAULT 0"},
+        };
+        for (String[] c : colunas) {
+            try {
+                jdbc.execute("ALTER TABLE " + c[0] + " ADD COLUMN IF NOT EXISTS " + c[1]);
+            } catch (Exception e) {
+                LOG.warn("ReparoBanco: coluna {}.{} não aplicada ({}).", c[0], c[1], e.getMessage());
+            }
+        }
+        // Linhas antigas com version NULL: a trava otimista espera número.
+        for (String tabela : new String[]{"reservas", "contas", "quartos", "cupons", "cartoes_salvos"}) {
+            try {
+                jdbc.execute("UPDATE " + tabela + " SET version = 0 WHERE version IS NULL");
+            } catch (Exception e) {
+                LOG.warn("ReparoBanco: version de {} não normalizada ({}).", tabela, e.getMessage());
+            }
+        }
     }
 }

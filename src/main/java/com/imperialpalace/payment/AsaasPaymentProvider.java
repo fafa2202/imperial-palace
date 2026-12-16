@@ -12,6 +12,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Provedor REAL (Asaas, API v3) — PIX e cartão de crédito.
@@ -146,7 +149,7 @@ public class AsaasPaymentProvider implements PaymentProvider {
             corpo.put("customer", clienteId);
             corpo.put("billingType", "PIX");
             corpo.put("value", valor.setScale(2, RoundingMode.HALF_UP));
-            corpo.put("dueDate", LocalDate.now().toString());
+            corpo.put("dueDate", LocalDate.now(ZoneId.of("America/Sao_Paulo")).toString());
             corpo.put("description", "Imperial Palace — reserva " + reservaId);
             corpo.put("externalReference", reservaId);
             JsonNode cobranca = post("/payments", corpo, 15);
@@ -206,7 +209,7 @@ public class AsaasPaymentProvider implements PaymentProvider {
             if (pagador != null && pagador.telefone() != null && !pagador.telefone().isBlank()) {
                 titular.put("phone", pagador.telefone().replaceAll("\\D", ""));
             }
-            return cobrarCartaoApi(corpo);
+            return cobrarCartaoApi(corpo, clienteId);
         } catch (AsaasException e) {
             return PaymentResult.recusado("Não consegui cobrar o cartão no Asaas: " + e.getMessage());
         }
@@ -219,7 +222,7 @@ public class AsaasPaymentProvider implements PaymentProvider {
             String clienteId = criarCliente(pagador);
             ObjectNode corpo = corpoCartao(reservaId, valor, clienteId, pagador, parcelas);
             corpo.put("creditCardToken", token);
-            return cobrarCartaoApi(corpo);
+            return cobrarCartaoApi(corpo, clienteId);
         } catch (AsaasException e) {
             return PaymentResult.recusado("Não consegui cobrar o cartão salvo no Asaas: " + e.getMessage());
         }
@@ -242,7 +245,7 @@ public class AsaasPaymentProvider implements PaymentProvider {
         } else {
             corpo.put("value", valor.setScale(2, RoundingMode.HALF_UP));
         }
-        corpo.put("dueDate", LocalDate.now().toString());
+        corpo.put("dueDate", LocalDate.now(ZoneId.of("America/Sao_Paulo")).toString());
         corpo.put("description", "Imperial Palace — reserva " + reservaId);
         corpo.put("externalReference", reservaId);
         if (pagador != null && pagador.remoteIp() != null && !pagador.remoteIp().isBlank()) {
@@ -252,14 +255,14 @@ public class AsaasPaymentProvider implements PaymentProvider {
     }
 
     /** Envia a cobrança de cartão e interpreta a resposta (aprovada ou 400). */
-    private PaymentResult cobrarCartaoApi(ObjectNode corpo) {
+    private PaymentResult cobrarCartaoApi(ObjectNode corpo, String clienteId) {
         try {
             JsonNode resp = post("/payments", corpo, 60);
             String status = resp.path("status").asText("");
             String payId = resp.path("id").asText("");
             if ("CONFIRMED".equals(status) || "RECEIVED".equals(status)) {
                 String token = resp.path("creditCardToken").asText(null);
-                return PaymentResult.aprovado("ASAAS-" + payId, token);
+                return PaymentResult.aprovadoExterno("ASAAS-" + payId, payId, clienteId, token);
             }
             return PaymentResult.recusado("Cartão não autorizado pelo Asaas (status " + status + ").");
         } catch (AsaasException e) {
@@ -268,13 +271,20 @@ public class AsaasPaymentProvider implements PaymentProvider {
     }
 
     @Override
-    public String consultarStatusPagamento(String pagamentoExternoId) {
-        if (pagamentoExternoId == null || pagamentoExternoId.isBlank()) return "DESCONHECIDO";
+    public PagamentoExterno consultarPagamento(String pagamentoExternoId) {
+        if (pagamentoExternoId == null || pagamentoExternoId.isBlank()) {
+            return new PagamentoExterno("DESCONHECIDO", null, null);
+        }
         try {
             JsonNode resp = get("/payments/" + pagamentoExternoId, 15);
-            return resp.path("status").asText("DESCONHECIDO");
+            BigDecimal valor = resp.hasNonNull("value")
+                    ? resp.path("value").decimalValue() : null;
+            // Cobrança parcelada: o total é totalValue quando presente.
+            if (resp.hasNonNull("totalValue")) valor = resp.path("totalValue").decimalValue();
+            return new PagamentoExterno(resp.path("status").asText("DESCONHECIDO"),
+                    resp.path("externalReference").asText(null), valor);
         } catch (Exception e) {
-            return "DESCONHECIDO";
+            return new PagamentoExterno("DESCONHECIDO", null, null);
         }
     }
 
@@ -316,6 +326,22 @@ public class AsaasPaymentProvider implements PaymentProvider {
     private String criarCliente(Pagador pagador) throws AsaasException {
         if (pagador != null && pagador.clienteExternoId() != null && !pagador.clienteExternoId().isBlank()) {
             return pagador.clienteExternoId();
+        }
+        // Sem id guardado: procura um cliente já existente com o mesmo
+        // e-mail antes de criar outro (o Asaas aceita duplicados — sem
+        // esta busca, cada pagamento sem id guardado criava um cliente).
+        if (pagador != null && pagador.email() != null && !pagador.email().isBlank()) {
+            try {
+                JsonNode busca = get("/customers?email="
+                        + URLEncoder.encode(pagador.email(), StandardCharsets.UTF_8), 15);
+                JsonNode dados = busca.path("data");
+                if (dados.isArray() && dados.size() > 0) {
+                    String existente = dados.get(0).path("id").asText(null);
+                    if (existente != null && !existente.isBlank()) return existente;
+                }
+            } catch (AsaasException ignorado) {
+                // Busca falhou: segue para a criação (melhor cobrar do que travar).
+            }
         }
         ObjectNode corpo = json.createObjectNode();
         corpo.put("name", pagador == null || pagador.nome() == null || pagador.nome().isBlank()
@@ -387,8 +413,8 @@ public class AsaasPaymentProvider implements PaymentProvider {
         } catch (Exception ignored) {
             // Cai para a mensagem genérica abaixo.
         }
-        String curto = corpo.length() > 200 ? corpo.substring(0, 200) : corpo;
-        return "Asaas devolveu HTTP " + status + (curto.isBlank() ? "" : " — " + curto);
+        // Nunca devolve o corpo cru do provedor para o hóspede.
+        return "O provedor de pagamento recusou a operação (HTTP " + status + "). Tente de novo.";
     }
 
     /** Erro da API Asaas (nunca carrega chave nem número de cartão). */

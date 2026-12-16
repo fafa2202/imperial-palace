@@ -13,7 +13,7 @@ import java.time.Instant;
  * painel do seu canal (ver ChatService.canalDoChat).
  */
 @Entity
-@Table(name = "conversas_chat")
+@Table(name = "conversas_chat", uniqueConstraints = @jakarta.persistence.UniqueConstraint(name = "uk_conversa_hospede_canal", columnNames = {"hospede_email", "canal"}))
 public class ConversaChat {
 
     @Id

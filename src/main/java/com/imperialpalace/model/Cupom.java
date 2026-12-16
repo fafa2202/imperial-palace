@@ -6,6 +6,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -50,6 +52,9 @@ public class Cupom {
     /** Quantas reservas já pagaram com este cupom. */
     private int usos = 0;
 
+    @Version
+    private Long version;
+
     public Cupom() {}
 
     public Long getId() { return id; }
@@ -71,5 +76,8 @@ public class Cupom {
     public boolean isAtivo() { return ativo; }
     public void setAtivo(boolean ativo) { this.ativo = ativo; }
     public int getUsos() { return usos; }
+    @JsonIgnore
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
     public void setUsos(int usos) { this.usos = usos; }
 }

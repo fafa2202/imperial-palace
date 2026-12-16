@@ -216,8 +216,10 @@ class Lote2QaTest {
         assertEquals(new BigDecimal("1560.00"), realocada.totalDiarias());
         assertEquals(new BigDecimal("616.00"), realocada.getDiferencaPendente());
         assertEquals(new BigDecimal("1716.00"), realocada.totalAPagar());
-        assertEquals(chaveAntiga, realocada.getChaveDigital(),
-                "a chave digital mantém o número do quarto do pagamento");
+        // Quarto novo = chave nova (a antiga não abre o quarto novo).
+        org.junit.jupiter.api.Assertions.assertNotEquals(chaveAntiga, realocada.getChaveDigital());
+        assertTrue(realocada.getChaveDigital().startsWith("IP-402-"));
+        String chaveNova = realocada.getChaveDigital();
         assertTrue(hotel.disponibilidade(406, DIA.plusDays(5), DIA.plusDays(7)).disponivel(),
                 "o quarto antigo volta livre (sem check-in)");
         assertFalse(hotel.quarto(406).orElseThrow().isEmLimpeza(), "sem check-in, não vai para limpeza");
@@ -229,7 +231,7 @@ class Lote2QaTest {
         Reserva paga = hotel.pagarCartao(r.getId(), "4111111111111111", 1);
         assertEquals(0, paga.getDiferencaPendente().compareTo(BigDecimal.ZERO));
         assertEquals(new BigDecimal("1716.00"), paga.getValorPago());
-        assertEquals(chaveAntiga, paga.getChaveDigital());
+        assertEquals(chaveNova, paga.getChaveDigital());
     }
 
     @Test

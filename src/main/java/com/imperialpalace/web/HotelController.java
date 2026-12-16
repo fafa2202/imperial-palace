@@ -58,6 +58,13 @@ public class HotelController {
     private final AuthService auth;
     private final PresencaService presenca;
     private final Environment env;
+    private final RateLimiter rateLimiter = new RateLimiter();
+
+    /** Teto por minuto configurável (testes sobem; produção usa o padrão). */
+    private int limite(String chave, int padrao) {
+        Integer v = env.getProperty("imperial.rate-limit." + chave, Integer.class);
+        return v == null ? padrao : v;
+    }
 
     public HotelController(HotelService hotel, PaymentProvider pagamento, AuthService auth,
                            PresencaService presenca, Environment env) {
@@ -90,6 +97,19 @@ public class HotelController {
             throw new AcessoNegadoException("Esta área é só para quem trabalha no hotel.");
         }
         return u;
+    }
+
+    /** Recepção ou Direção: quem mexe em reserva/financeiro/documento. */
+    private boolean ehRecepcaoOuDirecao(Usuario u) {
+        return !u.isCliente()
+                && ("recepcao".equals(AuthService.perfilEquipe(u.cargo(), u.setor()))
+                        || AuthService.ehLideranca(u.cargo()));
+    }
+
+    private void exigirRecepcaoOuDirecao(Usuario u, String acao) {
+        if (!ehRecepcaoOuDirecao(u)) {
+            throw new AcessoNegadoException("Só a Recepção ou a Direção pode " + acao + ".");
+        }
     }
 
     private Usuario exigirLideranca(String token) {
@@ -132,12 +152,22 @@ public class HotelController {
     public record LoginReq(String usuario, String senha) {}
 
     @PostMapping("/auth/login")
-    public ResponseEntity<?> login(@RequestBody LoginReq req) {
+    public ResponseEntity<?> login(@RequestBody(required = false) LoginReq req,
+                                   HttpServletRequest httpReq) {
+        rateLimiter.verificar("login:" + ipDaRequisicao(httpReq), limite("login", 30), java.time.Duration.ofMinutes(1));
+        if (req == null || req.usuario() == null || req.senha() == null) {
+            throw new IllegalArgumentException("Informe usuário e senha.");
+        }
         return auth.login(req.usuario(), req.senha())
                 .map(sessao -> ResponseEntity.ok(sessaoView(sessao,
-                        "Login de DEMONSTRAÇÃO — senha única imperial123, sem senha real guardada.")))
+                        "Login de DEMONSTRAÇÃO — use as credenciais da equipe.")))
                 .orElse(ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
-                        "erro", "Usuário ou senha de demonstração incorretos. A senha de demonstração é imperial123.")));
+                        "erro", "Usuário ou senha incorretos.")));
+    }
+
+    @GetMapping("/health")
+    public Map<String, String> health() {
+        return Map.of("status", "UP");
     }
 
     /**
@@ -145,7 +175,8 @@ public class HotelController {
      * e o AuthService só abre a conta pública hospede@teste.com.
      */
     @PostMapping("/auth/login-hospede-demo")
-    public ResponseEntity<?> loginHospedeDemo() {
+    public ResponseEntity<?> loginHospedeDemo(HttpServletRequest httpReq) {
+        rateLimiter.verificar("demo:" + ipDaRequisicao(httpReq), limite("demo", 20), java.time.Duration.ofMinutes(1));
         return ResponseEntity.ok(sessaoView(auth.loginHospedeDemo(),
                 "Você entrou na conta de demonstração de hóspede."));
     }
@@ -182,7 +213,10 @@ public class HotelController {
 
     /** Cadastro de cliente: cria a conta (salva no banco) e já entra. */
     @PostMapping("/auth/cadastro-cliente")
-    public ResponseEntity<?> cadastroCliente(@RequestBody CadastroClienteReq req) {
+    public ResponseEntity<?> cadastroCliente(@RequestBody(required = false) CadastroClienteReq req,
+                                             HttpServletRequest httpReq) {
+        rateLimiter.verificar("cadastro:" + ipDaRequisicao(httpReq), limite("cadastro", 10), java.time.Duration.ofMinutes(1));
+        if (req == null) throw new IllegalArgumentException("Informe nome, e-mail e senha.");
         try {
             AuthService.Sessao sessao = auth.cadastroCliente(req.nome(), req.email(), req.senha(),
                     req.dataNascimento(), req.preferenciasJson());
@@ -219,15 +253,18 @@ public class HotelController {
      * ajudar pelo canal cadastrado. Nenhuma senha é alterada aqui.
      */
     @PostMapping("/auth/esqueci-senha")
-    public Map<String, String> esqueciSenha(@RequestBody(required = false) EsqueciSenhaReq req) {
+    public Map<String, String> esqueciSenha(@RequestBody(required = false) EsqueciSenhaReq req,
+                                            HttpServletRequest httpReq) {
+        rateLimiter.verificar("esqueci:" + ipDaRequisicao(httpReq), limite("esqueci", 5), java.time.Duration.ofMinutes(1));
         String email = req == null || req.email() == null ? "" : req.email().trim().toLowerCase();
         if (!email.isBlank()) {
             auth.contaDe(AuthService.normalizarLogin(email))
                     .ifPresent(c -> hotel.registrarSolicitacaoSenha(c.getEmail()));
         }
+        // Texto honesto: não há envio de e-mail nesta versão.
         return Map.of("mensagem",
-                "Se o e-mail existir, enviamos as instruções de recuperação. "
-                        + "A recepção também foi avisada para ajudar você.");
+                "Se o e-mail existir, a recepção foi avisada e vai ajudar você "
+                        + "pelo canal cadastrado. Ainda não enviamos e-mail de recuperação.");
     }
 
     public record LogoutReq(String token) {}
@@ -267,6 +304,7 @@ public class HotelController {
         resp.put("nome", c.getNome());
         resp.put("cargo", c.getCargo());
         resp.put("plano", c.getPlano());
+        resp.put("planoPendente", c.getPlanoPendente() == null ? "" : c.getPlanoPendente());
         resp.put("pontos", c.getPontos());
         resp.put("pontosVitalicios", c.getPontosVitalicios());
         resp.put("dataNascimento", c.getDataNascimento() == null ? "" : c.getDataNascimento().toString());
@@ -288,8 +326,9 @@ public class HotelController {
 
     @PostMapping("/conta/perfil")
     public ResponseEntity<?> atualizarPerfil(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                            @RequestBody PerfilReq req) {
+                                            @RequestBody(required = false) PerfilReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe os dados do perfil.");
         Conta c = auth.atualizarPerfil(u.usuario(), req.nome(), req.telefone(),
                 req.documento(), req.documentoTipo(), req.dataNascimento(), req.bio());
         return ResponseEntity.ok(contaView(c));
@@ -313,8 +352,11 @@ public class HotelController {
 
     @PostMapping("/conta/email")
     public ResponseEntity<?> trocarEmail(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                         @RequestBody EmailReq req) {
+                                         @RequestBody(required = false) EmailReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null || req.novoEmail() == null) {
+            throw new IllegalArgumentException("Informe o novo e-mail.");
+        }
         String novo = auth.trocarEmail(u.usuario(), req.novoEmail());
         return ResponseEntity.ok(Map.of(
                 "email", novo,
@@ -325,9 +367,10 @@ public class HotelController {
 
     @PostMapping("/conta/senha")
     public ResponseEntity<?> trocarSenha(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                         @RequestBody SenhaReq req) {
+                                         @RequestBody(required = false) SenhaReq req) {
         Usuario u = exigirLogin(token);
-        auth.trocarSenha(u.usuario(), req.senhaAtual(), req.senhaNova(), req.confirmacao());
+        if (req == null) throw new IllegalArgumentException("Informe a senha atual e a nova.");
+        auth.trocarSenha(u.usuario(), req.senhaAtual(), req.senhaNova(), req.confirmacao(), token);
         return ResponseEntity.ok(Map.of("status", "ok", "mensagem", "Senha trocada."));
     }
 
@@ -335,9 +378,10 @@ public class HotelController {
 
     @PostMapping("/conta/config")
     public ResponseEntity<?> salvarConfig(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                          @RequestBody ConfigReq req) {
+                                          @RequestBody(required = false) ConfigReq req) {
         Usuario u = exigirLogin(token);
-        Conta c = auth.salvarConfig(u.usuario(), req.config() == null ? Map.of() : req.config());
+        Conta c = auth.salvarConfig(u.usuario(),
+                req == null || req.config() == null ? Map.of() : req.config());
         return ResponseEntity.ok(Map.of("status", "ok", "config", auth.configDe(c)));
     }
 
@@ -347,7 +391,7 @@ public class HotelController {
         return ResponseEntity.ok(auth.exportarDados(u.usuario()));
     }
 
-    public record ExcluirContaReq(Boolean confirmar) {}
+    public record ExcluirContaReq(Boolean confirmar, String senhaAtual) {}
 
     @DeleteMapping("/conta")
     public ResponseEntity<?> excluirConta(@RequestHeader(value = "X-Auth-Token", required = false) String token,
@@ -356,7 +400,7 @@ public class HotelController {
         if (req == null || !Boolean.TRUE.equals(req.confirmar())) {
             throw new IllegalArgumentException("Confirme a exclusão da conta.");
         }
-        auth.excluirConta(u.usuario());
+        auth.excluirConta(u.usuario(), req.senhaAtual());
         auth.logout(token);
         return ResponseEntity.ok(Map.of("status", "ok", "mensagem", "Conta excluída."));
     }
@@ -365,31 +409,42 @@ public class HotelController {
 
     @PostMapping("/conta/plano")
     public ResponseEntity<?> trocarPlano(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                         @RequestBody PlanoReq req) {
+                                         @RequestBody(required = false) PlanoReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe o plano.");
         Conta c = hotel.trocarPlano(u.usuario(), req.plano());
         Plano plano = Plano.de(req.plano());
-        if (plano == null) {
-            return ResponseEntity.ok(Map.of(
-                    "plano", "",
-                    "desconto", "0",
-                    "mensalidade", 0,
-                    "mensagem", "Plano cancelado — suas próximas reservas voltam ao valor cheio."));
+        Map<String, Object> resp = new LinkedHashMap<>();
+        if (plano == null || plano == Plano.ESSENCIAL) {
+            resp.put("plano", "");
+            resp.put("planoPendente", "");
+            resp.put("desconto", "0");
+            resp.put("mensalidade", 0);
+            resp.put("mensagem", "Plano Essencial (grátis) — sem desconto de plano pago.");
+            return ResponseEntity.ok(resp);
         }
-        return ResponseEntity.ok(Map.of(
-                "plano", c.getPlano(),
-                "desconto", plano.getDesconto().toString(),
-                "mensalidade", plano.getMensalidade(),
-                "mensagem", "Plano " + plano.getNome() + " ativo — " + plano.getDesconto().multiply(new BigDecimal("100")).intValue()
-                        + "% de desconto nas diárias."));
+        boolean ativo = plano.name().equals(c.getPlano());
+        resp.put("plano", c.getPlano() == null ? "" : c.getPlano());
+        resp.put("planoPendente", c.getPlanoPendente() == null ? "" : c.getPlanoPendente());
+        resp.put("desconto", ativo ? plano.getDesconto().toString() : "0");
+        resp.put("mensalidade", plano.getMensalidade());
+        resp.put("mensagem", ativo
+                ? "Plano " + plano.getNome() + " já está ativo."
+                : "Plano " + plano.getNome() + " aguardando pagamento da assinatura (R$ "
+                        + plano.getMensalidade().intValue()
+                        + "/mês). O desconto de "
+                        + plano.getDesconto().multiply(new BigDecimal("100")).intValue()
+                        + "% só vale depois da confirmação do pagamento.");
+        return ResponseEntity.ok(resp);
     }
 
     public record PreferenciasReq(String preferenciasJson, LocalDate dataNascimento) {}
 
     @PostMapping("/conta/preferencias")
     public ResponseEntity<?> salvarPreferencias(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                                @RequestBody PreferenciasReq req) {
+                                                @RequestBody(required = false) PreferenciasReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe as preferências.");
         if (req.preferenciasJson() != null) {
             hotel.salvarPreferencias(u.usuario(), req.preferenciasJson());
         }
@@ -415,16 +470,25 @@ public class HotelController {
 
     @GetMapping("/notificacoes")
     public ResponseEntity<?> notificacoes(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        String email = auth.validarToken(token).map(Usuario::usuario).orElse(null);
+        Usuario u = exigirLogin(token);
         return ResponseEntity.ok(Map.of(
-                "notificacoes", hotel.listarNotificacoes(email),
-                "naoLidas", hotel.contarNaoLidas(email)));
+                "notificacoes", hotel.listarNotificacoes(u.usuario()).stream().map(n -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", n.getId());
+                    m.put("titulo", n.getTitulo());
+                    m.put("mensagem", n.getMensagem());
+                    m.put("tipo", n.getTipo());
+                    m.put("lida", n.isLida());
+                    m.put("criadoEm", n.getCriadoEm() == null ? "" : n.getCriadoEm().toString());
+                    return m;
+                }).toList(),
+                "naoLidas", hotel.contarNaoLidas(u.usuario())));
     }
 
     @PostMapping("/notificacoes/lidas")
     public ResponseEntity<?> marcarLidas(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        String email = auth.validarToken(token).map(Usuario::usuario).orElse(null);
-        hotel.marcarNotificacoesLidas(email);
+        Usuario u = exigirLogin(token);
+        hotel.marcarNotificacoesLidas(u.usuario());
         return ResponseEntity.ok(Map.of("status", "ok"));
     }
 
@@ -433,17 +497,19 @@ public class HotelController {
     @GetMapping("/cartoes")
     public ResponseEntity<?> listarCartoes(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
-        return ResponseEntity.ok(hotel.listarCartoes(u.usuario()));
+        return ResponseEntity.ok(hotel.listarCartoes(u.usuario()).stream()
+                .map(HotelService::cartaoView).toList());
     }
 
     public record NovoCartaoReq(String numeroCartao, String nomeTitular, String validade) {}
 
     @PostMapping("/cartoes")
     public ResponseEntity<?> salvarCartao(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                          @RequestBody NovoCartaoReq req) {
+                                          @RequestBody(required = false) NovoCartaoReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe os dados do cartão.");
         CartaoSalvo cartao = hotel.salvarCartao(u.usuario(), req.numeroCartao(), req.nomeTitular(), req.validade());
-        return ResponseEntity.status(HttpStatus.CREATED).body(cartao);
+        return ResponseEntity.status(HttpStatus.CREATED).body(HotelService.cartaoView(cartao));
     }
 
     @DeleteMapping("/cartoes/{id}")
@@ -456,8 +522,25 @@ public class HotelController {
 
     // ---- quartos ----
     @GetMapping("/quartos")
-    public List<Quarto> quartos() {
-        return hotel.listarQuartos();
+    public List<Map<String, Object>> quartos() {
+        // Visão pública: sem motivo de manutenção, quem marcou limpeza etc.
+        return hotel.listarQuartos().stream().map(q -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("numero", q.getNumero());
+            m.put("tipo", q.getTipo());
+            m.put("nome", q.getNome());
+            m.put("descricao", q.getDescricao());
+            m.put("vista", q.getVista());
+            m.put("capacidade", q.getCapacidade());
+            m.put("metragemM2", q.getMetragemM2());
+            m.put("diaria", q.diariaEfetiva());
+            m.put("diariaBase", q.getDiaria());
+            m.put("descontoPercentual", q.getDescontoPercentual());
+            m.put("foto", q.getFoto());
+            m.put("emLimpeza", q.isEmLimpeza());
+            m.put("emManutencao", q.isEmManutencao());
+            return m;
+        }).toList();
     }
 
     /** Mapa do andar: quartos com "ocupado" e o aviso abaixo dos ocupados. */
@@ -531,8 +614,14 @@ public class HotelController {
                                             @RequestParam int quarto,
                                             @RequestParam LocalDate checkin,
                                             @RequestParam LocalDate checkout,
-                                            @RequestParam(required = false) String plano) {
-        HotelService.ValidacaoCupom v = hotel.validarCupomParaReserva(codigo, quarto, checkin, checkout, plano);
+                                            @RequestParam(required = false) String plano,
+                                            @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        // Desconto de plano só do plano REAL da conta logada; o parâmetro
+        // "plano" do cliente é ignorado.
+        String planoReal = auth.validarToken(token)
+                .flatMap(u -> auth.contaDe(u.usuario()))
+                .map(Conta::getPlano).orElse(null);
+        HotelService.ValidacaoCupom v = hotel.validarCupomParaReserva(codigo, quarto, checkin, checkout, planoReal);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("valido", v.valido());
         out.put("codigo", v.codigo());
@@ -563,7 +652,8 @@ public class HotelController {
      * conta. Devolve a contagem atual, igual ao GET /presenca/online.
      */
     @PostMapping("/presenca/heartbeat")
-    public Map<String, Object> heartbeat(@RequestBody HeartbeatReq req) {
+    public Map<String, Object> heartbeat(@RequestBody(required = false) HeartbeatReq req) {
+        if (req == null) throw new IllegalArgumentException("Sessão inválida.");
         presenca.heartbeat(req.sessaoId(), req.quarto());
         return presenca.online();
     }
@@ -599,9 +689,11 @@ public class HotelController {
         return ResponseEntity.ok(hotel.quartosLivres(checkin, checkout));
     }
 
-    /** Papéis da equipe (32 cargos, com login e setor). */
+    /** Papéis da equipe (32 cargos) — só com login de equipe. */
     @GetMapping("/equipe/papeis")
-    public Map<String, Object> papeisEquipe() {
+    public Map<String, Object> papeisEquipe(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token) {
+        exigirEquipe(token);
         List<Map<String, Object>> papeis = hotel.papeisEquipe();
         return Map.of("total", papeis.size(), "papeis", papeis);
     }
@@ -609,12 +701,21 @@ public class HotelController {
     @PostMapping("/reservas")
     public ResponseEntity<?> criarReserva(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
-            @RequestBody CriarReservaReq req) {
+            @RequestBody(required = false) CriarReservaReq req) {
         try {
+            if (req == null) throw new IllegalArgumentException("Informe os dados da reserva.");
             // Reserva exige login: a reserva fica gravada na conta logada,
             // nunca mais com conta nula (visitante não trava quarto).
             Usuario u = exigirLogin(token);
             String contaEmail = u.usuario();
+            // Documento validado ANTES de criar: erro não deixa trava órfã.
+            String docTipo = null;
+            if (req.documento() != null && !req.documento().isBlank()) {
+                docTipo = "PASSAPORTE".equalsIgnoreCase(req.documentoTipo()) ? "PASSAPORTE" : "CPF";
+                if (!CpfValidator.documentoValido(req.documento(), docTipo)) {
+                    throw new IllegalArgumentException("Documento inválido — confira o CPF ou o passaporte.");
+                }
+            }
             Reserva reserva = hotel.criarReserva(req.quartoNumero(), req.hospedeNome(),
                     req.checkin(), req.checkout(), contaEmail,
                     req.plano(),
@@ -627,12 +728,8 @@ public class HotelController {
             // Documento informado na conversa com a assistente (ou em outro
             // canal): fica guardado na reserva para o check-in online já
             // vir preenchido. Validado como no check-in.
-            if (req.documento() != null && !req.documento().isBlank()) {
-                String tipo = "PASSAPORTE".equalsIgnoreCase(req.documentoTipo()) ? "PASSAPORTE" : "CPF";
-                if (!CpfValidator.documentoValido(req.documento(), tipo)) {
-                    throw new IllegalArgumentException("Documento inválido — confira o CPF ou o passaporte.");
-                }
-                reserva = hotel.anexarDocumento(reserva, req.documento(), tipo);
+            if (docTipo != null) {
+                reserva = hotel.anexarDocumento(reserva, req.documento(), docTipo);
             }
             Map<String, Object> view = reservaView(reserva);
             view.put("previaPontos", hotel.previaPontos(reserva));
@@ -648,47 +745,66 @@ public class HotelController {
     public ResponseEntity<?> buscarReserva(@PathVariable String id,
                                            @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
-        return ResponseEntity.ok(reservaView(exigirReservaDonoOuEquipe(id, u)));
+        return ResponseEntity.ok(reservaViewEquipe(exigirReservaDonoOuEquipe(id, u), u));
     }
 
     // ---- consulta pública por código + e-mail (história 3a) ----
     // Sem login: a prova é código + e-mail juntos. Código errado OU e-mail
     // errado devolvem o mesmo 404, sem revelar qual dos dois falhou.
 
-    /** Consulta pública: quarto, datas, noites, total, status, chave e adicionais. */
+    /** Consulta pública mascarada (sem documento/chave/PIX), com rate-limit. */
     @GetMapping("/reservas/consultar")
     public ResponseEntity<?> consultarReserva(@RequestParam String codigo,
-                                              @RequestParam String email) {
-        return ResponseEntity.ok(reservaView(hotel.consultarReserva(codigo, email)));
+                                              @RequestParam String email,
+                                              HttpServletRequest httpReq) {
+        rateLimiter.verificar("consulta:" + ipDaRequisicao(httpReq), limite("consulta", 20), java.time.Duration.ofMinutes(1));
+        return ResponseEntity.ok(reservaViewConsulta(hotel.consultarReserva(codigo, email)));
     }
 
     /** Prévia da multa do cancelamento (consulta sem login, mesmo código + e-mail). */
     @GetMapping("/reservas/consultar/previsao-cancelamento")
     public ResponseEntity<?> previsaoCancelamentoConsulta(@RequestParam String codigo,
-                                                          @RequestParam String email) {
+                                                          @RequestParam String email,
+                                                          HttpServletRequest httpReq) {
+        rateLimiter.verificar("consulta:" + ipDaRequisicao(httpReq), limite("consulta", 20), java.time.Duration.ofMinutes(1));
         Reserva r = hotel.consultarReserva(codigo, email);
         return ResponseEntity.ok(hotel.calcularMulta(r));
     }
 
     public record ConsultaReq(String codigo, String email) {}
 
-    /** Cancelamento pela consulta pública (mesma regra do autoatendimento:
-     *  só antes do check-in; depois, só a Recepção cancela). */
+    /** Cancelamento: exige login do DONO (código+e-mail não cancelam mais). */
     @PostMapping("/reservas/consultar/cancelar")
-    public ResponseEntity<?> cancelarConsulta(@RequestBody ConsultaReq req) {
+    public ResponseEntity<?> cancelarConsulta(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @RequestBody(required = false) ConsultaReq req) {
+        Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe código e e-mail.");
         Reserva reserva = hotel.consultarReserva(req.codigo(), req.email());
+        if (reserva.getContaEmail() == null
+                || !reserva.getContaEmail().equalsIgnoreCase(u.usuario())) {
+            throw new AcessoNegadoException("Só o dono logado cancela a reserva.");
+        }
         return ResponseEntity.ok(reservaView(hotel.cancelarReservaAutoatendimento(
-                reserva.getId(), reserva.getContaEmail(), "Hóspede (consulta pública)")));
+                reserva.getId(), u.usuario(), u.cargo())));
     }
 
     public record AlterarDatasConsultaReq(String codigo, String email,
                                           LocalDate checkin, LocalDate checkout,
                                           Integer aceitarTrocaPara) {}
 
-    /** Alteração de datas pela consulta pública (prova código + e-mail). */
+    /** Alteração de datas: exige login do DONO. */
     @PostMapping("/reservas/consultar/alterar-datas")
-    public ResponseEntity<?> alterarDatasConsulta(@RequestBody AlterarDatasConsultaReq req) {
+    public ResponseEntity<?> alterarDatasConsulta(
+            @RequestHeader(value = "X-Auth-Token", required = false) String token,
+            @RequestBody(required = false) AlterarDatasConsultaReq req) {
+        Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe código, e-mail e as novas datas.");
         Reserva reserva = hotel.consultarReserva(req.codigo(), req.email());
+        if (reserva.getContaEmail() == null
+                || !reserva.getContaEmail().equalsIgnoreCase(u.usuario())) {
+            throw new AcessoNegadoException("Só o dono logado altera as datas.");
+        }
         return ResponseEntity.ok(alteracaoView(
                 hotel.alterarDatas(reserva.getId(), req.checkin(), req.checkout(), req.aceitarTrocaPara())));
     }
@@ -700,9 +816,11 @@ public class HotelController {
     @PostMapping("/reservas/{id}/alterar-datas")
     public ResponseEntity<?> alterarDatas(@PathVariable String id,
                                          @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                         @RequestBody AlterarDatasReq req) {
+                                         @RequestBody(required = false) AlterarDatasReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe as novas datas.");
         exigirReservaDonoOuEquipe(id, u);
+        if (!u.isCliente()) exigirRecepcaoOuDirecao(u, "alterar datas de reserva");
         return ResponseEntity.ok(alteracaoView(
                 hotel.alterarDatas(id, req.checkin(), req.checkout(), req.aceitarTrocaPara())));
     }
@@ -724,6 +842,7 @@ public class HotelController {
                                              @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
         exigirReservaDonoOuEquipe(id, u);
+        if (!u.isCliente()) exigirRecepcaoOuDirecao(u, "cancelar reserva");
         // Autoatendimento (hóspede): só antes do check-in. A equipe
         // (Recepção) pode cancelar depois do check-in.
         Reserva reserva = u.isCliente()
@@ -741,6 +860,7 @@ public class HotelController {
                                                     @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
         exigirReservaDonoOuEquipe(id, u);
+        if (!u.isCliente()) exigirRecepcaoOuDirecao(u, "ver a previsão de cancelamento");
         HotelService.PrevisaoCancelamento p = hotel.previsaoCancelamento(id);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("gratuita", p.gratuita());
@@ -772,8 +892,9 @@ public class HotelController {
     @PostMapping("/reservas/{id}/realocar")
     public ResponseEntity<?> realocar(@PathVariable String id,
                                       @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                      @RequestBody RealocarReq req) {
+                                      @RequestBody(required = false) RealocarReq req) {
         Usuario u = exigirEquipe(token);
+        if (req == null) throw new IllegalArgumentException("Informe o novo quarto.");
         Reserva r = hotel.realocarReserva(id, req.novoQuarto() == null ? 0 : req.novoQuarto(),
                 Boolean.TRUE.equals(req.isentarDiferenca()), req.motivo(),
                 u.cargo(), u.setor(), u.usuario());
@@ -794,9 +915,10 @@ public class HotelController {
     @PostMapping("/reservas/{id}/pagamento-cartao")
     public ResponseEntity<?> pagarCartao(@PathVariable String id,
                                          @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                         @RequestBody PagamentoCartaoReq req,
+                                         @RequestBody(required = false) PagamentoCartaoReq req,
                                          HttpServletRequest httpReq) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe os dados do cartão.");
         exigirReservaDono(id, u);
         Reserva reserva;
         if (req.cartaoSalvoId() != null) {
@@ -855,7 +977,10 @@ public class HotelController {
             @RequestBody Map<String, Object> corpo) {
         String esperado = env.getProperty("asaas.webhook-token");
         if (esperado == null || esperado.isBlank()) esperado = env.getProperty("ASAAS_WEBHOOK_TOKEN");
-        if (esperado == null || esperado.isBlank() || token == null || !token.equals(esperado)) {
+        if (esperado == null || esperado.isBlank() || token == null
+                || !java.security.MessageDigest.isEqual(
+                        token.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        esperado.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("ok", false));
         }
         String evento = corpo == null ? "" : String.valueOf(corpo.getOrDefault("event", ""));
@@ -881,8 +1006,9 @@ public class HotelController {
     @PostMapping("/reservas/{id}/checkin-online")
     public ResponseEntity<?> checkinOnline(@PathVariable String id,
                                            @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                           @RequestBody CheckinOnlineReq req) {
+                                           @RequestBody(required = false) CheckinOnlineReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe os dados do check-in.");
         exigirReservaDono(id, u);
         HotelService.CheckinResult resultado = hotel.checkinOnline(id, req.nomeCompleto(), req.documento(),
                 req.documentoTipo(), req.dataNascimento(), req.telefone(), req.endereco(),
@@ -904,10 +1030,22 @@ public class HotelController {
     @PostMapping("/reservas/{id}/quitar-saldo")
     public ResponseEntity<?> quitarSaldo(@PathVariable String id,
                                         @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                        @RequestBody QuitarSaldoReq req,
+                                        @RequestBody(required = false) QuitarSaldoReq req,
                                         HttpServletRequest httpReq) {
         Usuario u = exigirLogin(token);
-        exigirReservaDonoOuEquipe(id, u);
+        if (req == null) throw new IllegalArgumentException("Informe o meio de pagamento.");
+        // Dono quita como quiser; Recepção/Direção quita no balcão (PIX ou
+        // cartão digitado), mas NUNCA com o cartão salvo do hóspede.
+        if (u.isCliente()) {
+            exigirReservaDono(id, u);
+        } else {
+            exigirReservaDonoOuEquipe(id, u);
+            exigirRecepcaoOuDirecao(u, "quitar saldo");
+            if (req.cartaoSalvoId() != null) {
+                throw new AcessoNegadoException(
+                        "A equipe não usa o cartão salvo do hóspede.");
+            }
+        }
         return ResponseEntity.ok(reservaView(hotel.quitarSaldo(id,
                 req.meioPagamento() == null ? "CARTAO" : req.meioPagamento(),
                 req.numeroCartao(), req.cartaoSalvoId(),
@@ -919,14 +1057,15 @@ public class HotelController {
                                           @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
         exigirReservaDonoOuEquipe(id, u);
+        if (!u.isCliente()) exigirRecepcaoOuDirecao(u, "liberar a chave digital");
         return ResponseEntity.ok(reservaView(hotel.liberarChave(id)));
     }
 
     @PostMapping("/reservas/{id}/checkin")
     public Map<String, Object> checkin(@PathVariable String id,
                                        @RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        // Check-in de recepção: só quem trabalha no hotel.
         Usuario u = exigirEquipe(token);
+        exigirRecepcaoOuDirecao(u, "fazer check-in");
         Reserva r = hotel.checkin(id);
         hotel.registrarAuditoria(u.usuario(), u.cargo(), "CHECKIN", "reserva:" + id,
                 "PAGA", "PAGA — check-in feito",
@@ -942,9 +1081,10 @@ public class HotelController {
     @PostMapping("/reservas/{id}/checkout-digital")
     public ResponseEntity<?> checkoutDigital(@PathVariable String id,
                                              @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                             @RequestBody CheckoutDigitalReq req,
+                                             @RequestBody(required = false) CheckoutDigitalReq req,
                                              HttpServletRequest httpReq) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe os dados do check-out.");
         exigirReservaDono(id, u);
         HotelService.CheckoutResult resultado = hotel.checkoutDigital(id,
                 req.meioPagamento() == null ? "CARTAO" : req.meioPagamento(),
@@ -967,8 +1107,8 @@ public class HotelController {
     @PostMapping("/reservas/{id}/checkout")
     public Map<String, Object> checkout(@PathVariable String id,
                                         @RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        // Check-out de recepção: só quem trabalha no hotel.
         Usuario u = exigirEquipe(token);
+        exigirRecepcaoOuDirecao(u, "fazer check-out");
         Reserva r = hotel.checkout(id);
         hotel.registrarAuditoria(u.usuario(), u.cargo(), "CHECKOUT", "reserva:" + id,
                 "PAGA", "CONCLUIDA",
@@ -982,9 +1122,11 @@ public class HotelController {
     public ResponseEntity<?> extrato(@PathVariable String id,
                                      @RequestHeader(value = "X-Auth-Token", required = false) String token) {
         Usuario u = exigirLogin(token);
-        exigirReservaDonoOuEquipe(id, u);
-        return hotel.buscarReserva(id).map(r -> ResponseEntity.ok(extratoView(r)))
-                .orElse(ResponseEntity.notFound().build());
+        Reserva r = exigirReservaDonoOuEquipe(id, u);
+        if (!u.isCliente() && !ehRecepcaoOuDirecao(u)) {
+            throw new AcessoNegadoException("Só a Recepção ou a Direção vê o extrato do hóspede.");
+        }
+        return ResponseEntity.ok(extratoView(r));
     }
 
     @GetMapping("/reservas/{id}/extrato")
@@ -1000,8 +1142,9 @@ public class HotelController {
     @PostMapping("/hospede/{id}/consumo")
     public Map<String, Object> lancarConsumo(@PathVariable String id,
                                              @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                             @RequestBody ConsumoReq req) {
+                                             @RequestBody(required = false) ConsumoReq req) {
         Usuario u = exigirEquipe(token);
+        if (req == null) throw new IllegalArgumentException("Informe descrição e valor do consumo.");
         return reservaView(hotel.lancarConsumo(id, req.descricao(), req.valor(), req.setor(),
                 u.cargo(), u.setor(), u.usuario()));
     }
@@ -1011,9 +1154,11 @@ public class HotelController {
     @PostMapping("/reservas/{id}/pedido")
     public ResponseEntity<?> pedirNoQuarto(@PathVariable String id,
                                            @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                           @RequestBody PedidoReq req) {
+                                           @RequestBody(required = false) PedidoReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe o item do pedido.");
         exigirReservaDonoOuEquipe(id, u);
+        if (!u.isCliente()) exigirRecepcaoOuDirecao(u, "pedir no quarto pelo hóspede");
         return ResponseEntity.ok(reservaView(hotel.pedirNoQuarto(id, req.item(), req.quantidade())));
     }
 
@@ -1022,9 +1167,15 @@ public class HotelController {
     @PostMapping("/reservas/{id}/consumo-remover")
     public ResponseEntity<?> removerConsumo(@PathVariable String id,
                                             @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                            @RequestBody ConsumoRemoverReq req) {
+                                            @RequestBody(required = false) ConsumoRemoverReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null || req.item() == null) throw new IllegalArgumentException("Informe o item.");
         exigirReservaDonoOuEquipe(id, u);
+        if (!u.isCliente()) {
+            exigirRecepcaoOuDirecao(u, "remover consumo do extrato");
+            return ResponseEntity.ok(reservaView(
+                    hotel.removerConsumo(id, req.item(), u.usuario(), u.cargo(), true)));
+        }
         return ResponseEntity.ok(reservaView(hotel.removerConsumo(id, req.item())));
     }
 
@@ -1033,9 +1184,11 @@ public class HotelController {
     @PostMapping("/hospede/{id}/ficar-mais-dias")
     public ResponseEntity<?> ficarMaisDias(@PathVariable String id,
                                            @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                           @RequestBody FicarMaisDiasReq req) {
+                                           @RequestBody(required = false) FicarMaisDiasReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe quantos dias a mais.");
         exigirReservaDonoOuEquipe(id, u);
+        if (!u.isCliente()) exigirRecepcaoOuDirecao(u, "estender a estadia");
         HotelService.ExtensaoResult resultado =
                 hotel.ficarMaisDias(id, req.dias(), req.aceitarTrocaPara());
         return ResponseEntity.ok(Map.of(
@@ -1058,18 +1211,23 @@ public class HotelController {
      */
     @GetMapping("/equipe/painel")
     public Map<String, Object> painel(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                      @RequestParam(defaultValue = "recepcao") String perfil) {
+                                      @RequestParam(defaultValue = "recepcao") String perfil,
+                                      @RequestParam(defaultValue = "0") int pagina,
+                                      @RequestParam(defaultValue = "100") int tamanho) {
         Usuario u = exigirEquipe(token);
         String perfilReal = AuthService.perfilEquipe(u.cargo(), u.setor());
         boolean comValores = "recepcao".equals(perfilReal) || AuthService.podeVerFinanceiro(u.cargo());
-        List<Map<String, Object>> linhas = hotel.listarReservas().stream().map(r -> {
+        // Foto deduplicada por conta (não busca a mesma conta N vezes).
+        Map<String, String> fotoPorConta = new java.util.HashMap<>();
+        List<Map<String, Object>> linhas = hotel.listarReservas(pagina, tamanho).stream().map(r -> {
             Map<String, Object> linha = new LinkedHashMap<>();
             linha.put("reservaId", r.getId());
             linha.put("hospede", r.getHospedeNome());
             // Foto de perfil do hóspede (vazia quando não tem) — aparece ao
             // lado do nome no painel da equipe.
-            linha.put("foto", r.getContaEmail() == null ? "" : auth.contaDe(r.getContaEmail())
-                    .map(c -> c.getFotoUrl() == null ? "" : c.getFotoUrl()).orElse(""));
+            linha.put("foto", r.getContaEmail() == null ? ""
+                    : fotoPorConta.computeIfAbsent(r.getContaEmail(), email -> auth.contaDe(email)
+                            .map(c -> c.getFotoUrl() == null ? "" : c.getFotoUrl()).orElse("")));
             linha.put("quarto", r.getQuartoNumero());
             linha.put("checkin", r.getCheckin().toString());
             linha.put("checkout", r.getCheckout().toString());
@@ -1089,7 +1247,9 @@ public class HotelController {
         Map<String, Object> corpo = new LinkedHashMap<>();
         corpo.put("perfil", perfilReal);
         corpo.put("reservas", linhas);
-        corpo.put("alertas", hotel.listarAlertas().stream()
+        corpo.put("totalReservas", hotel.totalReservas());
+        corpo.put("pagina", Math.max(0, pagina));
+        corpo.put("alertas", hotel.listarAlertas(0, 100).stream()
                 .filter(a -> alertaParaPerfil(a, perfilReal))
                 .toList());
         corpo.put("legenda", "Verde = pago | Vermelho = devendo / bloqueado");
@@ -1125,7 +1285,10 @@ public class HotelController {
             return null;
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        if (o.get("alergias") instanceof String a && !a.isBlank()) out.put("alergias", a);
+        // Alergias (dado de saúde): só perfis que atendem o hóspede.
+        boolean atende = "recepcao".equals(perfil) || "concierge".equals(perfil)
+                || "restaurante".equals(perfil) || "spa".equals(perfil);
+        if (atende && o.get("alergias") instanceof String a && !a.isBlank()) out.put("alergias", a);
         boolean comidas = "concierge".equals(perfil) || "restaurante".equals(perfil) || "recepcao".equals(perfil);
         boolean quarto = "governanca".equals(perfil) || "camareira".equals(perfil) || "recepcao".equals(perfil);
         boolean lazer = "spa".equals(perfil) || "concierge".equals(perfil) || "recepcao".equals(perfil);
@@ -1192,10 +1355,12 @@ public class HotelController {
     }
 
     @GetMapping("/equipe/alertas")
-    public List<Alerta> alertas(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+    public List<Alerta> alertas(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                @RequestParam(defaultValue = "0") int pagina,
+                                @RequestParam(defaultValue = "100") int tamanho) {
         Usuario u = exigirEquipe(token);
         String perfil = AuthService.perfilEquipe(u.cargo(), u.setor());
-        return hotel.listarAlertas().stream()
+        return hotel.listarAlertas(pagina, tamanho).stream()
                 .filter(a -> alertaParaPerfil(a, perfil))
                 .toList();
     }
@@ -1210,7 +1375,7 @@ public class HotelController {
 
     // ---- manutenção de quarto (história 2) -------------------------------
 
-    public record ManutencaoReq(String motivo) {}
+    public record ManutencaoReq(String motivo, LocalDate manutencaoAte) {}
 
     /** Coloca um quarto "Em Manutenção" — só Governança ou Recepção (e a direção). */
     @PostMapping("/equipe/manutencao/{numero}/iniciar")
@@ -1219,7 +1384,7 @@ public class HotelController {
                                                @RequestBody(required = false) ManutencaoReq req) {
         Usuario u = exigirEquipe(token);
         return ResponseEntity.ok(hotel.iniciarManutencao(numero, u.cargo(), u.setor(), u.usuario(),
-                req == null ? null : req.motivo()));
+                req == null ? null : req.motivo(), req == null ? null : req.manutencaoAte()));
     }
 
     /** Encerra a manutenção — o quarto vai para "Aguardando Limpeza", nunca direto para "Disponível". */
@@ -1233,21 +1398,28 @@ public class HotelController {
     /** Quartos em manutenção (equipe). */
     @GetMapping("/equipe/manutencoes")
     public ResponseEntity<?> listarManutencoes(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        exigirEquipe(token);
+        Usuario u = exigirEquipe(token);
+        String perfil = AuthService.perfilEquipe(u.cargo(), u.setor());
+        if (!"governanca".equals(perfil) && !"recepcao".equals(perfil)
+                && !"manutencao".equals(perfil) && !AuthService.ehLideranca(u.cargo())) {
+            throw new AcessoNegadoException("Só Governança, Recepção, Manutenção ou Direção veem as manutenções.");
+        }
         return ResponseEntity.ok(hotel.listarManutencoes());
     }
 
     /** Chegadas de hoje (recepção): quem chega, com check-in feito ou não. */
     @GetMapping("/equipe/chegadas-hoje")
     public ResponseEntity<?> chegadasHoje(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        exigirEquipe(token);
+        Usuario u = exigirEquipe(token);
+        exigirRecepcaoOuDirecao(u, "ver as chegadas de hoje");
         return ResponseEntity.ok(hotel.chegadasHoje());
     }
 
     /** Saídas de hoje (recepção): quem sai, com check-out feito ou não. */
     @GetMapping("/equipe/saidas-hoje")
     public ResponseEntity<?> saidasHoje(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        exigirEquipe(token);
+        Usuario u = exigirEquipe(token);
+        exigirRecepcaoOuDirecao(u, "ver as saídas de hoje");
         return ResponseEntity.ok(hotel.saidasHoje());
     }
 
@@ -1276,8 +1448,9 @@ public class HotelController {
 
     @PutMapping("/admin/painel")
     public ResponseEntity<?> salvarPainelAdmin(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                               @RequestBody SalvarPainelReq req) {
+                                               @RequestBody(required = false) SalvarPainelReq req) {
         Usuario u = exigirLideranca(token);
+        if (req == null) throw new IllegalArgumentException("Informe o conteúdo do painel.");
         hotel.salvarPainelAdmin(u.cargo(), req.conteudoJson());
         hotel.registrarAuditoria(u.usuario(), u.cargo(), "PAINEL_ADMIN", "painel:" + u.cargo(),
                 "", "", "Painel administrativo salvo.");
@@ -1305,9 +1478,11 @@ public class HotelController {
 
     /** Log de auditoria completo, do mais recente para o mais antigo. */
     @GetMapping("/admin/auditoria")
-    public ResponseEntity<?> auditoria(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+    public ResponseEntity<?> auditoria(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                      @RequestParam(defaultValue = "0") int pagina,
+                                      @RequestParam(defaultValue = "200") int tamanho) {
         exigirGerencial(token);
-        return ResponseEntity.ok(hotel.listarAuditoria());
+        return ResponseEntity.ok(hotel.listarAuditoria(pagina, tamanho));
     }
 
     /** Política de cancelamento vigente (quem vê o financeiro). */
@@ -1332,8 +1507,9 @@ public class HotelController {
     @PutMapping("/admin/politica-cancelamento")
     public ResponseEntity<?> salvarPoliticaCancelamento(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
-            @RequestBody PoliticaCancelamentoReq req) {
+            @RequestBody(required = false) PoliticaCancelamentoReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe a política de cancelamento.");
         PoliticaCancelamento p = hotel.salvarPoliticaCancelamento(u.cargo(), u.usuario(),
                 req.janelaGratuitaHoras() == null ? 48 : req.janelaGratuitaHoras(),
                 req.modoMulta(), req.percentualMulta());
@@ -1367,8 +1543,9 @@ public class HotelController {
     @PutMapping("/admin/precificacao")
     public Map<String, Object> salvarPrecificacao(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
-            @RequestBody PrecificacaoReq req) {
+            @RequestBody(required = false) PrecificacaoReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe a precificação.");
         List<Temporada> temps = req.temporadas() == null ? List.of() : req.temporadas().stream().map(t -> {
             Temporada tp = new Temporada();
             tp.setNome(t.nome());
@@ -1398,8 +1575,9 @@ public class HotelController {
     @PostMapping("/admin/cupons")
     public ResponseEntity<?> criarCupom(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
-            @RequestBody CupomReq req) {
+            @RequestBody(required = false) CupomReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe os dados do cupom.");
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(cupomView(hotel.criarCupom(u.cargo(), u.usuario(), cupomDe(req))));
     }
@@ -1407,8 +1585,9 @@ public class HotelController {
     @PutMapping("/admin/cupons/{id}")
     public Map<String, Object> atualizarCupom(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
-            @PathVariable long id, @RequestBody CupomReq req) {
+            @PathVariable long id, @RequestBody(required = false) CupomReq req) {
         Usuario u = exigirLogin(token);
+        if (req == null) throw new IllegalArgumentException("Informe os dados do cupom.");
         return cupomView(hotel.atualizarCupom(u.cargo(), u.usuario(), id, cupomDe(req)));
     }
 
@@ -1450,7 +1629,9 @@ public class HotelController {
     }
 
     @GetMapping("/admin/usuarios")
-    public ResponseEntity<?> listarUsuarios(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
+    public ResponseEntity<?> listarUsuarios(@RequestHeader(value = "X-Auth-Token", required = false) String token,
+                                            @RequestParam(defaultValue = "0") int pagina,
+                                            @RequestParam(defaultValue = "100") int tamanho) {
         Usuario u = exigirLideranca(token);
         // E-mails de hóspedes: só Gerente Geral, Proprietário ou liderança
         // da Direção (Governanta/Gerente de Spa ficam de fora).
@@ -1458,21 +1639,62 @@ public class HotelController {
             throw new AcessoNegadoException(
                     "Só o Gerente Geral, o Proprietário e a liderança da Direção veem a lista de usuários.");
         }
-        return ResponseEntity.ok(hotel.listarUsuarios());
+        return ResponseEntity.ok(hotel.listarUsuarios(pagina, tamanho));
+    }
+
+    public record QuartoReq(Integer numero, String tipo, String nome, String descricao,
+                            String vista, Integer capacidade, Integer metragemM2,
+                            BigDecimal diaria, String foto) {
+        Quarto paraQuarto() {
+            Quarto q = new Quarto();
+            q.setNumero(numero == null ? 0 : numero);
+            q.setTipo(tipo);
+            q.setNome(nome);
+            q.setDescricao(descricao);
+            q.setVista(vista);
+            q.setCapacidade(capacidade == null ? 0 : capacidade);
+            q.setMetragemM2(metragemM2 == null ? 0 : metragemM2);
+            q.setDiaria(diaria);
+            q.setFoto(foto);
+            return q;
+        }
+    }
+
+    private Map<String, Object> quartoAdminView(Quarto q) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("numero", q.getNumero());
+        m.put("tipo", q.getTipo());
+        m.put("nome", q.getNome());
+        m.put("descricao", q.getDescricao());
+        m.put("vista", q.getVista());
+        m.put("capacidade", q.getCapacidade());
+        m.put("metragemM2", q.getMetragemM2());
+        m.put("diaria", q.getDiaria());
+        m.put("diariaEfetiva", q.diariaEfetiva());
+        m.put("descontoPercentual", q.getDescontoPercentual());
+        m.put("foto", q.getFoto());
+        m.put("emLimpeza", q.isEmLimpeza());
+        m.put("emManutencao", q.isEmManutencao());
+        return m;
     }
 
     @PostMapping("/admin/quartos")
     public ResponseEntity<?> criarQuarto(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                         @RequestBody Quarto quarto) {
+                                         @RequestBody(required = false) QuartoReq req) {
         Usuario u = exigirEquipe(token);
-        return ResponseEntity.status(HttpStatus.CREATED).body(hotel.criarQuarto(u.cargo(), quarto));
+        if (req == null) throw new IllegalArgumentException("Informe os dados do quarto.");
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(quartoAdminView(hotel.criarQuarto(u.cargo(), req.paraQuarto())));
     }
 
     @PutMapping("/admin/quartos/{numero}")
     public ResponseEntity<?> atualizarQuarto(@RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                            @PathVariable int numero, @RequestBody Quarto dados) {
+                                            @PathVariable int numero,
+                                            @RequestBody(required = false) QuartoReq req) {
         Usuario u = exigirEquipe(token);
-        return ResponseEntity.ok(hotel.atualizarQuarto(u.cargo(), u.usuario(), numero, dados));
+        if (req == null) throw new IllegalArgumentException("Informe os dados do quarto.");
+        return ResponseEntity.ok(quartoAdminView(
+                hotel.atualizarQuarto(u.cargo(), u.usuario(), numero, req.paraQuarto())));
     }
 
     public record DescontoReq(Integer descontoPercentual) {}
@@ -1481,33 +1703,115 @@ public class HotelController {
     @PostMapping("/admin/quartos/{numero}/desconto")
     public ResponseEntity<?> aplicarDesconto(@PathVariable int numero,
                                              @RequestHeader(value = "X-Auth-Token", required = false) String token,
-                                             @RequestBody DescontoReq req) {
+                                             @RequestBody(required = false) DescontoReq req) {
         Usuario u = exigirLideranca(token);
-        int desconto = req.descontoPercentual() == null ? 0 : req.descontoPercentual();
-        return ResponseEntity.ok(hotel.aplicarDesconto(u.cargo(), u.usuario(), numero, desconto));
+        int desconto = req == null || req.descontoPercentual() == null ? 0 : req.descontoPercentual();
+        return ResponseEntity.ok(quartoAdminView(hotel.aplicarDesconto(u.cargo(), u.usuario(), numero, desconto)));
     }
 
     @DeleteMapping("/admin/quartos/{numero}")
     public ResponseEntity<?> removerQuarto(@RequestHeader(value = "X-Auth-Token", required = false) String token,
                                            @PathVariable int numero) {
         Usuario u = exigirEquipe(token);
-        hotel.removerQuarto(u.cargo(), numero);
+        hotel.removerQuarto(u.cargo(), u.usuario(), numero);
         return ResponseEntity.ok(Map.of("status", "ok"));
     }
 
-    // ---- webhook Mercado Pago (modo real) ----
+    /**
+     * Webhook do Mercado Pago: FAIL-CLOSED. Sem segredo configurado
+     * (MP_WEBHOOK_SECRET / mercadopago.webhook-secret) recusa tudo.
+     * Com segredo, valida a assinatura HMAC (x-signature + x-request-id
+     * + data.id), consulta a cobrança na API do provedor e só confirma
+     * se estiver aprovada, com a referência e o valor certos.
+     */
     @PostMapping("/webhooks/mercadopago")
-    public Map<String, String> webhookMercadoPago(@RequestBody Map<String, Object> corpo) {
-        Object ref = corpo.get("external_reference");
-        if (ref != null) {
-            hotel.confirmarPagamentoWebhook(ref.toString());
+    public ResponseEntity<Map<String, String>> webhookMercadoPago(
+            @RequestHeader(value = "x-signature", required = false) String assinatura,
+            @RequestHeader(value = "x-request-id", required = false) String requestId,
+            @RequestParam(value = "data.id", required = false) String dataIdParam,
+            @RequestBody(required = false) Map<String, Object> corpo) {
+        String segredo = env.getProperty("mercadopago.webhook-secret");
+        if (segredo == null || segredo.isBlank()) segredo = env.getProperty("MP_WEBHOOK_SECRET");
+        if (segredo == null || segredo.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("status", "webhook não configurado"));
         }
-        return Map.of("status", "ok");
+        String dataId = dataIdParam;
+        if ((dataId == null || dataId.isBlank()) && corpo != null
+                && corpo.get("data") instanceof Map<?, ?> dados && dados.get("id") != null) {
+            dataId = String.valueOf(dados.get("id"));
+        }
+        if (dataId == null || dataId.isBlank()
+                || !com.imperialpalace.payment.MercadoPagoPaymentProvider
+                        .assinaturaValida(segredo, assinatura, requestId, dataId)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("status", "assinatura inválida"));
+        }
+        // Nunca confia no corpo: consulta a cobrança na API.
+        var externo = pagamento.consultarPagamento(dataId);
+        if (("RECEIVED".equals(externo.status()) || "CONFIRMED".equals(externo.status()))
+                && externo.externalReference() != null) {
+            hotel.confirmarPagamentoExterno(externo.externalReference(), dataId,
+                    externo.valor(), "Mercado Pago (webhook)");
+        }
+        return ResponseEntity.ok(Map.of("status", "ok"));
     }
 
     // ---- visões ------------------------------------------------------------
 
-    /** Visão pública da reserva (nunca expõe número de cartão — nem guardamos). */
+    /**
+     * Visão da consulta pública (código + e-mail, sem login): mascarada —
+     * sem documento, chave, PIX, e-mail nem id externo.
+     */
+    private Map<String, Object> reservaViewConsulta(Reserva r) {
+        Map<String, Object> view = reservaView(r);
+        view.put("contaEmail", "");
+        view.put("hospedeNome", mascararNome(r.getHospedeNome()));
+        view.put("documento", HotelService.mascararDocumento(r.getDocumento()));
+        view.put("chaveDigital", "");
+        view.put("chaveLiberada", false);
+        view.put("pixCopiaCola", "");
+        view.put("pixQrCodeImagem", "");
+        view.put("pixDiferencaCopiaCola", "");
+        view.put("pixDiferencaQrCodeImagem", "");
+        view.put("pagamentoExternoId", "");
+        view.put("pagoCom", "");
+        view.put("consumos", List.of());
+        return view;
+    }
+
+    private static String mascararNome(String nome) {
+        if (nome == null || nome.isBlank()) return "";
+        String[] partes = nome.trim().split("\\s+");
+        if (partes.length == 1) return partes[0];
+        return partes[0] + " " + partes[partes.length - 1].charAt(0) + ".";
+    }
+
+    /**
+     * Visão para equipe fora da Recepção/Direção: sem documento, chave,
+     * PIX nem valores — só o operacional (quarto, datas, status).
+     */
+    private Map<String, Object> reservaViewEquipe(Reserva r, Usuario u) {
+        if (u.isCliente() || ehRecepcaoOuDirecao(u)) return reservaView(r);
+        Map<String, Object> view = reservaView(r);
+        view.put("contaEmail", "");
+        view.put("documento", HotelService.mascararDocumento(r.getDocumento()));
+        view.put("chaveDigital", "");
+        view.put("pixCopiaCola", "");
+        view.put("pixQrCodeImagem", "");
+        view.put("pixDiferencaCopiaCola", "");
+        view.put("pixDiferencaQrCodeImagem", "");
+        view.put("pagamentoExternoId", "");
+        view.put("pagoCom", "");
+        view.put("valorPago", null);
+        view.put("totalGeral", null);
+        view.put("totalAPagar", null);
+        view.put("saldoRestante", null);
+        view.put("consumos", List.of());
+        return view;
+    }
+
+    /** Visão completa da reserva (dono ou Recepção/Direção). */
     private Map<String, Object> reservaView(Reserva r) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", r.getId());
@@ -1553,8 +1857,13 @@ public class HotelController {
         view.put("travaExpiraEm", r.getTravaExpiraEm() == null ? "" : r.getTravaExpiraEm().toString());
         view.put("pixExpiraEm", r.getPixExpiraEm() == null ? "" : r.getPixExpiraEm().toString());
         view.put("pixCopiaCola", r.getPixCopiaCola() == null ? "" : r.getPixCopiaCola());
-        view.put("chaveDigital", r.getChaveDigital() == null ? "" : r.getChaveDigital());
-        view.put("chaveLiberada", r.isChaveLiberada());
+        boolean terminal = r.getStatus() == Reserva.Status.CANCELADA
+                || r.getStatus() == Reserva.Status.CONCLUIDA
+                || r.getStatus() == Reserva.Status.NO_SHOW;
+        view.put("chaveDigital", terminal || r.getChaveDigital() == null ? "" : r.getChaveDigital());
+        view.put("chaveLiberada", !terminal && r.isChaveLiberada());
+        view.put("chaveExpiraEm", r.getChaveExpiraEm() == null ? "" : r.getChaveExpiraEm().toString());
+        view.put("reembolsoPendente", r.getReembolsoPendente());
         view.put("chaveLiberadaEm", r.getChaveLiberadaEm() == null ? "" : r.getChaveLiberadaEm().toString());
         view.put("pagoCom", r.getPagoCom() == null ? "" : r.getPagoCom());
         view.put("motivoBloqueio", r.getMotivoBloqueio() == null ? "" : r.getMotivoBloqueio());
@@ -1607,8 +1916,11 @@ public class HotelController {
         view.put("totalConsumos", r.totalConsumos());
         view.put("totalGeral", r.totalGeral());
         view.put("status", r.getStatus().name());
-        view.put("chaveDigital", r.getChaveDigital() == null ? "" : r.getChaveDigital());
-        view.put("chaveLiberada", r.isChaveLiberada());
+        boolean terminal = r.getStatus() == Reserva.Status.CANCELADA
+                || r.getStatus() == Reserva.Status.CONCLUIDA
+                || r.getStatus() == Reserva.Status.NO_SHOW;
+        view.put("chaveDigital", terminal || r.getChaveDigital() == null ? "" : r.getChaveDigital());
+        view.put("chaveLiberada", !terminal && r.isChaveLiberada());
         return view;
     }
 

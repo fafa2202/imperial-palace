@@ -49,6 +49,8 @@ class CancelamentoManutencaoTest {
     private AuthService auth;
     @Autowired
     private AuditoriaRepository auditorias;
+    @Autowired
+    private com.imperialpalace.repository.ReservaRepository reservasRepo;
 
     private static final LocalDate DIA = LocalDate.of(2026, 11, 12);
 
@@ -62,6 +64,15 @@ class CancelamentoManutencaoTest {
 
     private Reserva criar(int quarto, LocalDate ci, LocalDate co) {
         return hotel.criarReserva(quarto, "Hóspede Teste", ci, co, hospedeEmail, null, 0, 2, false, false, false);
+    }
+
+    /** Cria/paga e volta as datas no banco (criar no passado é recusado). */
+    private Reserva criarPassada(int quarto, LocalDate ci, LocalDate co) {
+        long noites = java.time.temporal.ChronoUnit.DAYS.between(ci, co);
+        Reserva r = pagar(criar(quarto, DIA, DIA.plusDays(noites)));
+        r.setCheckin(ci);
+        r.setCheckout(co);
+        return reservasRepo.save(r);
     }
 
     private Reserva pagar(Reserva r) {
@@ -90,10 +101,10 @@ class CancelamentoManutencaoTest {
         Reserva r = pagar(criar(402, DIA.plusDays(1), DIA.plusDays(3)));
         Reserva cancelada = hotel.cancelarReserva(r.getId(), hospedeEmail, "Cliente");
         assertEquals(Reserva.Status.CANCELADA, cancelada.getStatus());
-        assertEquals(new BigDecimal("780.00"), cancelada.getMultaCancelamento(),
-                "a multa é 1 diária base do quarto (R$ 780)");
-        assertEquals(new BigDecimal("1279.20"), cancelada.getReembolsoRegistrado(),
-                "líquido = R$ 2.059,20 − R$ 780");
+        // Multa = 1ª noite real (sex 936) líquida + taxa 10% = 1.029,60.
+        assertEquals(new BigDecimal("1029.60"), cancelada.getMultaCancelamento());
+        assertEquals(new BigDecimal("1029.60"), cancelada.getReembolsoRegistrado(),
+                "líquido = R$ 2.059,20 − R$ 1.029,60");
         assertTrue(cancelada.getMotivoBloqueio().contains("multa"),
                 "o motivo registra a multa: " + cancelada.getMotivoBloqueio());
     }
@@ -103,8 +114,8 @@ class CancelamentoManutencaoTest {
         Reserva r = pagar(criar(402, DIA.plusDays(1), DIA.plusDays(3)));
         HotelService.PrevisaoCancelamento p = hotel.previsaoCancelamento(r.getId());
         assertFalse(p.gratuita());
-        assertEquals(new BigDecimal("780.00"), p.multa());
-        assertEquals(new BigDecimal("1279.20"), p.valorLiquido());
+        assertEquals(new BigDecimal("1029.60"), p.multa());
+        assertEquals(new BigDecimal("1029.60"), p.valorLiquido());
         assertEquals(48, p.janelaHoras());
         assertEquals("DIARIA", p.modoMulta());
         // A reserva continua ativa — a prévia não cancela nada.
@@ -135,14 +146,14 @@ class CancelamentoManutencaoTest {
     @Test
     void noShowLiberaQuartoEAplicaMulta() {
         // Estadia 10–12/11 (check-in já passou, sem check-in feito).
-        Reserva r = pagar(criar(404, DIA.minusDays(2), DIA));
-        assertEquals(new BigDecimal("2750.00"), r.getValorPago());
+        Reserva r = criarPassada(404, DIA.minusDays(2), DIA);
+        assertEquals(new BigDecimal("3025.00"), r.getValorPago());
         Reserva noShow = hotel.marcarNoShow(r.getId(), "Recepcionista", "Recepção e Reservas",
                 "recepcionista@imperialpalace.com");
         assertEquals(Reserva.Status.NO_SHOW, noShow.getStatus());
-        assertEquals(new BigDecimal("1250.00"), noShow.getMultaCancelamento(),
-                "multa de cancelamento tardio: 1 diária da Suíte Imperial");
-        assertEquals(new BigDecimal("1500.00"), noShow.getReembolsoRegistrado());
+        // 1ª noite 1.250 + taxa 10% = 1.375 de multa; líquido 3.025 − 1.375.
+        assertEquals(new BigDecimal("1375.00"), noShow.getMultaCancelamento());
+        assertEquals(new BigDecimal("1650.00"), noShow.getReembolsoRegistrado());
         assertTrue(noShow.getNoShowEm() != null);
         assertTrue(noShow.getNoShowPor().contains("recepcionista@imperialpalace.com"));
         assertTrue(hotel.disponibilidade(404, DIA, DIA.plusDays(2)).disponivel(),
@@ -152,7 +163,7 @@ class CancelamentoManutencaoTest {
 
     @Test
     void noShowSoRecepcaoEMarcacaoInvalida() {
-        Reserva r = pagar(criar(404, DIA.minusDays(2), DIA));
+        Reserva r = criarPassada(404, DIA.minusDays(2), DIA);
         assertThrows(AcessoNegadoException.class, () ->
                 hotel.marcarNoShow(r.getId(), "Governanta", "Governança", "governanta@imperialpalace.com"));
         Reserva futura = pagar(criar(405, DIA.plusDays(5), DIA.plusDays(7)));
@@ -219,7 +230,7 @@ class CancelamentoManutencaoTest {
         // B: 403 (Suíte Família, R$ 950), 06–13/11, 7 noites (sex/sáb a
         // 1,2×: 1.140 + 1.140 + 950 × 5 = 7.030) → R$ 7.733,00.
         pagar(criar(402, DIA, DIA.plusDays(2)));
-        pagar(criar(403, DIA.minusDays(6), DIA.plusDays(1)));
+        criarPassada(403, DIA.minusDays(6), DIA.plusDays(1));
         Map<String, Object> hoje = hotel.kpis("hoje");
         assertEquals(8, hoje.get("taxaOcupacao"), "2 diárias ocupadas de 24 quartos = 8%");
         assertEquals(2, hoje.get("diariasOcupadas"));
@@ -246,8 +257,8 @@ class CancelamentoManutencaoTest {
         hotel.cancelarReserva(r.getId(), hospedeEmail, "Cliente");
         Map<String, Object> hoje = hotel.kpis("hoje");
         assertEquals(1, hoje.get("reservasCanceladas"), "o cancelamento de hoje conta no período");
-        assertEquals(new BigDecimal("780.00"), hoje.get("multas"));
-        assertEquals(new BigDecimal("1279.20"), hoje.get("reembolsos"));
+        assertEquals(new BigDecimal("1029.60"), hoje.get("multas"));
+        assertEquals(new BigDecimal("1029.60"), hoje.get("reembolsos"));
         assertEquals(new BigDecimal("0.00"), hoje.get("receita"), "reserva cancelada não é receita");
     }
 

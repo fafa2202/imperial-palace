@@ -11,6 +11,9 @@ public final class CpfValidator {
     /** CPF válido: 11 dígitos, não todos iguais, com os 2 dígitos verificadores corretos. */
     public static boolean cpfValido(String cpf) {
         if (cpf == null) return false;
+        // CPF com letras é inválido (não "limpa" a letra e aceita o resto):
+        // só dígitos e a pontuação usual (. - espaço) são aceitos.
+        if (!cpf.trim().matches("[0-9.\\- ]+")) return false;
         String digitos = cpf.replaceAll("\\D", "");
         if (digitos.length() != 11) return false;
         if (digitos.chars().distinct().count() == 1) return false;

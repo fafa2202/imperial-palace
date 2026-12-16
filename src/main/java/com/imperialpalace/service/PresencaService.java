@@ -39,12 +39,19 @@ public class PresencaService {
     }
 
     /** Registra (ou renova) uma sessão; quarto = o quarto que ela está vendo, ou null. */
+    /** Teto de sessões simultâneas (anti-DoS de presença). */
+    public static final int MAX_SESSOES = 10_000;
+
     public void heartbeat(String sessaoId, Integer quarto) {
-        if (sessaoId == null || sessaoId.isBlank()) {
+        if (sessaoId == null || sessaoId.isBlank() || sessaoId.length() > 64) {
             throw new IllegalArgumentException("Sessão inválida.");
         }
         if (quarto != null && (quarto < 100 || quarto > 999)) {
             throw new IllegalArgumentException("Quarto inválido.");
+        }
+        expirar();
+        if (!sessoes.containsKey(sessaoId) && sessoes.size() >= MAX_SESSOES) {
+            throw new IllegalStateException("Presença cheia no momento. Tente de novo em instantes.");
         }
         sessoes.put(sessaoId, new SessaoPresenca(sessaoId, quarto, Instant.now(clock)));
     }

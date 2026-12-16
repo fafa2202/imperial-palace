@@ -40,6 +40,9 @@ class ConfiguracoesTest {
     @Autowired
     private MockMvc mock;
 
+    @Autowired
+    private com.imperialpalace.repository.ReservaRepository reservasRepo;
+
     private String emailTeste() {
         return "teste-config-" + UUID.randomUUID().toString().substring(0, 8) + "@exemplo.com";
     }
@@ -95,10 +98,14 @@ class ConfiguracoesTest {
     }
 
     private void excluirConta(String token) throws Exception {
+        excluirConta(token, "senha123");
+    }
+
+    private void excluirConta(String token, String senha) throws Exception {
         mock.perform(delete("/api/conta")
                         .header("X-Auth-Token", token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"confirmar\":true}"))
+                        .content("{\"confirmar\":true,\"senhaAtual\":\"" + senha + "\"}"))
                 .andExpect(status().isOk());
     }
 
@@ -197,7 +204,7 @@ class ConfiguracoesTest {
             loginFalha(email, "senha123");
             login(email, "novaSenha1");
         } finally {
-            excluirConta(token);
+            excluirConta(token, "novaSenha1");
         }
     }
 
@@ -207,12 +214,12 @@ class ConfiguracoesTest {
         String token = cadastrar(email, "senha123");
         String reservaId = criarReserva(token, 403);
         try {
-            // E-mail duplicado (conta da equipe) → 409.
+            // E-mail da equipe: domínio reservado → 400.
             mock.perform(post("/api/conta/email")
                             .header("X-Auth-Token", token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"novoEmail\":\"recepcionista@imperialpalace.com\"}"))
-                    .andExpect(status().isConflict());
+                    .andExpect(status().isBadRequest());
             // E-mail inválido → 400.
             mock.perform(post("/api/conta/email")
                             .header("X-Auth-Token", token)
@@ -308,7 +315,7 @@ class ConfiguracoesTest {
     void exportarDadosTrazPerfilEReservasSemSenha() throws Exception {
         String email = emailTeste();
         String token = cadastrar(email, "senha123");
-        String reservaId = criarReserva(token, 404);
+        String reservaId = criarReserva(token, 408, LocalDate.now().plusDays(40), LocalDate.now().plusDays(42));
         try {
             MvcResult r = mock.perform(get("/api/conta/exportar").header("X-Auth-Token", token))
                     .andExpect(status().isOk())
@@ -343,7 +350,7 @@ class ConfiguracoesTest {
         mock.perform(delete("/api/conta")
                         .header("X-Auth-Token", token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"confirmar\":true}"))
+                        .content("{\"confirmar\":true,\"senhaAtual\":\"senha123\"}"))
                 .andExpect(status().isConflict());
         // Cancela a reserva e exclui: a conta some e o login falha.
         mock.perform(post("/api/reservas/" + reservaId + "/cancelar")
@@ -359,9 +366,14 @@ class ConfiguracoesTest {
     void excluirContaPermiteComReservaNoShow() throws Exception {
         String email = emailTeste();
         String token = cadastrar(email, "senha123");
-        // Reserva paga com check-in vencido (ontem → hoje).
-        String reservaId = criarReserva(token, 406, LocalDate.now().minusDays(2), LocalDate.now());
+        // Reserva paga; check-in vencido simulado voltando as datas no banco
+        // (criar no passado agora é recusado).
+        String reservaId = criarReserva(token, 406, LocalDate.now().plusDays(30), LocalDate.now().plusDays(32));
         pagarCartao(token, reservaId);
+        var reserva = reservasRepo.findById(reservaId).orElseThrow();
+        reserva.setCheckin(LocalDate.now().minusDays(2));
+        reserva.setCheckout(LocalDate.now());
+        reservasRepo.save(reserva);
         String recepcao = login("recepcionista@imperialpalace.com", "imperial123");
         mock.perform(post("/api/reservas/" + reservaId + "/no-show")
                         .header("X-Auth-Token", recepcao))
@@ -385,7 +397,7 @@ class ConfiguracoesTest {
             MvcResult r = mock.perform(delete("/api/conta")
                             .header("X-Auth-Token", token)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"confirmar\":true}"))
+                            .content("{\"confirmar\":true,\"senhaAtual\":\"senha123\"}"))
                     .andExpect(status().isConflict())
                     .andReturn();
             String corpo = r.getResponse().getContentAsString();

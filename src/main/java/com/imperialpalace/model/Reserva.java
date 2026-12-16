@@ -15,6 +15,7 @@ import jakarta.persistence.Lob;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -48,11 +49,16 @@ public class Reserva {
     @Id
     private String id;
 
+    /** Trava otimista: duas gravações simultâneas da mesma reserva não se sobrescrevem. */
+    @Version
+    private Long version;
+
     /** E-mail da conta do hóspede (pode ser nulo em reservas de demonstração sem login). */
     private String contaEmail;
 
     private int quartoNumero;
 
+    @Column(length = 120)
     private String hospedeNome;
 
     private LocalDate checkin;
@@ -93,13 +99,18 @@ public class Reserva {
 
     private Instant chaveLiberadaEm;
 
+    /** A chave digital expira no dia do check-out (14h, horário do hotel). */
+    private Instant chaveExpiraEm;
+
     /** A chave só pode abrir depois do check-in online e das 11h do dia da chegada. */
     private boolean chaveLiberada = false;
 
+    @Column(length = 1000)
     private String pagoCom;
 
     private Integer parcelas;
 
+    @Column(length = 1000)
     private String motivoBloqueio;
 
     /** Plano aplicado na reserva: ESSENCIAL, PLUS ou PREMIUM. */
@@ -139,6 +150,18 @@ public class Reserva {
 
     /** Valor líquido devolvido/registrado como reembolso (total pago − multa). */
     private BigDecimal reembolsoRegistrado = BigDecimal.ZERO;
+
+    /** Reembolso que o provedor ainda não confirmou (fica pendente p/ a equipe). */
+    private BigDecimal reembolsoPendente = BigDecimal.ZERO;
+
+    /** Os pontos usados no desconto já foram debitados (só debita uma vez). */
+    private boolean pontosDebitados = false;
+
+    /** Valor sobre o qual os pontos-base já foram creditados no check-in. */
+    private BigDecimal valorBasePontosCreditada;
+
+    /** O complemento de pontos do check-out já foi creditado (só uma vez). */
+    private boolean pontosComplementoCreditado = false;
 
     /** Quando a reserva foi cancelada ou marcada como No-Show. */
     private Instant canceladoEm;
@@ -238,7 +261,7 @@ public class Reserva {
 
     public Reserva(int quartoNumero, String hospedeNome, LocalDate checkin,
                    LocalDate checkout, BigDecimal diaria, Instant agora) {
-        this.id = UUID.randomUUID().toString().substring(0, 8);
+        this.id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         this.quartoNumero = quartoNumero;
         this.hospedeNome = hospedeNome;
         this.checkin = checkin;
@@ -249,6 +272,19 @@ public class Reserva {
     }
 
     public String getHospedeId() { return id; }
+    @JsonIgnore
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
+    public Instant getChaveExpiraEm() { return chaveExpiraEm; }
+    public void setChaveExpiraEm(Instant chaveExpiraEm) { this.chaveExpiraEm = chaveExpiraEm; }
+    public BigDecimal getReembolsoPendente() { return reembolsoPendente == null ? BigDecimal.ZERO : reembolsoPendente; }
+    public void setReembolsoPendente(BigDecimal reembolsoPendente) { this.reembolsoPendente = reembolsoPendente; }
+    public boolean isPontosDebitados() { return pontosDebitados; }
+    public void setPontosDebitados(boolean pontosDebitados) { this.pontosDebitados = pontosDebitados; }
+    public BigDecimal getValorBasePontosCreditada() { return valorBasePontosCreditada; }
+    public void setValorBasePontosCreditada(BigDecimal v) { this.valorBasePontosCreditada = v; }
+    public boolean isPontosComplementoCreditado() { return pontosComplementoCreditado; }
+    public void setPontosComplementoCreditado(boolean v) { this.pontosComplementoCreditado = v; }
 
     public long diarias() {
         return Math.max(1, java.time.temporal.ChronoUnit.DAYS.between(checkin, checkout));

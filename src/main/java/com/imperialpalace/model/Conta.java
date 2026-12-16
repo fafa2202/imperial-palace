@@ -7,6 +7,8 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Lob;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -26,6 +28,9 @@ public class Conta {
 
     @Id
     private String email;
+
+    @Version
+    private Long version;
 
     private String nome;
 
@@ -49,6 +54,11 @@ public class Conta {
 
     /** Plano do hóspede: ESSENCIAL, PLUS, PREMIUM ou null (sem plano). Conta nova começa sem plano. */
     private String plano;
+
+    /** Plano pago aguardando pagamento da mensalidade (não dá desconto ainda). */
+    private String planoPendente;
+
+    private Instant planoPendenteDesde;
 
     /** Saldo de pontos do Clube Imperial (usável). */
     private long pontos = 0;
@@ -115,6 +125,7 @@ public class Conta {
     public void setEmail(String email) { this.email = email; }
     public String getNome() { return nome; }
     public void setNome(String nome) { this.nome = nome; }
+    @JsonIgnore
     public String getSenhaHash() { return senhaHash; }
     public void setSenhaHash(String senhaHash) { this.senhaHash = senhaHash; }
     public String getTipo() { return tipo; }
@@ -147,6 +158,7 @@ public class Conta {
     public void setConfigJson(String configJson) { this.configJson = configJson; }
     public String getPreferenciasJson() { return preferenciasJson; }
     public void setPreferenciasJson(String preferenciasJson) { this.preferenciasJson = preferenciasJson; }
+    @JsonIgnore
     public String getAsaasCustomerId() { return asaasCustomerId; }
     public void setAsaasCustomerId(String asaasCustomerId) { this.asaasCustomerId = asaasCustomerId; }
     public String getFotoUrl() { return fotoUrl; }
@@ -156,6 +168,12 @@ public class Conta {
     public Instant getCriadoEm() { return criadoEm; }
     public void setCriadoEm(Instant criadoEm) { this.criadoEm = criadoEm; }
 
-    public boolean isHospede() { return "GUEST".equals(tipo); }
+    @JsonIgnore
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
+    public String getPlanoPendente() { return planoPendente; }
+    public void setPlanoPendente(String planoPendente) { this.planoPendente = planoPendente; }
+    public Instant getPlanoPendenteDesde() { return planoPendenteDesde; }
+    public void setPlanoPendenteDesde(Instant v) { this.planoPendenteDesde = v; }
     public boolean isEquipe() { return "STAFF".equals(tipo); }
 }

@@ -217,11 +217,11 @@ class PreferenciasWizardTest {
         org.junit.jupiter.api.Assertions.assertFalse(prefsConcierge.containsKey("acessibilidade"));
         org.junit.jupiter.api.Assertions.assertFalse(prefsConcierge.containsKey("contatoPreferido"));
 
-        // Governança: quarto/rotina + alergias; bebidas/comidas não.
+        // Governança: quarto/rotina; alergias (dado de saúde) só quem atende.
         // (Não existe "governanca@" — o login da Governança é a Governanta.)
         String governanca = login("governanta@imperialpalace.com");
         java.util.Map<String, Object> prefsGovernanca = prefsDaReserva(governanca, 404);
-        org.junit.jupiter.api.Assertions.assertEquals("sem glúten", prefsGovernanca.get("alergias"));
+        org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("alergias"));
         org.junit.jupiter.api.Assertions.assertEquals("firme", prefsGovernanca.get("travesseiro"));
         org.junit.jupiter.api.Assertions.assertEquals("07:00", prefsGovernanca.get("acordar"));
         org.junit.jupiter.api.Assertions.assertFalse(prefsGovernanca.containsKey("bebidas"));

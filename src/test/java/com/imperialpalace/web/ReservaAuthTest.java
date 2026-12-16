@@ -177,7 +177,7 @@ class ReservaAuthTest {
         String tokenOutro = criarOutroHospede();
         String tokenRecepcao = login("recepcionista@imperialpalace.com");
         // O check-in só abre no dia da chegada: a reserva é de hoje.
-        String reservaId = criarReserva(tokenDono, 404, LocalDate.now(), LocalDate.now().plusDays(2));
+        String reservaId = criarReserva(tokenDono, 305, LocalDate.now(), LocalDate.now().plusDays(2));
         try {
             pagar(tokenDono, reservaId);
             String corpo = "{\"nomeCompleto\":\"Teste Hospede\",\"documento\":\"11144477735\","

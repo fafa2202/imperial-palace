@@ -24,13 +24,4 @@ public record Usuario(
     }
 
     /** Visão pública da conta (nunca inclui senha — nem a de demonstração). */
-    public java.util.Map<String, Object> publico() {
-        return java.util.Map.of(
-                "usuario", usuario,
-                "nome", nome,
-                "cargo", cargo,
-                "setor", setor,
-                "respondeA", respondeA,
-                "descricao", descricao);
-    }
 }

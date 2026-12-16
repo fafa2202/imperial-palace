@@ -76,7 +76,19 @@ public interface PaymentProvider {
 
     /** Status atual de uma cobrança externa ("pay_..."). */
     default String consultarStatusPagamento(String pagamentoExternoId) {
-        return "DESCONHECIDO";
+        return consultarPagamento(pagamentoExternoId).status();
+    }
+
+    /** Cobrança externa consultada no provedor: status, referência e valor. */
+    record PagamentoExterno(String status, String externalReference, BigDecimal valor) {}
+
+    /**
+     * Consulta a cobrança no provedor para conferir status, reserva
+     * (externalReference) e valor antes de confirmar um webhook/polling —
+     * nunca confirmar só pelo que o corpo do webhook diz.
+     */
+    default PagamentoExterno consultarPagamento(String pagamentoExternoId) {
+        return new PagamentoExterno("DESCONHECIDO", null, null);
     }
 
     /** Cancela uma cobrança externa pendente (best-effort; o padrão não faz nada). */
@@ -111,6 +123,13 @@ public interface PaymentProvider {
         public static PaymentResult aprovado(String autorizacao, String cartaoToken) {
             return new PaymentResult(true, "Pagamento aprovado", autorizacao,
                     null, null, null, null, cartaoToken);
+        }
+
+        /** Aprovado com o id da cobrança externa (para reembolso depois). */
+        public static PaymentResult aprovadoExterno(String autorizacao, String pagamentoExternoId,
+                                                    String clienteExternoId, String cartaoToken) {
+            return new PaymentResult(true, "Pagamento aprovado", autorizacao,
+                    null, null, pagamentoExternoId, clienteExternoId, cartaoToken);
         }
 
         public static PaymentResult recusado(String motivo) {

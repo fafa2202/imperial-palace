@@ -5,6 +5,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.Instant;
 
@@ -39,6 +41,9 @@ public class CartaoSalvo {
 
     private Instant criadoEm;
 
+    @Version
+    private Long version;
+
     public CartaoSalvo() {}
 
     public CartaoSalvo(String contaEmail, String bandeira, String ultimos4,
@@ -63,8 +68,12 @@ public class CartaoSalvo {
     public void setNomeTitular(String nomeTitular) { this.nomeTitular = nomeTitular; }
     public String getValidade() { return validade; }
     public void setValidade(String validade) { this.validade = validade; }
+    @JsonIgnore
     public String getTokenAsaas() { return tokenAsaas; }
     public void setTokenAsaas(String tokenAsaas) { this.tokenAsaas = tokenAsaas; }
     public Instant getCriadoEm() { return criadoEm; }
+    @JsonIgnore
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
     public void setCriadoEm(Instant criadoEm) { this.criadoEm = criadoEm; }
 }

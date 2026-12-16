@@ -237,6 +237,7 @@ class HotelServiceTest {
         // O check-out só conclui com o saldo zerado (lote 2, história 1):
         // quita os R$ 8,00 antes de concluir.
         hotel.quitarSaldo(reserva.getId(), "CARTAO", "4111111111111111", null);
+        hotel.checkin(reserva.getId());
         hotel.checkout(reserva.getId());
 
         assertTrue(hotel.listarAlertas().stream()
@@ -353,6 +354,7 @@ class HotelServiceTest {
         Reserva futura = hotel.criarReserva(404, "Outro Hóspede", DIA.plusDays(3), DIA.plusDays(4));
         hotel.pagarCartao(futura.getId(), "4111111111111111", 1);
 
+        hotel.checkin(atual.getId());
         hotel.checkout(atual.getId());
         var q404 = hotel.mapaQuartos().stream().filter(m -> (int) m.get("numero") == 404).findFirst().orElseThrow();
         assertFalse(Boolean.TRUE.equals(q404.get("ocupado")), "depois do check-out o quarto fica livre");
@@ -402,12 +404,18 @@ class HotelServiceTest {
         // Relógio fixo em 12/11/2026. Reservas reais criadas aqui:
         // 401 ocupado (11/11–13/11), 407 ocupado com chegada hoje
         // (12/11–14/11), 301 com saída hoje (10/11–12/11, já desocupado).
-        Reserva r401 = hotel.criarReserva(401, "Hóspede A", DIA.minusDays(1), DIA.plusDays(1));
+        Reserva r401 = hotel.criarReserva(401, "Hóspede A", DIA, DIA.plusDays(2));
         hotel.pagarCartao(r401.getId(), "4111111111111111", 1);
+        r401.setCheckin(DIA.minusDays(1));
+        r401.setCheckout(DIA.plusDays(1));
+        reservas.save(r401);
         Reserva r407 = hotel.criarReserva(407, "Hóspede B", DIA, DIA.plusDays(2));
         hotel.pagarCartao(r407.getId(), "4111111111111111", 1);
-        Reserva r301 = hotel.criarReserva(301, "Hóspede C", DIA.minusDays(2), DIA);
+        Reserva r301 = hotel.criarReserva(301, "Hóspede C", DIA.plusDays(5), DIA.plusDays(7));
         hotel.pagarCartao(r301.getId(), "4111111111111111", 1);
+        r301.setCheckin(DIA.minusDays(2));
+        r301.setCheckout(DIA);
+        reservas.save(r301);
         var o = hotel.ocupacao();
         assertEquals(24, o.get("totalQuartos"));
         assertEquals(2, o.get("ocupados"));

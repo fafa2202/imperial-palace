@@ -75,8 +75,8 @@ class AuthServiceTest {
         String serializado = json.writeValueAsString(auth.meuPainel(mensageiro, hotel));
         assertFalse(serializado.contains("R$"),
                 "painel do mensageiro não pode conter valores em reais: " + serializado);
-        assertTrue(serializado.contains("402"),
-                "mensageiro deve ver a entrega de malas do 402: " + serializado);
+        assertFalse(serializado.contains("402 para o 405"),
+                "sem tarefa inventada de malas: " + serializado);
     }
 
     @Test
@@ -128,9 +128,10 @@ class AuthServiceTest {
             assertEquals("direcao", painel.get("tipo"));
             @SuppressWarnings("unchecked")
             Map<String, Object> indicadores = (Map<String, Object>) painel.get("indicadores");
-            assertEquals("80%", indicadores.get("Ocupação"));
-            assertEquals("R$ 500", indicadores.get("Diária média"));
-            assertEquals("R$ 400", indicadores.get("RevPAR"));
+            // Indicadores REAIS (nada de 80%/R$ 500 inventados).
+            assertTrue(indicadores.containsKey("Ocupação hoje"));
+            assertTrue(indicadores.containsKey("Receita no mês"));
+            assertFalse(indicadores.containsValue("80%"));
         }
     }
 
@@ -215,7 +216,7 @@ class AuthServiceTest {
             auth.cadastroCliente("João", "joao@email.com", "123");
             assertFalse(true, "senha com menos de 6 caracteres deveria ser recusada");
         } catch (IllegalArgumentException e) {
-            assertTrue(e.getMessage().contains("6 caracteres"));
+            assertTrue(e.getMessage().contains("6 a 72 caracteres"));
         }
         // E-mail inválido é recusado.
         try {
@@ -232,12 +233,12 @@ class AuthServiceTest {
         } catch (IllegalStateException e) {
             assertTrue(e.getMessage().contains("Já existe"));
         }
-        // E-mail de demonstração da equipe também não pode ser recadastrado.
+        // E-mail da equipe: domínio reservado, recusado no cadastro.
         try {
             auth.cadastroCliente("Falsa Camareira", "camareira@imperialpalace.com", "senha123");
             assertFalse(true, "e-mail da equipe não pode ser recadastrado como cliente");
-        } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("Já existe"));
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("reservado"));
         }
     }
 

@@ -9,6 +9,7 @@ import com.imperialpalace.repository.CartaoSalvoRepository;
 import com.imperialpalace.repository.ContaRepository;
 import com.imperialpalace.repository.ConversaChatRepository;
 import com.imperialpalace.repository.MensagemChatRepository;
+import com.imperialpalace.repository.NotificacaoLeituraRepository;
 import com.imperialpalace.repository.NotificacaoRepository;
 import com.imperialpalace.repository.ReservaRepository;
 import com.imperialpalace.repository.StoryChatRepository;
@@ -19,7 +20,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,6 +58,13 @@ public class AuthService {
     public static final String SENHA_DEMO = "imperial123";
     public static final String DOMINIO = "@imperialpalace.com";
     public static final String EMAIL_HOSPEDE_DEMO = "hospede@teste.com";
+
+    /** Contas demo efêmeras: uma por sessão de apresentação (isoladas). */
+    public static final String PREFIXO_DEMO_EFEMERA = "demo-";
+    public static final String DOMINIO_DEMO_EFEMERA = "@demo.imperialpalace.local";
+
+    /** Sessão vale 24h; depois disso é preciso entrar de novo. */
+    public static final Duration SESSAO_VALIDADE = Duration.ofHours(24);
 
     /** Os 12 cargos de liderança — têm painel administrativo completo (6 abas). */
     public static final Set<String> LIDERANCAS = Set.of(
@@ -163,20 +174,27 @@ public class AuthService {
     private final ReservaRepository reservas;
     private final CartaoSalvoRepository cartoes;
     private final NotificacaoRepository notificacoes;
+    private final NotificacaoLeituraRepository notificacaoLeituras;
     private final ConversaChatRepository conversasChat;
     private final MensagemChatRepository mensagensChat;
     private final StoryChatRepository storiesChat;
     private final PasswordEncoder senhas;
-    private final Map<String, Usuario> sessoes = new ConcurrentHashMap<>();
+    private record SessaoInfo(Usuario usuario, Instant expiraEm) {}
+
+    private final Map<String, SessaoInfo> sessoes = new ConcurrentHashMap<>();
+    /** Falhas de login recentes por conta (trava temporária anti força-bruta). */
+    private final Map<String, java.util.Deque<Instant>> falhasLogin = new ConcurrentHashMap<>();
 
     public AuthService(ContaRepository contas, ReservaRepository reservas,
                        CartaoSalvoRepository cartoes, NotificacaoRepository notificacoes,
+                       NotificacaoLeituraRepository notificacaoLeituras,
                        ConversaChatRepository conversasChat, MensagemChatRepository mensagensChat,
                        StoryChatRepository storiesChat, PasswordEncoder senhas) {
         this.contas = contas;
         this.reservas = reservas;
         this.cartoes = cartoes;
         this.notificacoes = notificacoes;
+        this.notificacaoLeituras = notificacaoLeituras;
         this.conversasChat = conversasChat;
         this.mensagensChat = mensagensChat;
         this.storiesChat = storiesChat;
@@ -221,15 +239,27 @@ public class AuthService {
 
     public Sessao cadastroCliente(String nome, String email, String senha,
                                   LocalDate dataNascimento, String preferenciasJson) {
-        if (nome == null || nome.isBlank()) {
-            throw new IllegalArgumentException("Informe o seu nome.");
+        if (nome == null || nome.isBlank() || nome.trim().length() > 120) {
+            throw new IllegalArgumentException("Informe o seu nome (até 120 caracteres).");
         }
         String emailNormalizado = email == null ? "" : email.trim().toLowerCase();
-        if (!emailNormalizado.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
+        if (emailNormalizado.length() > 254
+                || !emailNormalizado.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
             throw new IllegalArgumentException("Informe um e-mail válido, ex.: voce@email.com.");
         }
-        if (senha == null || senha.length() < 6) {
-            throw new IllegalArgumentException("A senha precisa ter pelo menos 6 caracteres.");
+        if (emailNormalizado.endsWith(DOMINIO) || emailNormalizado.endsWith(DOMINIO_DEMO_EFEMERA)) {
+            throw new IllegalArgumentException(
+                    "Este domínio é reservado à equipe do hotel. Use o seu e-mail pessoal.");
+        }
+        if (senha == null || senha.length() < 6 || senha.length() > 72) {
+            throw new IllegalArgumentException("A senha precisa ter de 6 a 72 caracteres.");
+        }
+        if (dataNascimento != null && (dataNascimento.isAfter(LocalDate.now(ZoneId.of("America/Sao_Paulo")))
+                || dataNascimento.getYear() < 1900)) {
+            throw new IllegalArgumentException("Data de nascimento inválida.");
+        }
+        if (preferenciasJson != null && preferenciasJson.length() > 4000) {
+            throw new IllegalArgumentException("Preferências muito longas.");
         }
         if (contas.existsById(emailNormalizado)) {
             throw new IllegalStateException("Já existe uma conta com este e-mail. Faça login.");
@@ -240,55 +270,111 @@ public class AuthService {
                 List.of("ver_minha_reserva", "ver_chave", "ver_extrato"));
         cliente.setDataNascimento(dataNascimento);
         cliente.setPreferenciasJson(preferenciasJson);
-        contas.save(cliente);
+        contas.saveAndFlush(cliente);
         Usuario usuario = usuarioDe(cliente);
-        String token = UUID.randomUUID().toString();
-        sessoes.put(token, usuario);
-        return new Sessao(token, usuario);
+        return new Sessao(criarSessao(usuario), usuario);
     }
 
     /**
-     * Login rápido da conta pública de demonstração de hóspede.
-     * O endpoint não recebe usuário nem senha e só pode abrir esta conta:
-     * nunca serve como atalho para contas reais ou da equipe. Se a conta
-     * demo ainda não existir neste banco, ela é criada como Cliente.
+     * Login rápido de demonstração de hóspede: cada clique cria uma conta
+     * demo EFÊMERA e isolada (demo-<id>@demo.imperialpalace.local) — dois
+     * visitantes nunca veem nem alteram os dados um do outro, e a antiga
+     * conta compartilhada hospede@teste.com não é mais aberta por aqui.
+     * Contas demo com mais de 24h são limpas (dados anonimizados).
      */
     @Transactional
     public Sessao loginHospedeDemo() {
-        Conta demo = contas.findById(EMAIL_HOSPEDE_DEMO).orElseGet(() -> contas.save(new Conta(
-                EMAIL_HOSPEDE_DEMO, "Hóspede de demonstração", senhas.encode("123456"),
+        limparDemosAntigas();
+        String email = PREFIXO_DEMO_EFEMERA + UUID.randomUUID().toString().substring(0, 12)
+                + DOMINIO_DEMO_EFEMERA;
+        Conta demo = contas.saveAndFlush(new Conta(
+                email, "Hóspede de demonstração", senhas.encode(UUID.randomUUID().toString()),
                 "GUEST", "Cliente", "Hóspede", "—",
-                "Conta de demonstração para apresentar o site como hóspede.",
-                List.of("ver_minha_reserva", "ver_chave", "ver_extrato"))));
-        if (!"Cliente".equals(demo.getCargo())) {
-            throw new IllegalStateException("A conta de demonstração de hóspede está indisponível.");
-        }
+                "Conta de demonstração isolada, criada para esta sessão de apresentação.",
+                List.of("ver_minha_reserva", "ver_chave", "ver_extrato")));
         Usuario usuario = usuarioDe(demo);
-        String token = UUID.randomUUID().toString();
-        sessoes.put(token, usuario);
-        return new Sessao(token, usuario);
+        return new Sessao(criarSessao(usuario), usuario);
     }
 
-    /** Login. Devolve a sessão (token) ou vazio se usuário/senha errados. */
+    public static boolean ehContaDemoEfemera(String email) {
+        return email != null && email.startsWith(PREFIXO_DEMO_EFEMERA)
+                && email.endsWith(DOMINIO_DEMO_EFEMERA);
+    }
+
+    /** Remove contas demo efêmeras com mais de 24h (best-effort). */
+    private void limparDemosAntigas() {
+        try {
+            contas.findByEmailStartingWithAndCriadoEmBefore(
+                            PREFIXO_DEMO_EFEMERA, Instant.now().minus(Duration.ofHours(24)))
+                    .stream().filter(c -> ehContaDemoEfemera(c.getEmail()))
+                    .forEach(c -> {
+                        try {
+                            excluirContaInterno(c.getEmail(), true);
+                        } catch (RuntimeException ignorado) {
+                            // Limpeza é best-effort; nunca bloqueia o login demo.
+                        }
+                    });
+        } catch (RuntimeException ignorado) {
+            // idem
+        }
+    }
+
+    private String criarSessao(Usuario usuario) {
+        String token = UUID.randomUUID().toString();
+        sessoes.put(token, new SessaoInfo(usuario, Instant.now().plus(SESSAO_VALIDADE)));
+        return token;
+    }
+
+    /** Revoga todas as sessões de uma conta (exceto, opcionalmente, a atual). */
+    public void revogarSessoes(String email, String excetoToken) {
+        sessoes.entrySet().removeIf(e -> e.getValue().usuario().usuario().equalsIgnoreCase(email)
+                && (excetoToken == null || !e.getKey().equals(excetoToken)));
+    }
+
+    /**
+     * Login. Devolve a sessão (token) ou vazio se usuário/senha errados.
+     * Anti força-bruta: 5 falhas em 15 min travam novas tentativas da
+     * conta até a janela passar (a resposta continua genérica).
+     */
     public Optional<Sessao> login(String usuario, String senha) {
-        if (senha == null) {
+        if (senha == null || usuario == null) {
             return Optional.empty();
         }
-        return contaDe(normalizarLogin(usuario))
-                .filter(c -> senhas.matches(senha, c.getSenhaHash()))
-                .map(c -> {
-                    Usuario u = usuarioDe(c);
-                    String token = UUID.randomUUID().toString();
-                    sessoes.put(token, u);
-                    return new Sessao(token, u);
-                });
+        String login = normalizarLogin(usuario);
+        Instant agora = Instant.now();
+        java.util.Deque<Instant> falhas = falhasLogin.get(login);
+        if (falhas != null) {
+            synchronized (falhas) {
+                falhas.removeIf(t -> t.isBefore(agora.minus(Duration.ofMinutes(15))));
+                if (falhas.size() >= 5) return Optional.empty();
+            }
+        }
+        Optional<Conta> conta = contaDe(login)
+                .filter(c -> senhas.matches(senha, c.getSenhaHash()));
+        if (conta.isEmpty()) {
+            java.util.Deque<Instant> fila = falhasLogin.computeIfAbsent(login,
+                    k -> new java.util.ArrayDeque<>());
+            synchronized (fila) {
+                fila.addLast(agora);
+            }
+            return Optional.empty();
+        }
+        falhasLogin.remove(login);
+        Usuario u = usuarioDe(conta.get());
+        return Optional.of(new Sessao(criarSessao(u), u));
     }
 
     public Optional<Usuario> validarToken(String token) {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
-        return Optional.ofNullable(sessoes.get(token.trim()));
+        SessaoInfo info = sessoes.get(token.trim());
+        if (info == null) return Optional.empty();
+        if (Instant.now().isAfter(info.expiraEm())) {
+            sessoes.remove(token.trim());
+            return Optional.empty();
+        }
+        return Optional.of(info.usuario());
     }
 
     public void logout(String token) {
@@ -376,16 +462,20 @@ public class AuthService {
                                  LocalDate dataNascimento, String bio) {
         Conta conta = contas.findById(email)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
-        if (nome == null || nome.isBlank()) {
-            throw new IllegalArgumentException("Informe o seu nome.");
+        if (nome == null || nome.isBlank() || nome.trim().length() > 120) {
+            throw new IllegalArgumentException("Informe o seu nome (até 120 caracteres).");
         }
         if (bio != null && bio.length() > 140) {
             throw new IllegalArgumentException("O campo \"Sobre mim\" tem no máximo 140 caracteres.");
         }
-        if (dataNascimento != null && dataNascimento.isAfter(LocalDate.now())) {
+        if (dataNascimento != null && dataNascimento.isAfter(LocalDate.now(ZoneId.of("America/Sao_Paulo")))) {
             throw new IllegalArgumentException("A data de nascimento não pode ser no futuro.");
         }
         String tel = telefone == null ? "" : telefone.replaceAll("\\D", "");
+        // Aceita o +55 do Brasil na frente: guarda só DDD + número.
+        if ((tel.length() == 12 || tel.length() == 13) && tel.startsWith("55")) {
+            tel = tel.substring(2);
+        }
         if (!tel.isEmpty() && tel.length() != 10 && tel.length() != 11) {
             throw new IllegalArgumentException("Informe um telefone com DDD, com 10 ou 11 dígitos.");
         }
@@ -403,6 +493,13 @@ public class AuthService {
             doc = "CPF".equals(tipo) ? doc.replaceAll("\\D", "") : doc.toUpperCase();
         } else {
             tipo = "";
+        }
+        if (conta.isEquipe()) {
+            // Conta de cargo é compartilhada pela equipe: perfil só muda
+            // telefone e bio — nome do cargo, documento e nascimento não.
+            conta.setTelefone(tel.isEmpty() ? null : tel);
+            conta.setBio(bio == null || bio.isBlank() ? null : bio.trim());
+            return contas.save(conta);
         }
         conta.setNome(nome.trim());
         conta.setTelefone(tel.isEmpty() ? null : tel);
@@ -425,6 +522,10 @@ public class AuthService {
      * null (sem foto). Erro de regra é IllegalArgumentException (400).
      */
     public static byte[] validarFoto(String foto) {
+        return validarFoto(foto, 5 * 1024 * 1024);
+    }
+
+    public static byte[] validarFoto(String foto, int maxBytes) {
         if (foto == null || foto.isBlank()) {
             return null;
         }
@@ -441,10 +542,24 @@ public class AuthService {
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Imagem inválida — escolha outra foto.");
         }
-        if (bytes.length > 5 * 1024 * 1024) {
-            throw new IllegalArgumentException("A foto tem no máximo 5 MB.");
+        if (bytes.length > maxBytes) {
+            throw new IllegalArgumentException("A foto tem no máximo "
+                    + (maxBytes / (1024 * 1024)) + " MB.");
         }
         if (bytes.length < 100) {
+            throw new IllegalArgumentException("Imagem inválida — escolha outra foto.");
+        }
+        // Magic bytes: o conteúdo precisa ser mesmo do tipo declarado no
+        // prefixo (não basta renomear um arquivo qualquer para .jpg).
+        boolean jpeg = bytes.length > 3
+                && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF;
+        boolean png = bytes.length > 8
+                && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
+        boolean webp = bytes.length > 12
+                && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+        boolean confere = prefixo.contains("jpeg") ? jpeg : prefixo.contains("png") ? png : webp;
+        if (!confere) {
             throw new IllegalArgumentException("Imagem inválida — escolha outra foto.");
         }
         return bytes;
@@ -471,8 +586,12 @@ public class AuthService {
     public String trocarEmail(String emailAtual, String novoEmail) {
         String atual = emailAtual == null ? "" : emailAtual.trim().toLowerCase();
         String novo = novoEmail == null ? "" : novoEmail.trim().toLowerCase();
-        if (!novo.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
+        if (novo.length() > 254 || !novo.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
             throw new IllegalArgumentException("Informe um e-mail válido, ex.: voce@email.com.");
+        }
+        if (novo.endsWith(DOMINIO) || novo.endsWith(DOMINIO_DEMO_EFEMERA)) {
+            throw new IllegalArgumentException(
+                    "Este domínio é reservado à equipe do hotel. Use o seu e-mail pessoal.");
         }
         if (novo.equals(atual)) {
             throw new IllegalArgumentException("O novo e-mail é igual ao atual.");
@@ -482,10 +601,20 @@ public class AuthService {
         }
         Conta antiga = contas.findById(atual)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (antiga.isEquipe()) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Conta de cargo da equipe não troca de e-mail — o login é o do cargo.");
+        }
+        if (ehContaDemoEfemera(atual)) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Conta de demonstração não troca de e-mail. Crie a sua conta para guardar os dados.");
+        }
         Conta nova = new Conta(novo, antiga.getNome(), antiga.getSenhaHash(),
                 antiga.getTipo(), antiga.getCargo(), antiga.getSetor(),
                 antiga.getRespondeA(), antiga.getDescricao(), antiga.getPermissoes());
         nova.setPlano(antiga.getPlano());
+        nova.setPlanoPendente(antiga.getPlanoPendente());
+        nova.setPlanoPendenteDesde(antiga.getPlanoPendenteDesde());
         nova.setPontos(antiga.getPontos());
         nova.setPontosVitalicios(antiga.getPontosVitalicios());
         nova.setDataNascimento(antiga.getDataNascimento());
@@ -494,8 +623,11 @@ public class AuthService {
         nova.setDocumentoTipo(antiga.getDocumentoTipo());
         nova.setConfigJson(antiga.getConfigJson());
         nova.setPreferenciasJson(antiga.getPreferenciasJson());
+        nova.setFotoUrl(antiga.getFotoUrl());
+        nova.setBio(antiga.getBio());
+        nova.setAsaasCustomerId(antiga.getAsaasCustomerId());
         nova.setCriadoEm(antiga.getCriadoEm());
-        contas.save(nova);
+        contas.saveAndFlush(nova);
         reservas.findByContaEmailOrderByCriadoEmDesc(atual).forEach(r -> {
             r.setContaEmail(novo);
             reservas.save(r);
@@ -508,9 +640,28 @@ public class AuthService {
             n.setDestinatario(novo);
             notificacoes.save(n);
         });
+        // Chat ao vivo e stories acompanham o e-mail novo (nada fica órfão).
+        conversasChat.findByHospedeEmail(atual).forEach(c -> {
+            c.setHospedeEmail(novo);
+            conversasChat.save(c);
+        });
+        mensagensChat.findByRemetenteEmailOrderByCriadoEmAsc(atual).forEach(m -> {
+            m.setRemetenteEmail(novo);
+            mensagensChat.save(m);
+        });
+        storiesChat.findByAutorEmail(atual).forEach(st -> {
+            st.setAutorEmail(novo);
+            storiesChat.save(st);
+        });
+        notificacaoLeituras.findByContaEmail(atual).forEach(l -> {
+            notificacaoLeituras.delete(l);
+            notificacaoLeituras.save(new com.imperialpalace.model.NotificacaoLeitura(
+                    novo, l.getNotificacaoId(), l.getLidaEm()));
+        });
         contas.delete(antiga);
         Usuario novoUsuario = usuarioDe(nova);
-        sessoes.replaceAll((token, u) -> u.usuario().equals(atual) ? novoUsuario : u);
+        sessoes.replaceAll((token, info) -> info.usuario().usuario().equals(atual)
+                ? new SessaoInfo(novoUsuario, info.expiraEm()) : info);
         return novo;
     }
 
@@ -520,13 +671,26 @@ public class AuthService {
      * o mesmo da criação de conta. A senha nunca é devolvida em resposta.
      */
     public void trocarSenha(String email, String senhaAtual, String senhaNova, String confirmacao) {
+        trocarSenha(email, senhaAtual, senhaNova, confirmacao, null);
+    }
+
+    public void trocarSenha(String email, String senhaAtual, String senhaNova, String confirmacao,
+                            String tokenAtual) {
         Conta conta = contas.findById(email)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (conta.isEquipe()) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Conta de cargo da equipe não troca a senha por aqui — fale com a direção.");
+        }
+        if (ehContaDemoEfemera(email)) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Conta de demonstração não troca a senha. Crie a sua conta.");
+        }
         if (senhaAtual == null || !senhas.matches(senhaAtual, conta.getSenhaHash())) {
             throw new IllegalArgumentException("A senha atual está incorreta.");
         }
-        if (senhaNova == null || senhaNova.length() < 6) {
-            throw new IllegalArgumentException("A senha nova precisa ter pelo menos 6 caracteres.");
+        if (senhaNova == null || senhaNova.length() < 6 || senhaNova.length() > 72) {
+            throw new IllegalArgumentException("A senha nova precisa ter de 6 a 72 caracteres.");
         }
         if (!senhaNova.equals(confirmacao)) {
             throw new IllegalArgumentException("A confirmação não bate com a senha nova.");
@@ -536,6 +700,8 @@ public class AuthService {
         }
         conta.setSenhaHash(senhas.encode(senhaNova));
         contas.save(conta);
+        // Senha trocada: as outras sessões caem (só a atual continua).
+        revogarSessoes(email, tokenAtual);
     }
 
     /**
@@ -591,6 +757,40 @@ public class AuthService {
             return v;
         }).toList();
         dados.put("cartoesSalvos", listaCartoes);
+        // LGPD completo: chat ao vivo, stories e notificações também são
+        // dados da conta e entram na exportação.
+        List<Map<String, Object>> listaChat = new ArrayList<>();
+        conversasChat.findByHospedeEmail(email).forEach(c -> {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("canal", c.getCanal());
+            v.put("mensagens", mensagensChat.findByConversaIdOrderByCriadoEmAscIdAsc(c.getId())
+                    .stream().map(m -> {
+                        Map<String, Object> mv = new LinkedHashMap<>();
+                        mv.put("remetente", m.getRemetenteTipo());
+                        mv.put("texto", m.getTexto() == null ? "" : m.getTexto());
+                        mv.put("temFoto", m.getFotoUrl() != null);
+                        mv.put("criadoEm", m.getCriadoEm() == null ? "" : m.getCriadoEm().toString());
+                        return mv;
+                    }).toList());
+            listaChat.add(v);
+        });
+        dados.put("chatAoVivo", listaChat);
+        dados.put("stories", storiesChat.findByAutorEmail(email).stream().map(st -> {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("legenda", st.getLegenda() == null ? "" : st.getLegenda());
+            v.put("criadoEm", st.getCriadoEm() == null ? "" : st.getCriadoEm().toString());
+            v.put("expiraEm", st.getExpiraEm() == null ? "" : st.getExpiraEm().toString());
+            return v;
+        }).toList());
+        dados.put("notificacoes", notificacoes
+                .findByDestinatarioInOrderByCriadoEmDesc(List.of(email)).stream().map(n -> {
+                    Map<String, Object> v = new LinkedHashMap<>();
+                    v.put("titulo", n.getTitulo());
+                    v.put("mensagem", n.getMensagem());
+                    v.put("criadoEm", n.getCriadoEm() == null ? "" : n.getCriadoEm().toString());
+                    return v;
+                }).toList());
+        perfil.put("planoPendente", conta.getPlanoPendente());
         return dados;
     }
 
@@ -605,15 +805,42 @@ public class AuthService {
      */
     @Transactional
     public void excluirConta(String email) {
+        excluirContaInterno(email, false);
+    }
+
+    /** Exclusão pedida pelo próprio hóspede: exige a senha atual. */
+    @Transactional
+    public void excluirConta(String email, String senhaAtual) {
         Conta conta = contas.findById(email)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (senhaAtual == null || !senhas.matches(senhaAtual, conta.getSenhaHash())) {
+            throw new IllegalArgumentException("Informe a senha atual para excluir a conta.");
+        }
+        excluirContaInterno(email, false);
+    }
+
+    /**
+     * Exclui a conta: cartões, notificações, chat e stories somem; as
+     * reservas terminais NÃO são apagadas (são o histórico financeiro do
+     * hotel) — ficam anonimizadas, sem nome, documento, contato nem chave.
+     * Conta de cargo da equipe não se exclui por aqui. Reserva ativa
+     * bloqueia (exceto na limpeza de conta demo efêmera antiga, que
+     * cancela a trava e anonimiza).
+     */
+    private void excluirContaInterno(String email, boolean limpezaDemo) {
+        Conta conta = contas.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
+        if (conta.isEquipe()) {
+            throw new com.imperialpalace.web.AcessoNegadoException(
+                    "Conta de cargo da equipe não pode ser excluída por aqui.");
+        }
         List<Reserva> todas = reservas.findByContaEmailOrderByCriadoEmDesc(email);
         List<Reserva> ativas = todas.stream()
                 .filter(r -> r.getStatus() != Reserva.Status.CANCELADA
                         && r.getStatus() != Reserva.Status.CONCLUIDA
                         && r.getStatus() != Reserva.Status.NO_SHOW)
                 .toList();
-        if (!ativas.isEmpty()) {
+        if (!ativas.isEmpty() && !limpezaDemo) {
             Reserva r = ativas.get(0);
             throw new IllegalStateException("Você ainda tem uma reserva ativa (quarto "
                     + r.getQuartoNumero() + ", " + r.getCheckin() + " → " + r.getCheckout()
@@ -621,17 +848,33 @@ public class AuthService {
         }
         cartoes.findByContaEmailOrderByCriadoEmDesc(email).forEach(cartoes::delete);
         notificacoes.findByDestinatarioInOrderByCriadoEmDesc(List.of(email)).forEach(notificacoes::delete);
-        // Chat ao vivo (§44): as conversas do hóspede (com as mensagens dos
-        // dois lados) e os stories dele somem junto com a conta — senão as
-        // mensagens e fotos ficariam órfãs no banco.
         conversasChat.findByHospedeEmail(email).forEach(c -> {
             mensagensChat.findByConversaId(c.getId()).forEach(mensagensChat::delete);
             conversasChat.delete(c);
         });
         storiesChat.findByAutorEmail(email).forEach(storiesChat::delete);
-        todas.forEach(reservas::delete);
+        notificacaoLeituras.deleteByContaEmail(email);
+        todas.forEach(r -> {
+            if (limpezaDemo && r.getStatus() != Reserva.Status.CONCLUIDA
+                    && r.getStatus() != Reserva.Status.CANCELADA
+                    && r.getStatus() != Reserva.Status.NO_SHOW) {
+                r.setStatus(Reserva.Status.CANCELADA);
+                r.setMotivoBloqueio("Conta de demonstração expirada.");
+            }
+            r.setContaEmail(null);
+            r.setHospedeNome("Hóspede removido");
+            r.setDocumento(null);
+            r.setDocumentoTipo(null);
+            r.setTelefone(null);
+            r.setEndereco(null);
+            r.setAcompanhantesJson(null);
+            r.setPedidosEspeciais(null);
+            r.setChaveDigital(null);
+            r.setChaveLiberada(false);
+            reservas.save(r);
+        });
         contas.delete(conta);
-        sessoes.entrySet().removeIf(e -> e.getValue().usuario().equals(email));
+        sessoes.entrySet().removeIf(e -> e.getValue().usuario().usuario().equals(email));
     }
 
     // ---- contas da equipe (demonstração, semeadas no banco) --------------
@@ -785,7 +1028,7 @@ public class AuthService {
                 painel.put("tipo", "direcao");
                 painel.put("titulo", "Painel da Direção");
                 painel.put("subtitulo", "Indicadores do hotel e situação das reservas.");
-                painel.put("indicadores", indicadores());
+                painel.put("indicadores", indicadores(hotel));
                 painel.put("reservas", linhasReserva(reservas, true));
                 painel.put("alertas", mensagensAlerta(hotel, null));
             }
@@ -843,7 +1086,7 @@ public class AuthService {
                 painel.put("tipo", "financeiro");
                 painel.put("titulo", "Painel Financeiro");
                 painel.put("subtitulo", "Caixa, relatórios e folha.");
-                painel.put("indicadores", indicadores());
+                painel.put("indicadores", indicadores(hotel));
                 painel.put("caixa", caixa(hotel));
                 painel.put("tarefas", tarefasFinanceiro(cargo));
             }
@@ -851,7 +1094,7 @@ public class AuthService {
                 painel.put("tipo", "manutencao");
                 painel.put("titulo", "Chamados de manutenção");
                 painel.put("subtitulo", "O que precisa de conserto no hotel.");
-                painel.put("tarefas", tarefasManutencao());
+                painel.put("tarefas", tarefasManutencao(hotel));
             }
             case "Segurança e Lazer" -> {
                 painel.put("tipo", "seguranca");
@@ -912,31 +1155,45 @@ public class AuthService {
                 + "e o extrato ao vivo, lançar um consumo ou ficar mais dias.");
     }
 
-    private Map<String, Object> indicadores() {
+    /** Indicadores REAIS do mês (KPIs das reservas) — nada inventado. */
+    private Map<String, Object> indicadores(HotelService hotel) {
+        Map<String, Object> kpis = hotel.kpis("mes");
+        Map<String, Object> ocupacao = hotel.ocupacao();
         Map<String, Object> ind = new LinkedHashMap<>();
-        ind.put("Ocupação", "80%");
-        ind.put("Diária média", "R$ 500");
-        ind.put("RevPAR", "R$ 400");
-        ind.put("Funcionários", "50");
+        ind.put("Ocupação hoje", ocupacao.get("taxaOcupacao") + "%");
+        ind.put("Ocupação no mês", kpis.get("taxaOcupacao") + "%");
+        ind.put("Receita no mês", brl((BigDecimal) kpis.get("receita")));
+        ind.put("Reservas ativas", String.valueOf(kpis.get("reservasAtivas")));
+        ind.put("Funcionários (cargos)", String.valueOf(contas.countByTipo("STAFF")));
         return ind;
     }
 
+    /** Caixa real: valor efetivamente pago + multas − reembolsos registrados. */
     private Map<String, Object> caixa(HotelService hotel) {
-        BigDecimal diarias = hotel.listarReservas().stream()
-                .filter(Reserva::isPago)
-                .map(Reserva::totalDiarias).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal consumos = hotel.listarReservas().stream()
-                .map(Reserva::totalConsumos).reduce(BigDecimal.ZERO, BigDecimal::add);
+        List<Reserva> todas = hotel.listarReservas();
+        BigDecimal recebido = todas.stream()
+                .filter(r -> r.getStatus() == Reserva.Status.PAGA
+                        || r.getStatus() == Reserva.Status.CONCLUIDA)
+                .map(r -> r.getValorPago() == null ? BigDecimal.ZERO : r.getValorPago())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal multas = todas.stream()
+                .map(Reserva::getMultaCancelamento).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal reembolsos = todas.stream()
+                .map(Reserva::getReembolsoRegistrado).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal pendente = todas.stream()
+                .map(Reserva::getReembolsoPendente).reduce(BigDecimal.ZERO, BigDecimal::add);
         Map<String, Object> caixa = new LinkedHashMap<>();
-        caixa.put("Receita de diárias (reservas pagas)", brl(diarias));
-        caixa.put("Receita de consumos", brl(consumos));
-        caixa.put("Receita total", brl(diarias.add(consumos)));
+        caixa.put("Recebido (reservas pagas/concluídas)", brl(recebido));
+        caixa.put("Multas de cancelamento/no-show", brl(multas));
+        caixa.put("Reembolsos registrados", brl(reembolsos));
+        caixa.put("Reembolsos pendentes", brl(pendente));
+        caixa.put("Saldo (recebido + multas − reembolsos)", brl(recebido.add(multas).subtract(reembolsos)));
         return caixa;
     }
 
     /** Linhas de reserva; comValores=false omite qualquer valor financeiro. */
     private List<Map<String, Object>> linhasReserva(List<Reserva> reservas, boolean comValores) {
-        return reservas.stream().map(r -> {
+        return reservas.stream().limit(100).map(r -> {
             Map<String, Object> linha = new LinkedHashMap<>();
             linha.put("hospede", r.getHospedeNome());
             // Foto de perfil do hóspede (vazia quando não tem) — aparece ao
@@ -989,8 +1246,6 @@ public class AuthService {
         hotel.listarAlertas().stream()
                 .filter(a -> "mensageiro".equals(a.para()))
                 .forEach(a -> tarefas.add(tarefa(a.mensagem(), "Aviso automático do sistema", "Pendente")));
-        tarefas.add(tarefa("Levar malas do quarto 402 para o 405 às 11h",
-                "Troca de quarto por conflito — hóspede pediu +2 dias.", "Agendado"));
         tarefas.add(tarefa("Receber hóspedes na entrada",
                 "Ajudar com as malas na chegada e na saída.", "Rotina"));
         return tarefas;
@@ -1110,33 +1365,35 @@ public class AuthService {
     }
 
     private List<Map<String, String>> tarefasFinanceiro(String cargo) {
-        List<Map<String, String>> tarefas = new ArrayList<>();
-        switch (cargo) {
-            case "RH" -> {
-                tarefas.add(tarefa("Folha de pagamento — 50 funcionários", "Fechar a folha do mês.", "Pendente"));
-                tarefas.add(tarefa("Treinamento da equipe", "Treinar novos recepcionistas.", "Agendado"));
-            }
-            case "Analista de Compras" -> {
-                tarefas.add(tarefa("Comprar 1.536 sabonetes", "Pedido em compras — repor o estoque.", "Pendente"));
-                tarefas.add(tarefa("Repor toalhas e roupa de cama", "Pedido ao fornecedor.", "Pendente"));
-            }
-            case "Contador" -> {
-                tarefas.add(tarefa("Impostos do mês", "Apurar e classificar as receitas.", "Pendente"));
-                tarefas.add(tarefa("Créditos tributários", "Conferir a quantidade de créditos.", "Pendente"));
-            }
-            default -> {
-                tarefas.add(tarefa("Fechar o caixa do dia", "Conferir débitos, recebimentos e fluxo de caixa.", "Pendente"));
-                tarefas.add(tarefa("Painel de resultado", "Lucro, despesas e indicadores de receita.", "Rotina"));
-            }
-        }
-        return tarefas;
+        return switch (cargo) {
+            case "RH" -> List.of(
+                    tarefa("Equipe do hotel", contas.countByTipo("STAFF") + " cargos cadastrados.", "Rotina"),
+                    tarefa("Treinamento da equipe", "Treinar novos recepcionistas.", "Rotina"));
+            case "Analista de Compras" -> List.of(
+                    tarefa("Repor estoque", "Conferir itens de governança e frigobar.", "Rotina"));
+            case "Contador" -> List.of(
+                    tarefa("Impostos do mês", "Apurar e classificar as receitas.", "Rotina"));
+            default -> List.of(
+                    tarefa("Fechar o caixa do dia", "Conferir débitos, recebimentos e fluxo de caixa.", "Rotina"),
+                    tarefa("Painel de resultado", "Lucro, despesas e indicadores de receita.", "Rotina"));
+        };
     }
 
-    private List<Map<String, String>> tarefasManutencao() {
-        return List.of(
-                tarefa("Ar-condicionado do quarto 403", "Não está gelando — verificar o aparelho.", "Pendente"),
-                tarefa("Piscina — tratamento da água", "Medir o cloro e limpar o filtro.", "Rotina"),
-                tarefa("Jardim — rega e poda", "Cuidar das áreas verdes do hotel.", "Rotina"));
+    /** Manutenção: só quartos em manutenção de verdade + rotina. */
+    private List<Map<String, String>> tarefasManutencao(HotelService hotel) {
+        List<Map<String, String>> tarefas = new ArrayList<>();
+        hotel.listarManutencoes().forEach(m -> tarefas.add(tarefa(
+                "Quarto " + m.get("quarto") + " em manutenção",
+                (m.get("motivo") == null || String.valueOf(m.get("motivo")).isBlank()
+                        ? "Sem motivo registrado." : String.valueOf(m.get("motivo"))),
+                "Pendente")));
+        if (tarefas.isEmpty()) {
+            tarefas.add(tarefa("Nenhum quarto em manutenção",
+                    "Os bloqueios de manutenção aparecem aqui automaticamente.", "OK"));
+        }
+        tarefas.add(tarefa("Piscina — tratamento da água", "Medir o cloro e limpar o filtro.", "Rotina"));
+        tarefas.add(tarefa("Jardim — rega e poda", "Cuidar das áreas verdes do hotel.", "Rotina"));
+        return tarefas;
     }
 
     private String tituloSeguranca(String cargo) {

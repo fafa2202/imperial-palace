@@ -121,12 +121,18 @@ class ConsultaReservaTest {
     }
 
     @Test
-    void consultar_cancelarSemLogin_funcionaComProva() throws Exception {
+    void consultar_cancelarSemLogin_401_eComDonoLogado_funciona() throws Exception {
         String token = hospedeToken;
         LocalDate ci = LocalDate.now().plusDays(45);
         LocalDate co = LocalDate.now().plusDays(47);
         String id = criarReserva(token, 408, ci, co);
+        // Sem login não cancela mais (código+e-mail não bastam).
         mock.perform(post("/api/reservas/consultar/cancelar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigo\":\"" + id + "\",\"email\":\"" + hospedeEmail + "\"}"))
+                .andExpect(status().isUnauthorized());
+        mock.perform(post("/api/reservas/consultar/cancelar")
+                        .header("X-Auth-Token", token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"codigo\":\"" + id + "\",\"email\":\"" + hospedeEmail + "\"}"))
                 .andExpect(status().isOk())
@@ -140,6 +146,7 @@ class ConsultaReservaTest {
         LocalDate co = LocalDate.now().plusDays(47);
         String id = criarReserva(token, 301, ci, co);
         mock.perform(post("/api/reservas/consultar/cancelar")
+                        .header("X-Auth-Token", token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"codigo\":\"" + id + "\",\"email\":\"outro@email.com\"}"))
                 .andExpect(status().isNotFound());

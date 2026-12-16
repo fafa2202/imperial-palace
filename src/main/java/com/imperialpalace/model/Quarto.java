@@ -3,6 +3,8 @@ package com.imperialpalace.model;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -72,6 +74,15 @@ public class Quarto {
     /** Quem colocou o quarto em manutenção (cargo + usuário). */
     private String manutencaoPor;
 
+    /** Até quando a manutenção bloqueia novas reservas (previsão de liberação). */
+    private java.time.LocalDate manutencaoAte;
+
+    /** Quando a última manutenção foi encerrada (histórico não é apagado). */
+    private Instant manutencaoEncerradaEm;
+
+    @Version
+    private Long version;
+
     public Quarto() {}
 
     public Quarto(int numero, String tipo, String nome, String descricao,
@@ -140,6 +151,14 @@ public class Quarto {
     public void setManutencaoDesde(Instant manutencaoDesde) { this.manutencaoDesde = manutencaoDesde; }
     public String getManutencaoPor() { return manutencaoPor; }
     public void setManutencaoPor(String manutencaoPor) { this.manutencaoPor = manutencaoPor; }
+
+    public java.time.LocalDate getManutencaoAte() { return manutencaoAte; }
+    public void setManutencaoAte(java.time.LocalDate manutencaoAte) { this.manutencaoAte = manutencaoAte; }
+    public Instant getManutencaoEncerradaEm() { return manutencaoEncerradaEm; }
+    public void setManutencaoEncerradaEm(Instant v) { this.manutencaoEncerradaEm = v; }
+    @JsonIgnore
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
 
     /** Acessores no estilo do modelo antigo (usados pelo service). */
     public int numero() { return numero; }
