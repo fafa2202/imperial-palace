@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Poppins:wght@300;400;500;600&display=swap');
 /* ---------- números: fonte simples do sistema, fácil de ler ---------- */
 /* Mesma família, mas só para dígitos e pontuação numérica (0-9 , . % × − + / – — ²):
    o navegador usa a fonte do sistema nesses caracteres e mantém Playfair/Poppins
@@ -43,8 +44,8 @@ img{display:block;max-width:100%}
 
 /* ---------- header ---------- */
 .topo{position:fixed;top:0;left:0;right:0;z-index:60;display:flex;align-items:center;gap:1.2rem;height:86px;padding:0 24px;transition:background .25s,box-shadow .25s,height .25s}
-.topo.transparente{background:linear-gradient(180deg,rgba(10,32,48,.55),rgba(10,32,48,0))}
-.topo.solido{background:rgba(7,30,46,.96);box-shadow:0 6px 24px rgba(0,0,0,.25);backdrop-filter:blur(6px);height:74px}
+.topo.transparente{background:linear-gradient(180deg,rgba(8,42,32,.55),rgba(8,42,32,0))}
+.topo.solido{background:rgba(8,42,32,.96);box-shadow:0 6px 24px rgba(0,0,0,.25);backdrop-filter:blur(6px);height:74px}
 .brand{display:flex;align-items:center;gap:.6rem;color:#fff;text-decoration:none;white-space:nowrap}
 .brand .bn{display:flex;flex-direction:column;line-height:1.1}
 .brand .bn b{font-family:'Playfair Display',serif;font-size:1.12rem;font-weight:600;letter-spacing:.04em;color:#fff}
@@ -121,9 +122,9 @@ html.reduzir-animacoes *,html.reduzir-animacoes *::before,html.reduzir-animacoes
 .notif small{color:var(--gold2);font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.08em}
 
 /* ---------- hero ---------- */
-.hero{position:relative;min-height:94svh;display:flex;align-items:center;overflow:hidden;background:var(--navy2)}
+.hero{position:relative;min-height:94svh;display:flex;align-items:center;overflow:hidden;background:radial-gradient(900px 520px at 82% 18%,rgba(233,161,59,.28),transparent 60%),linear-gradient(135deg,#0e3b2e,#082a20 55%,#06231b)}
 .hero-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.hero-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(7,30,46,.34),transparent 58%),linear-gradient(180deg,rgba(7,30,46,.42),rgba(7,30,46,.10) 45%,rgba(7,30,46,.18) 75%,rgba(7,30,46,.55))}
+.hero-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(6,35,27,.34),transparent 58%),linear-gradient(180deg,rgba(6,35,27,.42),rgba(6,35,27,.10) 45%,rgba(6,35,27,.18) 75%,rgba(6,35,27,.55))}
 @keyframes zoom{from{transform:scale(1)}to{transform:scale(1.08)}}
 .hero-conteudo{position:relative;z-index:2;padding:7rem 15px 5rem;max-width:1240px;color:#fff;width:100%}
 .hero .kicker{color:#ffd9a0;text-shadow:0 1px 10px rgba(7,30,46,.55)}
@@ -156,13 +157,13 @@ html.reduzir-animacoes *,html.reduzir-animacoes *::before,html.reduzir-animacoes
 .grade-quartos{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:1.4rem}
 .quarto-card{background:#fff;border-radius:18px;overflow:hidden;box-shadow:var(--shadow);cursor:pointer;transition:transform .2s,box-shadow .2s;border:none;text-align:left;padding:0}
 .quarto-card:hover{transform:translateY(-6px);box-shadow:0 20px 40px rgba(12,42,63,.18)}
-.quarto-card img{width:100%;height:200px;object-fit:cover}
+.quarto-card img{width:100%;height:200px;object-fit:cover;background:linear-gradient(135deg,#0e3b2e,#082a20)}
 .quarto-card .corpo{padding:1.1rem 1.2rem 1.3rem}
 .quarto-card h3{font-size:1.45rem}
 .quarto-card .preco{font-size:1.25rem;font-weight:700;color:var(--navy);margin:.4rem 0}
 .quarto-card .preco small{font-size:.8rem;color:var(--muted);font-weight:400}
 .tag{display:inline-block;background:#eef3ee;color:var(--navy);border-radius:999px;padding:.15rem .6rem;font-size:.75rem;font-weight:600;margin:.15rem .15rem 0 0}
-.escura{background:var(--navy);color:#e8efec;max-width:none}
+.escura{background:#0e3b2e;color:#e8efec;max-width:none}
 .escura .interno{max-width:1220px;margin:0 auto}
 .escura h2{color:#fff}
 .escura p{color:#cfe0d8}
@@ -635,7 +636,7 @@ footer a{color:#cfe0d8;text-decoration:none}
 .exp-head h2{margin-bottom:.3rem}
 
 /* planos — visão própria em tela cheia (como no ao vivo) */
-.planos-overlay{position:fixed;inset:0;background:#071e2e;z-index:150;overflow-y:auto;color:#fff}
+.planos-overlay{position:fixed;inset:0;background:#06231b;z-index:150;overflow-y:auto;color:#fff}
 .planos-overlay-bar{max-width:1240px;margin:0 auto;padding:1.4rem 22px 0;display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}
 .planos-overlay-bar h2 em{color:#ffd9a0;font-style:italic}
 .planos-overlay-conteudo{max-width:1240px;margin:0 auto;padding:1rem 22px 3rem}
@@ -713,7 +714,7 @@ footer a{color:#cfe0d8;text-decoration:none}
 .cd span{font-size:.72rem;color:rgba(255,255,255,.8);text-transform:uppercase;letter-spacing:.08em}
 
 /* rodapé */
-footer{background:var(--navy2);color:rgba(255,255,255,.75);padding:2.4rem 0 0;display:block}
+footer{background:#082a20;color:rgba(255,255,255,.75);padding:2.4rem 0 0;display:block}
 footer .toprow{max-width:1240px;margin:0 auto;padding:0 22px 2rem;display:flex;align-items:center;justify-content:space-between;gap:2rem;flex-wrap:wrap}
 footer .flinks{display:flex;gap:1.3rem;flex-wrap:wrap}
 footer .flinks a{color:rgba(255,255,255,.85);text-decoration:none;font-size:.88rem}
@@ -802,7 +803,7 @@ footer .fine a{color:rgba(255,255,255,.85);text-decoration:none}
 .mapfill li{font-size:.92rem;color:var(--muted);margin:.25rem 0}
 
 /* Galeria em tela cheia (overlay). */
-.galeria-overlay{position:fixed;inset:0;background:#071e2e;z-index:150;overflow-y:auto;color:#fff}
+.galeria-overlay{position:fixed;inset:0;background:#06231b;z-index:150;overflow-y:auto;color:#fff}
 .galeria-overlay-bar{max-width:1240px;margin:0 auto;padding:1.4rem 22px 0;display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}
 .galeria-overlay-bar h2 em{color:#ffd9a0;font-style:italic}
 .galeria-fechar{background:#fff;border:none;border-radius:50%;width:42px;height:42px;cursor:pointer;font-size:1.1rem;flex-shrink:0}
@@ -1338,3 +1339,8 @@ html.tema-escuro .galeria-overlay .chip.ativo{background:#e8efe9;color:#0e3b2e}
 @media (min-width:1024px){
   html.tema-escuro .quiz{background:var(--white)}
 }
+
+/* Assistente sem a foto (clone do Git sem a mídia): círculo verde/dourado, nunca imagem quebrada. */
+.ia-fallback{display:flex;align-items:center;justify-content:center;width:72px;height:72px;border-radius:50%;background:linear-gradient(135deg,#0e3b2e,#082a20);color:#e9c886;border:2px solid var(--gold);font-family:'Playfair Display',serif;font-weight:700;font-size:1.3rem}
+.ia-foto .ia-fallback{width:46px;height:56px;border-radius:10px;font-size:1rem}
+.ia-boasvindas .ia-fallback{margin:0 auto .5rem}

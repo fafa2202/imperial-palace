@@ -715,6 +715,7 @@ async function construirResposta(
 
 export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirAdmin, onAbrirGaleria, onAbrirPlanos, onAbrirPagamento, reservaPaga, onReservaPagaLida, onLogin, onAbrirLogin, onTrocarIdioma }: AssistenteProps) {
   const [aberto, setAberto] = useState(false);
+  const [fotoErro, setFotoErro] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [digitando, setDigitando] = useState(false);
   const [input, setInput] = useState('');
@@ -1801,14 +1802,14 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         aria-label={t(lang, 'iaAbrirChat')}
         onClick={() => setAberto((v) => !v)}
       >
-        <img src={FOTO} alt={t(lang, 'iaNome')} />
+        {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img src={FOTO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} />}
         <span className="ia-online" aria-hidden="true" />
       </button>
       {aberto && (
         <div className="ia-janela" role="dialog" aria-label={t(lang, 'iaNome')}>
           <header className="ia-cabecalho">
             <span className="ia-foto">
-              <img src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} />
+              {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} />}
               <span className="ia-foto-online" aria-hidden="true" />
             </span>
             <div>
@@ -1830,7 +1831,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
 
           {msgs.length === 0 ? (
             <div className="ia-boasvindas">
-              <img className="ia-figura" src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} />
+              {fotoErro ? <span className="ia-fallback" aria-hidden="true">IP</span> : <img className="ia-figura" src={FOTO_CORPO_INTEIRO} alt={t(lang, 'iaNome')} onError={() => setFotoErro(true)} />}
               <p>{saudacao}</p>
               <p className="ia-sug-titulo">{t(lang, 'iaSugTitulo')}</p>
               <div className="ia-sugestoes">

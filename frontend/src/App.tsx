@@ -511,7 +511,7 @@ export default function App() {
 
       {/* HERO */}
       <section className="hero" id="inicio">
-        <video className="hero-video" src={VIDEO.hero} poster={IMG.img1} data-visivel autoPlay muted loop playsInline preload="auto" aria-label="Vídeo da vila do Imperial Palace com piscina infinita sobre o penhasco, ao pôr do sol sobre o mar, passando sem parar" />
+        <video className="hero-video" src={VIDEO.hero} poster={IMG.img1} data-visivel autoPlay muted loop playsInline preload="auto" onError={(e) => { e.currentTarget.style.display = 'none'; }} aria-label="Vídeo da vila do Imperial Palace com piscina infinita sobre o penhasco, ao pôr do sol sobre o mar, passando sem parar" />
         <div className="hero-shade" />
         <div className="hero-conteudo reveal">
           <p className="kicker">{t(lang, 'heroKicker')}</p>
