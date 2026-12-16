@@ -68,8 +68,9 @@
 .gst-usuario b{display:block;color:#fff;font-size:.94rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gst-usuario small{color:#a9c3d4;font-size:.8rem}
 .gst-rodape-botoes{display:flex;gap:.5rem}
-.gst-rodape-botoes button{flex:1;justify-content:center;border:1px solid rgba(255,255,255,.35)!important;
-  border-radius:999px!important;padding:.5rem .4rem!important;font-size:.82rem!important;color:#e6f0f6!important;white-space:nowrap}
+.gst-rodape-botoes button{flex:1;min-width:0;height:40px;justify-content:center;gap:.35rem;border:1px solid rgba(255,255,255,.35)!important;
+  border-radius:12px!important;padding:0 .3rem!important;font-size:.8rem!important;color:#e6f0f6!important;white-space:nowrap;overflow:hidden}
+.gst-rodape-botoes button:first-child{flex:1.6}
 .gst-rodape-botoes button:hover{background:rgba(255,255,255,.12)!important}
 
 /* ---------- conteúdo bege + topo ---------- */
