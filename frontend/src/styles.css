@@ -1336,6 +1336,10 @@ html.tema-escuro .chat-avatar-canal, html.tema-escuro .chat-eu-iniciais,
 html.tema-escuro .chat-equipe-avatar-iniciais, html.tema-escuro .chat-story-iniciais,
 html.tema-escuro .chat-story-viewer-autor span{background:#1e7d46}
 html.tema-escuro .galeria-overlay .chip.ativo{background:#e8efe9;color:#0e3b2e}
+/* Fechar/setas da galeria e do lightbox: círculo branco com X verde também
+   no escuro (igual ao claro) — o fundo do overlay já é verde bem escuro. */
+html.tema-escuro .galeria-fechar, html.tema-escuro .lb-nav,
+html.tema-escuro .lightbox button{background:#fff;color:#0e3b2e}
 
 /* Menu mobile do cabeçalho: fundo escuro (a regra do claro usa --navy,
    que no escuro virou tinta clara). */

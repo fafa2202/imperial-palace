@@ -1693,6 +1693,17 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
     return () => io.disconnect();
   }, []);
 
+  // Nem sobre a galeria/planos em tela cheia: o balão cobria os cards.
+  const [overlayAberto, setOverlayAberto] = useState(false);
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined') return;
+    const checar = () => setOverlayAberto(!!document.querySelector('.galeria-overlay, .planos-overlay'));
+    checar();
+    const mo = new MutationObserver(checar);
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+
   // Balão "Posso ajudar?" aparece periodicamente enquanto o chat está fechado.
   useEffect(() => {
     if (aberto) return;
@@ -1801,7 +1812,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
 
   return (
     <>
-      {!aberto && mostrarBalao && !mapaVisivel && (
+      {!aberto && mostrarBalao && !mapaVisivel && !overlayAberto && (
         <button type="button" className="ia-balao" onClick={() => setAberto(true)}>
           {t(lang, 'iaPossoAjudar')}
         </button>
