@@ -98,6 +98,12 @@ public class AuthService {
         return "Gerente Geral".equals(cargo) || "Proprietário".equals(cargo);
     }
 
+    /** Lista de usuários (com e-mails de hóspedes): só GG, Proprietário ou
+     *  liderança da Direção — Governanta e Gerente de Spa não veem. */
+    public static boolean podeVerUsuarios(String cargo, String setor) {
+        return podeVerGerencial(cargo) || (ehLideranca(cargo) && "Direção".equals(setor));
+    }
+
     /** Manutenção de quarto: Governança ou Recepção (e a direção). */
     public static boolean podeGerenciarManutencao(String cargo, String setor) {
         if (cargo == null) return false;
@@ -996,10 +1002,25 @@ public class AuthService {
         // limpeza ainda não marcada como feita) — não mais toda reserva
         // concluída da história do hotel.
         List<Map<String, Object>> pendentes = hotel.listarLimpezasPendentes();
-        pendentes.forEach(l -> tarefas.add(tarefa("Limpar quarto " + l.get("quarto"),
-                "Check-out da reserva " + l.get("reservaId") + " · " + l.get("hospede")
-                        + " · aguardando desde " + l.get("desde") + ".",
-                "Pendente")));
+        pendentes.forEach(l -> {
+            // Sem separadores vazios nem ISO cru: só entra o que existe,
+            // e a data vai em dd/mm/aaaa hh:mm.
+            List<String> partes = new ArrayList<>();
+            Object reservaId = l.get("reservaId");
+            if (reservaId != null && !String.valueOf(reservaId).isBlank()) {
+                partes.add("Check-out da reserva " + reservaId);
+            } else {
+                partes.add("Check-out concluído");
+            }
+            Object hospede = l.get("hospede");
+            if (hospede != null && !String.valueOf(hospede).isBlank()) partes.add(String.valueOf(hospede));
+            Object desde = l.get("desde");
+            if (desde != null && !String.valueOf(desde).isBlank()) {
+                partes.add("aguardando desde " + formatarDataHora(String.valueOf(desde)));
+            }
+            tarefas.add(tarefa("Limpar quarto " + l.get("quarto"),
+                    String.join(" · ", partes) + ".", "Pendente"));
+        });
         if (pendentes.isEmpty()) {
             tarefas.add(tarefa("Nenhum quarto para limpar no momento",
                     "Os alertas de check-out aparecem aqui automaticamente.", "OK"));
@@ -1028,24 +1049,51 @@ public class AuthService {
         return tarefas;
     }
 
+    /** Agenda do Spa derivada dos dados reais: adicional de spa pago em
+     *  estadia vigente/hoje e consumos de spa lançados no fólio. Sem
+     *  atendimento real, estado vazio honesto — nada de agenda inventada. */
     private List<Map<String, String>> tarefasSpa(HotelService hotel) {
         List<Map<String, String>> tarefas = new ArrayList<>();
-        tarefas.add(tarefa("09:00 — Massagem relaxante", "Quarto 402 · 50 min · Massoterapeuta", "Agendado"));
-        tarefas.add(tarefa("11:00 — Limpeza de pele", "Esteticista", "Agendado"));
-        tarefas.add(tarefa("15:00 — Massagem terapêutica", "Massoterapeuta", "Agendado"));
+        // Adicional pago na reserva (história 2) ainda ativa (vigente ou futura).
         hotel.listarReservas().stream()
-                .flatMap(r -> r.getConsumos().stream())
-                .filter(c -> c.descricao().toLowerCase().contains("spa"))
-                .forEach(c -> tarefas.add(tarefa(c.descricao(), "Pedido lançado no extrato do hóspede", "Pedido")));
-        // Adicional pago na reserva (história 2): massagem de spa da estadia.
-        hotel.listarReservas().stream()
-                .filter(r -> r.isAdicionalSpa() && r.isPago())
+                .filter(r -> r.isAdicionalSpa() && r.isPago()
+                        && r.getStatus() == Reserva.Status.PAGA)
                 .forEach(r -> tarefas.add(tarefa("Massagem / sessão de spa (50 min)",
                         "Quarto " + r.getQuartoNumero() + " · " + r.getHospedeNome()
-                                + " · " + r.getCheckin() + " → " + r.getCheckout()
+                                + " · " + formatarData(r.getCheckin()) + " → " + formatarData(r.getCheckout())
                                 + " · Reserva " + r.getId() + " · R$ 150,00",
                         "Agendado")));
+        // Consumos de spa lançados no fólio de hóspedes hospedados.
+        hotel.listarReservas().stream()
+                .filter(r -> r.getStatus() == Reserva.Status.PAGA)
+                .flatMap(r -> r.getConsumos().stream().map(c -> Map.entry(r, c)))
+                .filter(e -> e.getValue().descricao().toLowerCase().contains("spa")
+                        || "Spa".equals(e.getValue().getSetor()))
+                .forEach(e -> tarefas.add(tarefa(e.getValue().descricao(),
+                        "Quarto " + e.getKey().getQuartoNumero() + " · " + e.getKey().getHospedeNome()
+                                + " · lançado no extrato do hóspede",
+                        "Pedido")));
+        if (tarefas.isEmpty()) {
+            tarefas.add(tarefa("Nenhum atendimento de spa hoje",
+                    "Adicionais de spa pagos e consumos de spa do fólio aparecem aqui automaticamente.",
+                    "OK"));
+        }
         return tarefas;
+    }
+
+    private static String formatarData(LocalDate d) {
+        return d == null ? "" : d.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+    }
+
+    /** ISO (Instant) -> dd/mm/aaaa hh:mm no fuso do hotel; devolve o cru se não abrir. */
+    private static String formatarDataHora(String iso) {
+        try {
+            return java.time.Instant.parse(iso)
+                    .atZone(java.time.ZoneId.of("America/Sao_Paulo"))
+                    .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"));
+        } catch (RuntimeException e) {
+            return iso;
+        }
     }
 
     /** Tarefas do Concierge: transfers e cafés da manhã pagos como adicional. */

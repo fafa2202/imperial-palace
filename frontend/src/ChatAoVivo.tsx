@@ -59,6 +59,29 @@ function fmtHora(iso: string): string {
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
+/** Verde do hotel aplicado inline nos avatares/balões próprios: no tema
+ *  escuro o styles.css troca esses fundos por verde vivo (#1e7d46); o
+ *  inline mantém #0e3b2e nos dois temas (no claro já é essa a cor). */
+const VERDE_HOTEL = { backgroundColor: '#0e3b2e', color: '#fff' } as const;
+
+/** Prévia da última mensagem sem emoji: o backend grava "📷 Foto" para
+ *  mensagem só com foto; na lista mostra só "Foto" (no idioma atual). */
+function previaMensagem(texto: string, lang: Lang): string {
+  const limpo = texto.replace(/📷\s*/g, '').trim();
+  if (!limpo) return texto.includes('📷') ? t(lang, 'chatFoto') : '';
+  return limpo === 'Foto' ? t(lang, 'chatFoto') : limpo;
+}
+
+/** "Nenhuma conversa encontrada." quando a busca não acha nada (diferente
+ *  de ainda não ter conversa nenhuma). Sem chave no i18n: texto local. */
+const BUSCA_SEM_RESULTADO: Record<Lang, string> = {
+  pt: 'Nenhuma conversa encontrada.',
+  en: 'No conversations found.',
+  es: 'No se encontraron conversaciones.',
+  fr: 'Aucune conversation trouvée.',
+  de: 'Keine Gespräche gefunden.',
+};
+
 function chaveCanal(canal: CanalChat): string {
   return canal === 'RECEPCAO' ? 'chatRecepcao'
     : canal === 'CONCIERGE' ? 'chatConcierge'
@@ -99,8 +122,18 @@ function IconeCanal({ canal, tamanho = 26 }: { canal: CanalChat; tamanho?: numbe
   return (<svg {...comum}><path d="M4 17h16M5 17a7 7 0 0 1 14 0M12 10V7M10 7h4" /><path d="M3 20h18" /></svg>);
 }
 
+/** Item da fileira de stories: base 66px, cresce até 92px no painel web
+ *  largo e encolhe até 48px no mobile — os 5 stories do hotel + "+ Seu
+ *  story" cabem sem corte; com stories de hóspedes a fileira rola. */
+const ESTILO_STORY = {
+  flex: '1 1 66px', minWidth: 48, maxWidth: 92, scrollSnapAlign: 'start',
+} as const;
+const ESTILO_ANEL = {
+  width: 'min(64px, 100%)', height: 'auto', aspectRatio: '1', boxSizing: 'border-box',
+} as const;
+
 function AvatarCanal({ canal, tamanho = 26 }: { canal: CanalChat; tamanho?: number }) {
-  return <span className="chat-avatar-canal"><IconeCanal canal={canal} tamanho={tamanho} /></span>;
+  return <span className="chat-avatar-canal" style={VERDE_HOTEL}><IconeCanal canal={canal} tamanho={tamanho} /></span>;
 }
 
 /** Tela do hóspede: lista de conversas + conversa aberta + stories. */
@@ -130,7 +163,22 @@ export function ChatAoVivo({
   const inputFotoMsg = useRef<HTMLInputElement | null>(null);
   const inputFotoStory = useRef<HTMLInputElement | null>(null);
   const msgsRef = useRef<HTMLDivElement | null>(null);
+  const storiesRef = useRef<HTMLDivElement | null>(null);
+  const [storiesTemMais, setStoriesTemMais] = useState(false);
   const primeiroNome = sessao.nome.split(' ')[0];
+
+  // Fileira de stories: só mostra o desvanecimento da direita (indicação
+  // de que rola) quando há story escondido fora da tela.
+  const atualizarStoriesTemMais = useCallback(() => {
+    const el = storiesRef.current;
+    if (!el) return;
+    setStoriesTemMais(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  }, []);
+  useEffect(() => {
+    atualizarStoriesTemMais();
+    window.addEventListener('resize', atualizarStoriesTemMais);
+    return () => window.removeEventListener('resize', atualizarStoriesTemMais);
+  }, [atualizarStoriesTemMais, stories.length, canalAberto]);
 
   const carregarLista = useCallback(() => {
     listarConversasChat().then(setConversas).catch(() => undefined);
@@ -164,6 +212,14 @@ export function ChatAoVivo({
     const id = window.setInterval(ler, 3000);
     return () => { parado = true; window.clearInterval(id); };
   }, [canalAberto]);
+
+  // Escape fecha o story aberto.
+  useEffect(() => {
+    if (!storyAberto) return;
+    const f = (e: KeyboardEvent) => { if (e.key === 'Escape') setStoryAberto(null); };
+    window.addEventListener('keydown', f);
+    return () => window.removeEventListener('keydown', f);
+  }, [storyAberto]);
 
   // Rola até a última mensagem quando chega uma nova.
   useEffect(() => {
@@ -249,7 +305,7 @@ export function ChatAoVivo({
               <span className="chat-eu">
                 {sessao.foto
                   ? <img className="chat-eu-foto" src={sessao.foto} alt="" />
-                  : <span className="chat-eu-iniciais">{iniciais(sessao.nome)}</span>}
+                  : <span className="chat-eu-iniciais" style={VERDE_HOTEL}>{iniciais(sessao.nome)}</span>}
               </span>
               <div className="chat-titulo">
                 <small>{t(lang, 'chatOla')}, {primeiroNome}</small>
@@ -301,39 +357,58 @@ export function ChatAoVivo({
             </div>
 
             <p className="chat-rotulo">{t(lang, 'chatStories')}</p>
-            <div className="chat-stories">
+            <div
+              className="chat-stories"
+              ref={storiesRef}
+              onScroll={atualizarStoriesTemMais}
+              style={{
+                gap: '0.55rem',
+                padding: '0.6rem 1rem 0.5rem',
+                overflowX: 'auto',
+                scrollbarWidth: 'thin',
+                scrollSnapType: 'x proximity',
+                WebkitOverflowScrolling: 'touch',
+                ...(storiesTemMais
+                  ? { maskImage: 'linear-gradient(to right, black calc(100% - 32px), transparent)', WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 32px), transparent)' }
+                  : {}),
+              }}
+            >
               {storiesHotel.map((s) => (
-                <button key={s.id} className="chat-story chat-story-hotel" onClick={() => setStoryAberto(s)}>
-                  <span className="chat-story-anel">
+                <button key={s.id} className="chat-story chat-story-hotel" style={ESTILO_STORY} onClick={() => setStoryAberto(s)}>
+                  <span className="chat-story-anel" style={ESTILO_ANEL}>
                     <img src={s.foto} alt={s.legenda} />
                   </span>
-                  <small>{s.autorNome}</small>
+                  <small style={{ maxWidth: '100%' }}>{s.autorNome}</small>
                 </button>
               ))}
               {stories.map((s) => (
-                <button key={s.id} className="chat-story" onClick={() => setStoryAberto(s)}>
-                  <span className="chat-story-anel">
+                <button key={s.id} className="chat-story" style={ESTILO_STORY} onClick={() => setStoryAberto(s)}>
+                  <span className="chat-story-anel" style={ESTILO_ANEL}>
                     {s.autorFoto
                       ? <img src={s.autorFoto} alt={s.autorNome} />
-                      : <span className="chat-story-iniciais">{iniciais(s.autorNome)}</span>}
+                      : <span className="chat-story-iniciais" style={VERDE_HOTEL}>{iniciais(s.autorNome)}</span>}
                   </span>
-                  <small>{s.autorNome.split(' ')[0]}</small>
+                  <small style={{ maxWidth: '100%' }}>{s.autorNome.split(' ')[0]}</small>
                 </button>
               ))}
-              <button className="chat-story-add" onClick={() => setPostandoStory(true)} aria-label={t(lang, 'chatPostarStory')}>
-                <span className="chat-story-add-circulo">+</span>
-                <small>{t(lang, 'chatSeuStory')}</small>
+              <button className="chat-story-add" style={ESTILO_STORY} onClick={() => setPostandoStory(true)} aria-label={t(lang, 'chatPostarStory')}>
+                <span className="chat-story-add-circulo" style={ESTILO_ANEL}>+</span>
+                <small style={{ maxWidth: '100%' }}>{t(lang, 'chatSeuStory')}</small>
               </button>
             </div>
 
             <div className="chat-lista">
-              {filtradas.length === 0 && <p className="muted chat-vazio">{t(lang, 'chatSemConversas')}</p>}
+              {filtradas.length === 0 && (
+                <p className="muted chat-vazio">
+                  {busca.trim() ? BUSCA_SEM_RESULTADO[lang] : t(lang, 'chatSemConversas')}
+                </p>
+              )}
               {filtradas.map((c) => (
                 <button key={c.canal} className={`chat-linha${canalAberto === c.canal ? ' ativa' : ''}`} onClick={() => { setCanalAberto(c.canal); setMensagens([]); }}>
                   <AvatarCanal canal={c.canal} />
                   <span className="chat-linha-texto">
                     <b>{t(lang, chaveCanal(c.canal))}</b>
-                    <span>{c.ultimaMensagem || t(lang, 'chatSemMensagemAinda')}</span>
+                    <span>{previaMensagem(c.ultimaMensagem, lang) || t(lang, 'chatSemMensagemAinda')}</span>
                   </span>
                   <span className="chat-linha-direita">
                     <small>{fmtHora(c.ultimaHora)}</small>
@@ -344,7 +419,7 @@ export function ChatAoVivo({
             </div>
 
             <footer className="chat-barra">
-              <span className="chat-pilula">
+              <span className="chat-pilula" style={VERDE_HOTEL}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" /></svg>
                 {t(lang, 'chatConversas')}
                 {totalNaoLidas > 0 && <span className="chat-pilula-bolinha">{totalNaoLidas}</span>}
@@ -371,7 +446,7 @@ export function ChatAoVivo({
             <div className="chat-mensagens" ref={msgsRef}>
               {mensagens.length === 0 && <p className="muted chat-vazio">{t(lang, 'chatSemMensagens')}</p>}
               {mensagens.map((m) => (
-                <div key={m.id} className={`chat-msg${m.remetenteTipo === 'HOSPEDE' ? ' minha' : ''}`}>
+                <div key={m.id} className={`chat-msg${m.remetenteTipo === 'HOSPEDE' ? ' minha' : ''}`} style={m.remetenteTipo === 'HOSPEDE' ? { ...VERDE_HOTEL, borderColor: '#0e3b2e' } : undefined}>
                   {m.foto && <img className="chat-msg-foto" src={m.foto} alt={t(lang, 'chatFoto')} />}
                   {m.texto && <p>{m.texto}</p>}
                   <small>{fmtHora(m.criadoEm)}</small>
@@ -404,7 +479,7 @@ export function ChatAoVivo({
                 placeholder={t(lang, 'chatDigite')}
                 aria-label={t(lang, 'chatDigite')}
               />
-              <button className="chat-enviar-btn" aria-label={t(lang, 'chatEnviar')} disabled={enviando || (!texto.trim() && !fotoMsg)} onClick={() => void enviar()}>
+              <button className="chat-enviar-btn" style={VERDE_HOTEL} aria-label={t(lang, 'chatEnviar')} disabled={enviando || (!texto.trim() && !fotoMsg)} onClick={() => void enviar()}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
               </button>
             </footer>
@@ -471,7 +546,7 @@ export function ChatAoVivo({
             <span className="chat-story-viewer-autor">
               {storyAberto.autorFoto
                 ? <img src={storyAberto.autorFoto} alt="" />
-                : <span>{iniciais(storyAberto.autorNome)}</span>}
+                : <span style={VERDE_HOTEL}>{iniciais(storyAberto.autorNome)}</span>}
               <b>{storyAberto.autorNome}</b>
             </span>
             <button aria-label={t(lang, 'chatFechar')} onClick={() => setStoryAberto(null)}>✕</button>
@@ -591,10 +666,10 @@ export function ChatEquipe({
             >
               {c.hospedeFoto
                 ? <img className="chat-equipe-avatar" src={c.hospedeFoto} alt="" />
-                : <span className="chat-equipe-avatar-iniciais">{iniciais(c.hospedeNome ?? '?')}</span>}
+                : <span className="chat-equipe-avatar-iniciais" style={VERDE_HOTEL}>{iniciais(c.hospedeNome ?? '?')}</span>}
               <span className="chat-linha-texto">
                 <b>{c.hospedeNome ?? c.hospedeEmail}</b>
-                <span>{c.ultimaMensagem || '—'}</span>
+                <span>{previaMensagem(c.ultimaMensagem, lang) || '—'}</span>
               </span>
               <span className="chat-linha-direita">
                 <small>{fmtHora(c.ultimaHora)}</small>
@@ -612,7 +687,7 @@ export function ChatEquipe({
               <header className="chat-equipe-conv-topo">
                 {detalhe.hospedeFoto
                   ? <img className="chat-equipe-avatar" src={detalhe.hospedeFoto} alt="" />
-                  : <span className="chat-equipe-avatar-iniciais">{iniciais(detalhe.hospedeNome ?? '?')}</span>}
+                  : <span className="chat-equipe-avatar-iniciais" style={VERDE_HOTEL}>{iniciais(detalhe.hospedeNome ?? '?')}</span>}
                 <div>
                   <b>{detalhe.hospedeNome}</b>
                   <small className="muted">{selecionadaResumo ? t(lang, chaveCanal(selecionadaResumo.canal)) : ''}</small>
@@ -621,7 +696,7 @@ export function ChatEquipe({
               <div className="chat-mensagens chat-equipe-msgs" ref={msgsRef}>
                 {detalhe.mensagens.length === 0 && <p className="muted chat-vazio">{t(lang, 'chatSemMensagens')}</p>}
                 {detalhe.mensagens.map((m) => (
-                  <div key={m.id} className={`chat-msg${m.remetenteTipo === 'EQUIPE' ? ' minha' : ''}`}>
+                  <div key={m.id} className={`chat-msg${m.remetenteTipo === 'EQUIPE' ? ' minha' : ''}`} style={m.remetenteTipo === 'EQUIPE' ? { ...VERDE_HOTEL, borderColor: '#0e3b2e' } : undefined}>
                     {m.foto && <img className="chat-msg-foto" src={m.foto} alt={t(lang, 'chatFoto')} />}
                     {m.texto && <p>{m.texto}</p>}
                     <small>{fmtHora(m.criadoEm)}</small>
@@ -659,7 +734,7 @@ export function ChatEquipe({
                   placeholder={t(lang, 'chatResponder')}
                   aria-label={t(lang, 'chatResponder')}
                 />
-                <button className="chat-enviar-btn" aria-label={t(lang, 'chatEnviar')} disabled={enviando || (!texto.trim() && !fotoMsg)} onClick={() => void enviar()}>
+                <button className="chat-enviar-btn" style={VERDE_HOTEL} aria-label={t(lang, 'chatEnviar')} disabled={enviando || (!texto.trim() && !fotoMsg)} onClick={() => void enviar()}>
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
                 </button>
               </footer>

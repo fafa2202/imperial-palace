@@ -7,6 +7,12 @@ import { Modal, Campo } from './components';
 import type { Lang } from './i18n';
 import { t } from './i18n';
 
+/** Data ISO (aaaa-mm-dd) exibida sempre como dd/mm/aaaa (§57). */
+function dataBR(iso?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : (iso ?? '');
+}
+
 // ============================ CONSULTAR RESERVA (sem login) ============================
 // História 3a: código + e-mail juntos são a prova. O servidor devolve o
 // mesmo 404 para código errado ou e-mail errado, sem revelar qual falhou.
@@ -132,7 +138,7 @@ export function ConsultarReservaModal({
         <div className="card" style={{ marginTop: '1rem' }}>
           <h3 style={{ fontSize: '1.3rem' }}>Quarto {reserva.quartoNumero} · {reserva.hospedeNome}</h3>
           <p className="muted">
-            {reserva.checkin} → {reserva.checkout} · {reserva.diarias} noite(s) · Código {reserva.id}
+            {dataBR(reserva.checkin)} → {dataBR(reserva.checkout)} · {reserva.diarias} noite(s) · Código {reserva.id}
           </p>
           <p>
             <span className={`badge ${reserva.status === 'PAGA' ? 'pago' : reserva.status === 'CANCELADA' ? 'devendo' : 'aguardando'}`}>
@@ -151,9 +157,12 @@ export function ConsultarReservaModal({
             </p>
           )}
           <p style={{ marginTop: '.4rem' }}>
-            Total: <strong>{BRL(reserva.totalGeral)}</strong> · Saldo: <strong>{BRL(reserva.saldoRestante)}</strong>
+            Total: <strong>{BRL(reserva.totalGeral)}</strong>
+            {reserva.status !== 'CANCELADA' && reserva.status !== 'NO_SHOW' && (
+              <> · Saldo: <strong>{BRL(reserva.saldoRestante)}</strong></>
+            )}
           </p>
-          {reserva.diferencaPendente > 0 && (
+          {reserva.diferencaPendente > 0 && reserva.status !== 'CANCELADA' && (
             <p style={{ marginTop: '.3rem' }}>
               {t(lang, 'diferencaPagar')}: <strong>{BRL(reserva.diferencaPendente)}</strong>
             </p>
@@ -226,10 +235,16 @@ export function ConsultarReservaModal({
             <div style={{ marginTop: '.8rem', borderTop: '1px solid var(--borda, #e5e5e5)', paddingTop: '.8rem' }}>
               <div className="campo-row">
                 <Campo label={t(lang, 'checkin')}>
-                  <input type="date" value={novaCi} onChange={(e) => setNovaCi(e.target.value)} />
+                  <span className="data-br">
+                    <span>{dataBR(novaCi) || 'dd/mm/aaaa'}</span>
+                    <input type="date" lang="pt-BR" value={novaCi} onChange={(e) => setNovaCi(e.target.value)} />
+                  </span>
                 </Campo>
                 <Campo label={t(lang, 'checkout')}>
-                  <input type="date" value={novaCo} onChange={(e) => setNovaCo(e.target.value)} />
+                  <span className="data-br">
+                    <span>{dataBR(novaCo) || 'dd/mm/aaaa'}</span>
+                    <input type="date" lang="pt-BR" value={novaCo} onChange={(e) => setNovaCo(e.target.value)} />
+                  </span>
                 </Campo>
               </div>
               <button className="btn btn-gold btn-sm" onClick={() => void mudarDatas()}>

@@ -10,6 +10,30 @@ import { LANGS, type Lang, t } from './i18n';
 
 type SubAba = 'perfil' | 'seguranca' | 'acessibilidade' | 'privacidade' | 'cartoes';
 
+/** Máscara dd/mm/aaaa — não depende do locale do navegador (§57). */
+function mascararData(v: string): string {
+  const d = v.replace(/\D/g, '').slice(0, 8);
+  if (d.length <= 2) return d;
+  if (d.length <= 4) return `${d.slice(0, 2)}/${d.slice(2)}`;
+  return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
+}
+function isoParaDataBr(iso?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+}
+/** "dd/mm/aaaa" -> ISO; null se vazio, '' se inválida. */
+function dataBrParaIso(v: string): string | null {
+  const txt = v.trim();
+  if (!txt) return null;
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(txt);
+  if (!m) return '';
+  const dia = +m[1]; const mes = +m[2]; const ano = +m[3];
+  const dt = new Date(ano, mes - 1, dia);
+  if (ano < 1900 || dt.getFullYear() !== ano || dt.getMonth() !== mes - 1 || dt.getDate() !== dia
+      || dt.getTime() > Date.now()) return '';
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
 function ehHospedeSessao(s: Sessao): boolean {
   return s.cargo === 'Hóspede' || s.cargo === 'Cliente' || s.cargo === 'CLIENTE';
 }
@@ -148,7 +172,7 @@ function PerfilSecao({
   const [telefone, setTelefone] = useState(conta.telefone || '');
   const [tipoDoc, setTipoDoc] = useState(conta.documentoTipo || 'CPF');
   const [documento, setDocumento] = useState(conta.documento || '');
-  const [nasc, setNasc] = useState(conta.dataNascimento || '');
+  const [nasc, setNasc] = useState(isoParaDataBr(conta.dataNascimento));
   const [bio, setBio] = useState(conta.bio || '');
   const [novoEmail, setNovoEmail] = useState('');
   /** Foto escolhida (já redimensionada) aguardando salvar — prévia na tela. */
@@ -159,11 +183,16 @@ function PerfilSecao({
 
   async function salvar() {
     setMsg(''); setErro('');
+    const nascIso = dataBrParaIso(nasc);
+    if (nascIso === '') {
+      setErro('Data de nascimento inválida — use dd/mm/aaaa (ex.: 15/03/1990).');
+      return;
+    }
     try {
       const c = await atualizarPerfil({
         nome: nome.trim(), telefone: telefone.trim(),
         documento: documento.trim(), documentoTipo: documento.trim() ? tipoDoc : '',
-        dataNascimento: nasc || null, bio: bio.trim(),
+        dataNascimento: nascIso, bio: bio.trim(),
       });
       onConta(c);
       setMsg(t(lang, 'configPerfilSalvo'));
@@ -292,8 +321,11 @@ function PerfilSecao({
           placeholder={tipoDoc === 'CPF' ? '111.444.777-35' : 'AB123456'}
         />
       </Campo>
-      <Campo label={t(lang, 'dataNascimento')}>
-        <input type="date" value={nasc} onChange={(e) => setNasc(e.target.value)} />
+      <Campo label={`${t(lang, 'dataNascimento')} (dd/mm/aaaa)`}>
+        <input
+          value={nasc} onChange={(e) => setNasc(mascararData(e.target.value))}
+          placeholder="15/03/1990" inputMode="numeric" maxLength={10} autoComplete="bday"
+        />
       </Campo>
       <Campo label={t(lang, 'configBio')}>
         <textarea

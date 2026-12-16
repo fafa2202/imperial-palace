@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BRL, CONFIG_PADRAO, TEMA_MUDOU_EVENTO, aplicarAcessibilidade, aplicarTemaEscuro, ehHospede, getConta, getOcupacao, getNotificacoes, getPresenca, guardarSessao,
   heartbeatPresenca, hojeMais, lerSessao, lerTemaEscuro, listarQuartos,
@@ -55,6 +55,21 @@ function Olho({ tamanho = 14 }: { tamanho?: number }) {
       <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
       <circle cx="12" cy="12" r="3" />
     </svg>
+  );
+}
+
+type IconeMenuId = 'estadia' | 'chat' | 'consultar' | 'config' | 'sair' | 'admin';
+const ICONES_MENU: Record<IconeMenuId, ReactNode> = {
+  estadia: (<><path d="M2 4v16" /><path d="M2 8h18a2 2 0 0 1 2 2v10" /><path d="M2 17h20" /><path d="M6 8v9" /></>),
+  chat: (<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />),
+  consultar: (<><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>),
+  config: (<><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3" /><path d="M1 14h6M9 8h6M17 16h6" /></>),
+  sair: (<><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" /></>),
+  admin: (<><rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="5" rx="1" /><rect x="14" y="12" width="7" height="9" rx="1" /><rect x="3" y="16" width="7" height="5" rx="1" /></>),
+};
+function IconeMenu({ id }: { id: IconeMenuId }) {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, verticalAlign: '-3px', marginRight: 8 }}>{ICONES_MENU[id]}</svg>
   );
 }
 
@@ -214,6 +229,10 @@ export default function App() {
   const [planosAberto, setPlanosAberto] = useState(false);
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [andarMapa, setAndarMapa] = useState(4);
+  /** Aviso de status do quarto no mapa: só no hover/foco, nunca preso. */
+  const [mapaAviso, setMapaAviso] = useState<number | null>(null);
+  /** Plano aguardando confirmação antes de ativar (confirmação antes de agir). */
+  const [planoConfirm, setPlanoConfirm] = useState<(typeof PLANOS)[number] | null>(null);
   const [quartoSelMapa, setQuartoSelMapa] = useState(402);
 
   /** Presença em tempo real: id de sessão por aba (só na memória da aba, sem login). */
@@ -247,11 +266,16 @@ export default function App() {
   }, []);
 
   const carregarNotifs = useCallback(() => {
+    // Notificação é pessoal: deslogado não busca, não lista e não mostra badge.
+    if (!lerSessao()) { setNotifs([]); setNaoLidas(0); return; }
     getNotificacoes()
       .then((n) => { setNotifs(n.notificacoes); setNaoLidas(n.naoLidas); })
       .catch(() => undefined);
   }, []);
-  useEffect(carregarNotifs, [carregarNotifs, sessao]);
+  useEffect(() => {
+    if (!sessao) { setNotifs([]); setNaoLidas(0); setSinoAberto(false); return; }
+    carregarNotifs();
+  }, [carregarNotifs, sessao]);
 
   useEffect(() => {
     const io = new IntersectionObserver(
@@ -386,6 +410,33 @@ export default function App() {
     setBooking({ quarto });
   }
 
+  // Overlays não empilham: abrir um fecha os outros (o lightbox é filho da
+  // galeria — Escape fecha ele primeiro e volta para a galeria).
+  function abrirGaleria() { setTour(null); setLightbox(null); setPlanosAberto(false); setGaleriaAberta(true); }
+  function abrirPlanos() { setTour(null); setLightbox(null); setGaleriaAberta(false); setPlanosAberto(true); }
+  function abrirTour(numero: number, tipo: string) { setLightbox(null); setGaleriaAberta(false); setPlanosAberto(false); setTour({ numero, tipo }); }
+
+  // Escape fecha só o overlay do topo.
+  useEffect(() => {
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (planoConfirm) setPlanoConfirm(null);
+      else if (lightbox !== null) setLightbox(null);
+      else if (tour) setTour(null);
+      else if (galeriaAberta) setGaleriaAberta(false);
+      else if (planosAberto) setPlanosAberto(false);
+      else if (sinoAberto) setSinoAberto(false);
+      else if (menuUsuarioAberto) setMenuUsuarioAberto(false);
+    };
+    window.addEventListener('keydown', aoTeclar);
+    return () => window.removeEventListener('keydown', aoTeclar);
+  }, [planoConfirm, lightbox, tour, galeriaAberta, planosAberto, sinoAberto, menuUsuarioAberto]);
+
+  // Números coerentes: diária média = média real das diárias do mapa;
+  // RevPAR = diária média × ocupação real (nunca fixo com 0%).
+  const diariaMedia = mapa.length ? mapa.reduce((acc, q) => acc + q.diaria, 0) / mapa.length : null;
+  const revpar = diariaMedia !== null && ocupacaoReal !== null ? diariaMedia * (ocupacaoReal / 100) : null;
+
   return (
     <>
       <header className={`topo${solido ? ' solido' : ' transparente'}`}>
@@ -397,26 +448,26 @@ export default function App() {
           <a href="#inicio" onClick={fecharMenu}>{t(lang, 'inicio')}</a>
           <a href="#quartos" onClick={fecharMenu}>{t(lang, 'quartos')}</a>
           <a href="#experiencias" onClick={fecharMenu}>{t(lang, 'experiencias')}</a>
-          <a href="#galeria" onClick={(e) => { e.preventDefault(); fecharMenu(); setGaleriaAberta(true); }}>{t(lang, 'galeria')}</a>
-          <a href="#planos" onClick={(e) => { e.preventDefault(); fecharMenu(); setPlanosAberto(true); }}>{t(lang, 'planos')}</a>
+          <a href="#galeria" onClick={(e) => { e.preventDefault(); fecharMenu(); abrirGaleria(); }}>{t(lang, 'galeria')}</a>
+          <a href="#planos" onClick={(e) => { e.preventDefault(); fecharMenu(); abrirPlanos(); }}>{t(lang, 'planos')}</a>
           <a href="#mapa" onClick={fecharMenu}>{t(lang, 'mapa')}</a>
           <a href="#vantagens" onClick={fecharMenu}>{t(lang, 'sobre')}</a>
           <a href="#contato" onClick={fecharMenu}>{t(lang, 'contato')}</a>
           {sessao && ehHospede(sessao) && (
-            <a className="so-mobile" onClick={() => { fecharMenu(); setStayAberto(true); }}>{t(lang, 'minhaEstadia')}</a>
-          )}
-          {sessao && (
-            <a className="so-mobile" onClick={() => { fecharMenu(); abrirConfig(); }}>{t(lang, 'configuracoes')}</a>
+            <a className="so-mobile" onClick={() => { fecharMenu(); setStayAberto(true); }}><IconeMenu id="estadia" />{t(lang, 'minhaEstadia')}</a>
           )}
           {(!sessao || ehHospede(sessao) || canalChat) && (
-            <a className="so-mobile" onClick={() => { fecharMenu(); abrirChat(); }}>{t(lang, 'chatAoVivo')}</a>
+            <a className="so-mobile" onClick={() => { fecharMenu(); abrirChat(); }}><IconeMenu id="chat" />{t(lang, 'chatAoVivo')}</a>
           )}
-          <a className="so-mobile" onClick={() => { fecharMenu(); setConsultaAberta(true); }}>{t(lang, 'consultarReserva')}</a>
+          {sessao && (
+            <a className="so-mobile" onClick={() => { fecharMenu(); abrirConfig(); }}><IconeMenu id="config" />{t(lang, 'configuracoes')}</a>
+          )}
+          <a className="so-mobile" onClick={() => { fecharMenu(); setConsultaAberta(true); }}><IconeMenu id="consultar" />{t(lang, 'consultarReserva')}</a>
           {sessao && !ehHospede(sessao) && (
-            <a className="so-mobile" onClick={() => { fecharMenu(); setAdminAberto(true); }}>{t(lang, 'areaAdmin')}</a>
+            <a className="so-mobile" onClick={() => { fecharMenu(); setAdminAberto(true); }}><IconeMenu id="admin" />{t(lang, 'areaAdmin')}</a>
           )}
           {sessao ? (
-            <a className="so-mobile" onClick={() => { fecharMenu(); void sair(); }}>{t(lang, 'sair')}</a>
+            <a className="so-mobile" onClick={() => { fecharMenu(); void sair(); }}><IconeMenu id="sair" />{t(lang, 'sair')}</a>
           ) : (
             <a className="so-mobile" onClick={() => { fecharMenu(); setAuthAberto(true); }}>{t(lang, 'entrar')}</a>
           )}
@@ -442,11 +493,14 @@ export default function App() {
           )}
           <button
             className="sino"
-            aria-label={naoLidas > 0 ? `${t(lang, 'notificacoes')} — ${naoLidas}` : t(lang, 'notificacoes')}
-            onClick={() => { setMenuUsuarioAberto(false); setSinoAberto((v) => !v); if (!sinoAberto) carregarNotifs(); }}
+            aria-label={sessao && naoLidas > 0 ? `${t(lang, 'notificacoes')} — ${naoLidas}` : t(lang, 'notificacoes')}
+            onClick={() => {
+              if (!sessao) { notify('Entre para ver suas notificações.'); setAuthAberto(true); return; }
+              setMenuUsuarioAberto(false); setSinoAberto((v) => !v); if (!sinoAberto) carregarNotifs();
+            }}
           >
             <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
-            {naoLidas > 0 && <span className="bolinha">{naoLidas}</span>}
+            {sessao && naoLidas > 0 && <span className="bolinha">{naoLidas}</span>}
           </button>
           {sessao ? (
             <div className="menu-usuario">
@@ -465,16 +519,16 @@ export default function App() {
                   <button className="menu-fundo" aria-hidden="true" tabIndex={-1} onClick={() => setMenuUsuarioAberto(false)} />
                   <div className="menu-usuario-painel" role="menu">
                     {ehHospede(sessao) ? (
-                      <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setStayAberto(true); }}>{t(lang, 'minhaEstadia')}</button>
+                      <button role="menuitem" style={{ alignItems: 'center' }} onClick={() => { setMenuUsuarioAberto(false); setStayAberto(true); }}><IconeMenu id="estadia" />{t(lang, 'minhaEstadia')}</button>
                     ) : (
-                      <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setAdminAberto(true); }}>{t(lang, 'areaAdmin')}</button>
+                      <button role="menuitem" style={{ alignItems: 'center' }} onClick={() => { setMenuUsuarioAberto(false); setAdminAberto(true); }}><IconeMenu id="admin" />{t(lang, 'areaAdmin')}</button>
                     )}
                     {(ehHospede(sessao) || canalChat) && (
-                      <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); abrirChat(); }}>{t(lang, 'chatAoVivo')}</button>
+                      <button role="menuitem" style={{ alignItems: 'center' }} onClick={() => { setMenuUsuarioAberto(false); abrirChat(); }}><IconeMenu id="chat" />{t(lang, 'chatAoVivo')}</button>
                     )}
-                    <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); abrirConfig(); }}>{t(lang, 'configuracoes')}</button>
-                    <button role="menuitem" onClick={() => { setMenuUsuarioAberto(false); setConsultaAberta(true); }}>{t(lang, 'consultarReserva')}</button>
-                    <button role="menuitem" className="sair" onClick={() => { setMenuUsuarioAberto(false); void sair(); }}>{t(lang, 'sair')}</button>
+                    <button role="menuitem" style={{ alignItems: 'center' }} onClick={() => { setMenuUsuarioAberto(false); setConsultaAberta(true); }}><IconeMenu id="consultar" />{t(lang, 'consultarReserva')}</button>
+                    <button role="menuitem" style={{ alignItems: 'center' }} onClick={() => { setMenuUsuarioAberto(false); abrirConfig(); }}><IconeMenu id="config" />{t(lang, 'configuracoes')}</button>
+                    <button role="menuitem" className="sair" style={{ alignItems: 'center' }} onClick={() => { setMenuUsuarioAberto(false); void sair(); }}><IconeMenu id="sair" />{t(lang, 'sair')}</button>
                   </div>
                 </>
               )}
@@ -487,8 +541,10 @@ export default function App() {
           <a className="btn btn-gold btn-sm book" href="#mapa">{t(lang, 'reservarBtn')} →</a>
           <button className="menu-btn" aria-label="Abrir menu" onClick={() => setMenuAberto((v) => !v)}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg></button>
         </div>
-        {sinoAberto && (
-          <div className="sino-painel">
+        {sessao && sinoAberto && (
+          <>
+          <button className="menu-fundo" aria-hidden="true" tabIndex={-1} onClick={() => setSinoAberto(false)} />
+          <div className="sino-painel" style={{ zIndex: 85 }}>
             <header>
               <h3>{t(lang, 'notificacoes')}</h3>
               <button
@@ -512,6 +568,7 @@ export default function App() {
               ))}
             </div>
           </div>
+          </>
         )}
       </header>
 
@@ -615,7 +672,7 @@ export default function App() {
                     <button
                       className="btn btn-outline btn-sm"
                       aria-label={`Tour 360° — ${q.nome}`}
-                      onClick={() => setTour({ numero: q.numero, tipo: q.tipo })}
+                      onClick={() => abrirTour(q.numero, q.tipo)}
                     >
                       {t(lang, 'tour360')}
                     </button>
@@ -637,9 +694,9 @@ export default function App() {
             {tipos.length === 0 && !erroQuartos && <p className="muted">{t(lang, 'carregando')}</p>}
           </div>
           <div className="stay-facts">
-            <div className="fact"><b>4</b><span>categorias de quartos e suítes, de 32 m² a 68 m²</span></div>
-            <div className="fact"><b>R$ 500</b><span>diária inicial — até R$ 1.250 na Suíte Imperial</span></div>
-            <div className="fact"><b>5</b><span>hóspedes na Suíte Família, a maior para grupos e famílias</span></div>
+            <div className="fact"><b>{tipos.length || 4}</b><span>categorias de quartos e suítes{tipos.length ? `, de ${Math.min(...tipos.map((q) => q.metragemM2))} m² a ${Math.max(...tipos.map((q) => q.metragemM2))} m²` : ''}</span></div>
+            <div className="fact"><b>{tipos.length ? BRL(Math.min(...tipos.map((q) => q.diariaEfetiva ?? q.diaria))) : '–'}</b><span>diária inicial{tipos.length ? ` — até ${BRL(Math.max(...tipos.map((q) => q.diariaEfetiva ?? q.diaria)))} na categoria mais alta` : ''}</span></div>
+            <div className="fact"><b>{tipos.length ? Math.max(...tipos.map((q) => q.capacidade)) : 5}</b><span>hóspedes na maior suíte, para grupos e famílias</span></div>
           </div>
         </div>
       </section>
@@ -670,7 +727,16 @@ export default function App() {
                 <div className="poolband">{t(lang, 'piscinaBand')}</div>
                 <div className="mapa-grade">
                   {mapaAndar.map((q) => (
-                    <div key={q.numero}>
+                    <div
+                      key={q.numero}
+                      style={{ position: 'relative' }}
+                      tabIndex={q.ocupado || q.emLimpeza || q.emManutencao ? 0 : -1}
+                      aria-label={q.emManutencao ? t(lang, 'quartoEmManutencao') : q.emLimpeza ? t(lang, 'quartoEmLimpeza') : q.ocupado ? t(lang, 'quartoOcupado') : undefined}
+                      onMouseEnter={() => setMapaAviso(q.numero)}
+                      onMouseLeave={() => setMapaAviso((v) => (v === q.numero ? null : v))}
+                      onFocus={() => setMapaAviso(q.numero)}
+                      onBlur={() => setMapaAviso((v) => (v === q.numero ? null : v))}
+                    >
                       <button
                         type="button"
                         className={`mapa-quarto${q.ocupado ? ' ocupado' : ''}${q.emLimpeza ? ' limpeza' : ''}${q.emManutencao ? ' manutencao' : ''}${quartoSelMapa === q.numero ? ' selecionado' : ''}`}
@@ -696,20 +762,19 @@ export default function App() {
                                 ? <small><span className="pill-chega">{t(lang, 'reservaChega')} {fmtData(q.reservaChega)}</span></small>
                                 : <small>{t(lang, 'livre')}</small>}
                       </button>
-                      {q.emManutencao && (
-                        <div className="aviso-ocupado">
-                          {t(lang, 'quartoEmManutencao')}
-                        </div>
-                      )}
-                      {q.emLimpeza && (
-                        <div className="aviso-ocupado">
-                          {t(lang, 'quartoEmLimpeza')}
-                        </div>
-                      )}
-                      {q.ocupado && (
-                        <div className="aviso-ocupado">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
-                          {t(lang, 'quartoOcupado')}
+                      {mapaAviso === q.numero && (q.emManutencao || q.emLimpeza || q.ocupado) && (
+                        <div
+                          role="tooltip"
+                          style={{
+                            position: 'absolute', left: 0, right: 0, top: 'calc(100% + 4px)', zIndex: 5,
+                            display: 'flex', alignItems: 'center', gap: '.45rem',
+                            background: '#0e3b2e', border: '1px solid #c9a227', color: '#f5eeda',
+                            borderRadius: 10, padding: '.55rem .8rem', fontSize: '.85rem', fontWeight: 600,
+                            boxShadow: '0 10px 24px rgba(6,35,27,.35)', pointerEvents: 'none',
+                          }}
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e9c886" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
+                          {q.emManutencao ? t(lang, 'quartoEmManutencao') : q.emLimpeza ? t(lang, 'quartoEmLimpeza') : t(lang, 'quartoOcupado')}
                         </div>
                       )}
                     </div>
@@ -780,7 +845,7 @@ export default function App() {
                       <div className="total"><span>{t(lang, 'totalEstadiaMapa')}</span><b>{BRL(total)}</b></div>
                     </div>
                     <div className="linha">
-                      <button className="btn btn-outline" onClick={() => setTour({ numero: detalhe.numero, tipo: detalhe.tipo })}>{t(lang, 'ver360')}</button>
+                      <button className="btn btn-outline" onClick={() => abrirTour(detalhe.numero, detalhe.tipo)}>{t(lang, 'ver360')}</button>
                     </div>
                     <button
                       className="btn btn-gold btn-block"
@@ -826,7 +891,8 @@ export default function App() {
               <div className="exp-cards">
                 {EXPERIENCIAS.map((e) => (
                   <article className="exp-card" key={e.tituloKey}>
-                    <img src={e.foto} alt={t(lang, e.tituloKey)} loading="lazy" />
+                    {/* Spa & Bem-estar usa a foto do spa (media/spa.jpg), não a da academia. */}
+                    <img src={e.tituloKey === 'expCard1T' ? IMG.img12 : e.foto} alt={t(lang, e.tituloKey)} loading="lazy" />
                     <div className="corpo">
                       <h3>{t(lang, e.tituloKey)}</h3>
                       <p className="muted">{t(lang, e.textoKey)}</p>
@@ -919,13 +985,11 @@ export default function App() {
                   <button aria-label={t(lang, 'avalProxima')} onClick={() => setDepoIdx((depoIdx + 1) % DEPOIMENTOS.length)}>→</button>
                 </div>
               </div>
-              <div className="revfill">
-                <b>{t(lang, 'revTitulo')}</b>
-                <p>{t(lang, 'revTexto')}</p>
-              </div>
             </div>
           </div>
-          <div className="adv-strip">
+          {/* 5 cards: o introdutório "Reserva protegida" + as 4 regras. */}
+          <div className="adv-strip" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+            <div><b>{t(lang, 'revTitulo')}</b><p>{t(lang, 'revTexto')}</p></div>
             {[1, 2, 3, 4].map((n) => (
               <div key={n}><b>{t(lang, `regra${n}T`)}</b><p>{t(lang, `regra${n}S`)}</p></div>
             ))}
@@ -991,27 +1055,65 @@ export default function App() {
                 <p><strong>{p.desconto}</strong> {t(lang, 'offDiarias')}</p>
                 {p.id === 'ESSENCIAL' && <p className="muted">{t(lang, 'planosTagline')}</p>}
                 <ul>
-                  {p.beneficios.map((b) => <li key={b}>{b}</li>)}
+                  {/* Sem repetir o desconto: ele já está na linha acima. */}
+                  {p.beneficios.filter((b) => !b.toLowerCase().includes('desconto nas diárias')).map((b) => <li key={b}>{b}</li>)}
                 </ul>
                 <button
                   className={`btn btn-block ${sessao?.plano === p.id ? 'btn-dark' : 'btn-gold'}`}
                   disabled={sessao?.plano === p.id}
-                  onClick={async () => {
-                    if (!sessao) { setAuthAberto(true); return; }
+                  onClick={() => {
+                    // Deslogado: fecha os planos (o login ficava atrás do overlay)
+                    // e abre o login com aviso. Logado: confirma antes de ativar.
+                    if (!sessao) { setPlanosAberto(false); notify('Entre na sua conta para ativar um plano.'); setAuthAberto(true); return; }
                     if (!ehHospede(sessao)) { notify('Planos são para hóspedes — entre com uma conta de hóspede.'); return; }
-                    try {
-                      const r = await trocarPlano(p.id);
-                      setSessao({ ...sessao, plano: r.plano || p.id });
-                      notify(r.mensagem);
-                    } catch (e) {
-                      notify(e instanceof Error ? e.message : 'Não consegui trocar o plano.');
-                    }
+                    setPlanoConfirm(p);
                   }}
                 >
                   {sessao?.plano === p.id ? t(lang, 'planoAtivo') : t(lang, 'ativarPlano')}
                 </button>
               </div>
             ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {planoConfirm && sessao && (
+        <div
+          role="dialog" aria-modal="true" aria-label={`Confirmar plano ${planoConfirm.nome}`}
+          style={{ position: 'fixed', inset: 0, zIndex: 320, background: 'rgba(6,35,27,.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+          onClick={() => setPlanoConfirm(null)}
+        >
+          <div
+            style={{ background: '#fff', color: 'var(--ink)', borderRadius: 18, borderTop: '4px solid #c9a227', maxWidth: 420, width: '100%', padding: '1.6rem', boxShadow: '0 24px 60px rgba(0,0,0,.35)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="kicker">Confirmar ativação</p>
+            <h3 style={{ margin: '.2rem 0 .6rem' }}>Plano {planoConfirm.nome}</h3>
+            <p style={{ margin: 0 }}>
+              {planoConfirm.mensalidade === 0 ? t(lang, 'gratis') : `${BRL(planoConfirm.mensalidade)} ${t(lang, 'porMes')}`}
+              {' · '}<strong>{planoConfirm.desconto}</strong> {t(lang, 'offDiarias')}
+            </p>
+            <p className="muted">O plano passa a valer na sua conta assim que você confirmar. Dá para trocar depois em Minha estadia.</p>
+            <div style={{ display: 'flex', gap: '.6rem', marginTop: '1.2rem' }}>
+              <button className="btn btn-outline" style={{ flex: 1 }} onClick={() => setPlanoConfirm(null)}>Cancelar</button>
+              <button
+                className="btn btn-gold"
+                style={{ flex: 1 }}
+                onClick={async () => {
+                  const p = planoConfirm;
+                  setPlanoConfirm(null);
+                  try {
+                    const r = await trocarPlano(p.id);
+                    setSessao({ ...sessao, plano: r.plano || p.id });
+                    notify(r.mensagem);
+                  } catch (e) {
+                    notify(e instanceof Error ? e.message : 'Não consegui trocar o plano.');
+                  }
+                }}
+              >
+                Confirmar
+              </button>
             </div>
           </div>
         </div>
@@ -1025,8 +1127,8 @@ export default function App() {
           <p className="secao-sub" style={{ marginLeft: 'auto', marginRight: 'auto' }}>{t(lang, 'gestSub')}</p>
           <div className="stats">
             <div className="stat"><b>{ocupacaoReal === null ? '–' : `${ocupacaoReal}%`}</b><span>{t(lang, 'statOcup')}</span></div>
-            <div className="stat"><b>R$ 500</b><span>{t(lang, 'statDiaria')}</span></div>
-            <div className="stat"><b>R$ 400</b><span>{t(lang, 'statRevpar')}</span></div>
+            <div className="stat"><b>{diariaMedia === null ? '–' : BRL(Math.round(diariaMedia))}</b><span>{t(lang, 'statDiaria')}</span></div>
+            <div className="stat"><b>{revpar === null ? '–' : BRL(Math.round(revpar))}</b><span>{t(lang, 'statRevpar')}</span></div>
             <div className="stat"><b>50</b><span>{t(lang, 'statEquipe')}</span></div>
           </div>
           <div className="setores">
@@ -1105,8 +1207,8 @@ export default function App() {
             <a href="#inicio">{t(lang, 'inicio')}</a>
             <a href="#quartos">{t(lang, 'quartos')}</a>
             <a href="#experiencias">{t(lang, 'experiencias')}</a>
-            <a href="#galeria" onClick={(e) => { e.preventDefault(); setGaleriaAberta(true); }}>{t(lang, 'galeria')}</a>
-            <a href="#planos" onClick={(e) => { e.preventDefault(); setPlanosAberto(true); }}>{t(lang, 'planos')}</a>
+            <a href="#galeria" onClick={(e) => { e.preventDefault(); abrirGaleria(); }}>{t(lang, 'galeria')}</a>
+            <a href="#planos" onClick={(e) => { e.preventDefault(); abrirPlanos(); }}>{t(lang, 'planos')}</a>
             <a href="#mapa">{t(lang, 'mapa')}</a>
             <a href="#vantagens">{t(lang, 'sobre')}</a>
             <a href="#contato">{t(lang, 'contato')}</a>
@@ -1124,7 +1226,7 @@ export default function App() {
         </div>
       </footer>
 
-      {lightbox !== null && (
+      {lightbox !== null && galeriaFiltrada[lightbox] && (
         <div className="lightbox" onClick={() => setLightbox(null)}>
           <button className="lb-fechar" onClick={() => setLightbox(null)} aria-label={t(lang, 'fechar')}>✕</button>
           <button
@@ -1286,8 +1388,8 @@ export default function App() {
           onAbrirEstadia={(aba) => { setStayAba(aba ?? 'reservas'); setStayAberto(true); }}
           onAbrirMapa={() => document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' })}
           onAbrirAdmin={() => setAdminAberto(true)}
-          onAbrirGaleria={() => setGaleriaAberta(true)}
-          onAbrirPlanos={() => setPlanosAberto(true)}
+          onAbrirGaleria={abrirGaleria}
+          onAbrirPlanos={abrirPlanos}
           onLogin={(s) => { guardarSessao(s); setSessao(s); carregarNotifs(); }}
           onAbrirLogin={(email, modo) => { setAuthInicial({ email, modo }); setAuthAberto(true); }}
           onTrocarIdioma={(l) => setLang(l)}

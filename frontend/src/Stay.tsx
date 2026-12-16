@@ -13,6 +13,12 @@ import { FRIGOBAR_FALLBACK, PLANOS } from './data';
 import type { Lang } from './i18n';
 import { t } from './i18n';
 
+/** Data ISO (aaaa-mm-dd) exibida sempre como dd/mm/aaaa (§57). */
+function dataBR(iso?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : (iso ?? '');
+}
+
 type Aba = 'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano' | 'config';
 
 /** Iniciais do nome (avatar padrão quando não há foto de perfil). */
@@ -280,7 +286,7 @@ function ReservasTab({
             <div>
               <h3 style={{ fontSize: '1.3rem' }}>Quarto {r.quartoNumero} · {r.hospedeNome}</h3>
               <p className="muted">
-                {r.checkin} → {r.checkout} · {r.diarias} noite(s) · Código {r.id}
+                {dataBR(r.checkin)} → {dataBR(r.checkout)} · {r.diarias} noite(s) · Código {r.id}
               </p>
               <p>
                 <span className={`badge ${statusBadge(r.status)}`}>{statusLabel[r.status] ?? r.status}</span>{' '}
@@ -297,7 +303,12 @@ function ReservasTab({
                 </p>
               )}
               <p style={{ marginTop: '.4rem' }}>
-                Total: <strong>{BRL(r.totalGeral)}</strong> · Saldo: <strong>{BRL(r.saldoRestante)}</strong>
+                Total: <strong>{BRL(r.totalGeral)}</strong>
+                {/* Cancelada (sem multa ou com): não há saldo a pagar — a
+                    multa/reembolso aparece na linha própria abaixo (§57). */}
+                {r.status !== 'CANCELADA' && r.status !== 'NO_SHOW' && (
+                  <> · Saldo: <strong>{BRL(r.saldoRestante)}</strong></>
+                )}
                 {r.motivoBloqueio ? <span className="msg erro"> · {r.motivoBloqueio}</span> : null}
               </p>
               {r.saldoRestante > 0 && r.status === 'PAGA' && !r.checkinFeito && (
@@ -305,7 +316,7 @@ function ReservasTab({
                   {t(lang, 'saldoPendenteDetalhe').replace('{valor}', BRL(r.saldoRestante))}
                 </p>
               )}
-              {r.diferencaPendente > 0 && (
+              {r.diferencaPendente > 0 && r.status !== 'CANCELADA' && (
                 <p style={{ marginTop: '.3rem' }}>
                   {t(lang, 'diferencaPagar')}: <strong>{BRL(r.diferencaPendente)}</strong>
                 </p>
@@ -320,6 +331,11 @@ function ReservasTab({
               {r.status === 'CHECKIN_BLOQUEADO' && (
                 <button className="btn btn-gold btn-sm" onClick={() => onPagarReserva(r)}>
                   {t(lang, 'pagarNovamente')}
+                </button>
+              )}
+              {(r.status === 'TRAVADA' || r.status === 'AGUARDANDO_PIX') && (
+                <button className="btn btn-gold btn-sm" onClick={() => onPagarReserva(r)}>
+                  Continuar pagamento
                 </button>
               )}
               {(r.status === 'PAGA' || r.status === 'CONCLUIDA') && r.chaveDigital && (
@@ -412,10 +428,16 @@ function ReservasTab({
             <div style={{ marginTop: '.8rem', borderTop: '1px solid var(--borda, #e5e5e5)', paddingTop: '.8rem' }}>
               <div className="campo-row">
                 <Campo label={t(lang, 'checkin')}>
-                  <input type="date" value={novaCi} onChange={(e) => setNovaCi(e.target.value)} />
+                  <span className="data-br">
+                    <span>{dataBR(novaCi) || 'dd/mm/aaaa'}</span>
+                    <input type="date" lang="pt-BR" value={novaCi} onChange={(e) => setNovaCi(e.target.value)} />
+                  </span>
                 </Campo>
                 <Campo label={t(lang, 'checkout')}>
-                  <input type="date" value={novaCo} onChange={(e) => setNovaCo(e.target.value)} />
+                  <span className="data-br">
+                    <span>{dataBR(novaCo) || 'dd/mm/aaaa'}</span>
+                    <input type="date" lang="pt-BR" value={novaCo} onChange={(e) => setNovaCo(e.target.value)} />
+                  </span>
                 </Campo>
               </div>
               <button className="btn btn-gold btn-sm" onClick={() => void mudarDatas(r)}>
@@ -480,7 +502,7 @@ function ExtratoTab({
         <select value={reserva.id} onChange={(e) => onTrocar(e.target.value)}>
           {reservas.map((r) => (
             <option key={r.id} value={r.id}>
-              Quarto {r.quartoNumero} · {r.checkin} → {r.checkout}
+              Quarto {r.quartoNumero} · {dataBR(r.checkin)} → {dataBR(r.checkout)}
             </option>
           ))}
         </select>
@@ -547,7 +569,7 @@ function ExtratoTab({
           {(extrato.creditoAlteracao ?? 0) > 0 && <tr><td>{t(lang, 'creditoAlteracao')}</td><td>− {BRL(extrato.creditoAlteracao)}</td></tr>}
           {(extrato.diferencaPendente ?? 0) > 0 && <tr><td>{t(lang, 'diferencaPagar')}</td><td>{BRL(extrato.diferencaPendente)}</td></tr>}
           <tr><td>{t(lang, 'valorPago')}</td><td>{BRL(extrato.valorPago)}</td></tr>
-          <tr><td>{t(lang, 'saldoRestante')}</td><td>{BRL(extrato.saldoRestante)}</td></tr>
+          <tr><td>{t(lang, 'saldoRestante')}</td><td>{BRL(reserva.status === 'CANCELADA' || reserva.status === 'NO_SHOW' ? 0 : extrato.saldoRestante)}</td></tr>
           <tr><td><strong>{t(lang, 'totalEstadia')}</strong></td><td><strong>{BRL(extrato.totalGeral)}</strong></td></tr>
         </tbody>
       </table>
@@ -590,7 +612,7 @@ function ClubeTab({ lang }: { lang: Lang }) {
             : 'Você chegou ao nível máximo — Diamante.'}
         </small>
         <p style={{ marginTop: '.4rem', fontSize: '.88rem', fontWeight: 600 }}>
-          Multiplicador {clube.multiplicador}
+          Multiplicador ×{(Number(clube.multiplicador) || 1).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}
           {clube.aniversarioEsteMes ? ' · Pontos em dobro no mês do aniversário!' : ''}
         </p>
       </div>
@@ -649,7 +671,7 @@ function PedirTab({
         <select value={reserva.id} onChange={(e) => onTrocar(e.target.value)}>
           {reservas.map((r) => (
             <option key={r.id} value={r.id}>
-              Quarto {r.quartoNumero} · {r.checkin} → {r.checkout}
+              Quarto {r.quartoNumero} · {dataBR(r.checkin)} → {dataBR(r.checkout)}
             </option>
           ))}
         </select>
@@ -752,14 +774,19 @@ function PrefsTab({ lang, notify }: { lang: Lang; notify: (m: string) => void })
   const [conta, setConta] = useState<Conta | null>(null);
   const [initial, setInitial] = useState<PrefsCompletas | null>(null);
   const [erro, setErro] = useState('');
-  useEffect(() => {
+  /** Confirmação visual ao salvar na etapa 8 (§57) + botão para voltar. */
+  const [concluido, setConcluido] = useState(false);
+  /** Remonta o assistente do zero ao voltar da confirmação. */
+  const [rodada, setRodada] = useState(0);
+  const carregar = () => {
     getConta()
       .then((c) => {
         setConta(c);
         setInitial(jsonParaPrefsCompletas(c.preferenciasJson || ''));
       })
       .catch((e) => setErro(e instanceof Error ? e.message : ''));
-  }, []);
+  };
+  useEffect(carregar, []); // eslint-disable-line react-hooks/exhaustive-deps
   async function salvarEtapa(json: string) {
     setErro('');
     try {
@@ -769,18 +796,51 @@ function PrefsTab({ lang, notify }: { lang: Lang; notify: (m: string) => void })
       setErro(e instanceof Error ? e.message : 'Não consegui salvar.');
     }
   }
+  /** Etapa 8 "Salvar": só confirma na tela se o servidor aceitou. */
+  async function concluir(json: string) {
+    setErro('');
+    try {
+      await salvarPreferencias(json, null);
+      setInitial(jsonParaPrefsCompletas(json));
+      setConcluido(true);
+      notify(t(lang, 'prefsSalvas'));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não consegui salvar.');
+    }
+  }
   if (!conta || !initial) return <p className="muted">{erro || t(lang, 'carregando')}</p>;
+  if (concluido) {
+    return (
+      <div className="card" style={{ textAlign: 'center', padding: '2rem 1.4rem' }}>
+        <p style={{ fontSize: '2rem', margin: 0 }} aria-hidden="true">✓</p>
+        <h3 style={{ fontSize: '1.35rem', margin: '.4rem 0' }}>Preferências salvas!</h3>
+        <p className="muted">
+          Suas respostas ficaram guardadas na sua conta — a equipe já prepara a
+          estadia do seu jeito.
+        </p>
+        <button
+          className="btn btn-gold"
+          style={{ marginTop: '1rem' }}
+          onClick={() => { setConcluido(false); setRodada((r) => r + 1); carregar(); }}
+        >
+          Voltar às preferências
+        </button>
+        {erro && <p className="msg erro">{erro}</p>}
+      </div>
+    );
+  }
   return (
     <div>
       <p className="muted" style={{ marginBottom: '.6rem' }}>
         {conta.nome} · {conta.usuario}
       </p>
       <PrefsWizard
+        key={rodada}
         lang={lang}
         initial={initial}
         modo="aba"
         onSalvarEtapa={salvarEtapa}
-        onConcluir={salvarEtapa}
+        onConcluir={concluir}
       />
       {erro && <p className="msg erro">{erro}</p>}
     </div>
@@ -817,7 +877,11 @@ function PlanoTab({ lang, notify }: { lang: Lang; notify: (m: string) => void })
             </p>
             <p><strong>{p.desconto}</strong> {t(lang, 'offDiarias')}</p>
             <ul>
-              {p.beneficios.map((b) => <li key={b}>{b}</li>)}
+              {/* O desconto já é a linha de destaque acima; o benefício
+                  "X% de desconto nas diárias" duplicava a informação (§57). */}
+              {p.beneficios
+                .filter((b) => !/desconto nas diárias/i.test(b))
+                .map((b) => <li key={b}>{b}</li>)}
             </ul>
             <button
               className={`btn btn-block ${atual === p.id ? 'btn-dark' : 'btn-gold'}`}

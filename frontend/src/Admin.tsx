@@ -23,10 +23,112 @@ interface Movimento {
   checkout: string;
   status: string;
   checkinFeito: boolean;
+  checkinRecepcaoFeito?: boolean;
   checkoutFeito: boolean;
   documento: string;
   telefone: string;
   horaChegada: string;
+}
+
+// ---- helpers de auditoria: cargos, setores, datas e tabelas ----
+/** Normaliza cargo/setor p/ casar variantes: "Gerente de Spa" == "Gerente Spa",
+ *  sem acento/caixa. (Antes o casamento literal nunca achava o Gerente de Spa.) */
+function normCargo(v: string | undefined | null): string {
+  return (v ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+de\s+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function cargoEh(sessao: Sessao, ...cargos: string[]): boolean {
+  const c = normCargo(sessao.cargo);
+  return cargos.some((x) => normCargo(x) === c);
+}
+const SETOR_BONITO: Record<string, string> = {
+  recepcao: 'Recepção', spa: 'Spa', concierge: 'Concierge', governanca: 'Governança',
+  camareira: 'Camareira', mensageiro: 'Mensageiro', restaurante: 'Restaurante',
+  financeiro: 'Financeiro', manutencao: 'Manutenção', seguranca: 'Segurança',
+  direcao: 'Direção', geral: 'Geral',
+};
+/** Nome bonito do setor/perfil cru da API ("recepcao" -> "Recepção"). */
+function nomeSetorBonito(cru: string | undefined | null): string {
+  const k = normCargo(cru).replace(/\s/g, '');
+  if (!k) return 'Equipe';
+  return SETOR_BONITO[k] ?? (cru ?? '').trim().replace(/^\w/, (c) => c.toUpperCase());
+}
+/** Tira prefixo cru de setor da mensagem ("recepcao: ..." -> "..."). */
+function limparPrefixoAlerta(m: string): string {
+  return m.replace(/^\s*(recepcao|spa|concierge|governanca|camareira|mensageiro|restaurante|financeiro|manutencao|seguranca|direcao|geral)\s*:\s*/i, '').trim();
+}
+/** dd/mm/aaaa a partir de ISO (data ou datetime); '' se inválida/vazia. */
+function fmtDataBR(iso: string | undefined | null): string {
+  if (!iso) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
+}
+/** dd/mm/aaaa hh:mm a partir de ISO; sem hora quando a fonte é só data. */
+function fmtDataHoraBR(iso: string | undefined | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return fmtDataBR(iso);
+  const data = d.toLocaleDateString('pt-BR');
+  return /T\d{2}:\d{2}/.test(iso)
+    ? `${data} ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+    : data;
+}
+/** "dd/mm/aaaa" -> ISO "aaaa-mm-dd" ('' se incompleta/inválida). */
+function brParaIso(br: string): string {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(br.trim());
+  if (!m) return '';
+  const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  if (d.getDate() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1) return '';
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+/** Input de data em dd/mm/aaaa (o type=date mostra no locale do navegador). */
+function CampoDataBR({ valorIso, onIso, rotulo }: {
+  valorIso: string; onIso: (iso: string) => void; rotulo: string;
+}) {
+  const [texto, setTexto] = useState(fmtDataBR(valorIso));
+  useEffect(() => { setTexto(fmtDataBR(valorIso)); }, [valorIso]);
+  return (
+    <input
+      value={texto} inputMode="numeric" placeholder="dd/mm/aaaa" aria-label={rotulo}
+      onChange={(e) => {
+        const dig = e.target.value.replace(/\D/g, '').slice(0, 8);
+        const fmt = dig.length > 4 ? `${dig.slice(0, 2)}/${dig.slice(2, 4)}/${dig.slice(4)}`
+          : dig.length > 2 ? `${dig.slice(0, 2)}/${dig.slice(2)}` : dig;
+        setTexto(fmt);
+        const iso = brParaIso(fmt);
+        if (iso) onIso(iso);
+      }}
+      onBlur={() => setTexto(fmtDataBR(valorIso))}
+    />
+  );
+}
+/** Tabela com rolagem horizontal indicada (mobile 390px): wrapper com
+ *  overflow-x, borda e sombra interna na direita sinalizando que rola. */
+function TabelaScroll({ children }: { children: React.ReactNode }) {
+  return (
+    <div style={{
+      overflowX: 'auto', maxWidth: '100%', borderRadius: 14,
+      border: '1px solid rgba(11,61,46,.20)',
+      boxShadow: 'inset -22px 0 20px -20px rgba(11,61,46,.55)',
+      WebkitOverflowScrolling: 'touch',
+    }}>
+      <table className="tabela" style={{ minWidth: 600 }}>{children}</table>
+    </div>
+  );
+}
+/** Alerta da equipe como a API devolve (api.ts não declara quando/reservaId). */
+interface AlertaEquipe { para: string; mensagem: string; quando?: string; reservaId?: string }
+/** Deduplica alertas pela mensagem limpa (mantém o primeiro, mais recente). */
+function dedupAlertas<T extends { mensagem: string }>(lista: T[]): T[] {
+  const vistos = new Set<string>();
+  return lista.filter((a) => {
+    const k = normCargo(limparPrefixoAlerta(a.mensagem));
+    if (!k || vistos.has(k)) return false;
+    vistos.add(k);
+    return true;
+  });
 }
 
 export function AdminPanel({
@@ -51,6 +153,10 @@ export function AdminPanel({
   const [busca, setBusca] = useState('');
   const [naoLidas, setNaoLidas] = useState(0);
   const [reservasLista, setReservasLista] = useState<PainelEquipeLinha[]>([]);
+  const [alertasEquipe, setAlertasEquipe] = useState<AlertaEquipe[]>([]);
+  /** A API só manda limpezas p/ Governança/Recepção/financeiro; sem o campo,
+   *  não dá p/ afirmar "nenhuma limpeza" (ex.: Concierge). */
+  const [limpezasInformadas, setLimpezasInformadas] = useState(false);
   const [limpezas, setLimpezas] = useState<LimpezaPendente[]>([]);
   const [quartos, setQuartos] = useState<Quarto[]>([]);
   const [ocupacaoReal, setOcupacaoReal] = useState<Ocupacao | null>(null);
@@ -59,7 +165,11 @@ export function AdminPanel({
   /** Só Proprietário, Gerente Geral e Gerente Financeiro veem os números. */
   const podeVerFinanceiro = !!sessao.podeVerFinanceiro;
   /** KPIs por período e auditoria completa: só Gerente Geral e Proprietário. */
-  const podeVerGerencial = sessao.cargo === 'Gerente Geral' || sessao.cargo === 'Proprietário';
+  const podeVerGerencial = cargoEh(sessao, 'Gerente Geral', 'Proprietário');
+  /** Aba Equipe (com e-mails de hóspedes) e "+ Salvar painel": só GG,
+   *  Proprietário ou liderança da Direção — Governanta/Gerente de Spa não. */
+  const podeVerEquipe = podeVerGerencial
+    || (lideranca && normCargo(sessao.setor) === 'direcao');
 
   useEffect(() => {
     setCarregando(true);
@@ -78,6 +188,8 @@ export function AdminPanel({
     painelEquipe().then((p) => {
       setReservasLista(p.reservas);
       setLimpezas(p.limpezasPendentes ?? []);
+      setLimpezasInformadas(p.limpezasPendentes != null);
+      setAlertasEquipe(dedupAlertas((p.alertas ?? []) as AlertaEquipe[]));
     }).catch(() => undefined);
     listarQuartos().then(setQuartos).catch(() => undefined);
     // Ocupação de verdade, das reservas reais do banco — nunca do
@@ -93,7 +205,7 @@ export function AdminPanel({
     if (/reserva|quarto|hospede|chegada|saida|movimento/.test(n)) setAba('reservas');
     else if (/alerta/.test(n)) setAba('alertas');
     else if (/chat|conversa|mensagem|story/.test(n)) setAba(canalChat ? 'chat' : 'visao');
-    else if (/equipe|funcionario|cargo|usuario|pessoa/.test(n)) setAba('equipe');
+    else if (/equipe|funcionario|cargo|usuario|pessoa/.test(n)) setAba(podeVerEquipe ? 'equipe' : 'visao');
     else if (/finan|lucro|receita|despesa/.test(n)) setAba('financeiro');
     else if (/relatorio/.test(n)) setAba('relatorios');
     else if (/gerencial|auditoria|kpi|indicador|ocupacao|multa|politica/.test(n)) setAba(podeVerGerencial ? 'gerencial' : 'financeiro');
@@ -107,7 +219,7 @@ export function AdminPanel({
     { id: 'reservas', label: t(lang, 'reservasMovimento') },
     { id: 'alertas', label: t(lang, 'alertas') },
     ...(canalChat ? [{ id: 'chat', label: t(lang, 'chatAoVivo') } as const] : []),
-    ...(lideranca ? [{ id: 'equipe', label: t(lang, 'equipe') } as const] : []),
+    ...(podeVerEquipe ? [{ id: 'equipe', label: t(lang, 'equipe') } as const] : []),
     ...(podeVerFinanceiro
       ? [
           { id: 'financeiro', label: t(lang, 'financeiro') } as const,
@@ -118,7 +230,11 @@ export function AdminPanel({
   ];
 
   const indicadores = (doc?.indicadores ?? {}) as Record<string, string>;
-  const alertasDoc = (doc?.alertas ?? []) as string[];
+  const alertasDocBrutos = (doc?.alertas ?? []) as string[];
+  // Alertas do documento sem duplicar os alertas reais da equipe.
+  const alertasDoc = [...new Set(alertasDocBrutos.map(limparPrefixoAlerta))]
+    .filter((a) => a && !alertasEquipe.some(
+      (e) => normCargo(limparPrefixoAlerta(e.mensagem)) === normCargo(a)));
   const equipeDoc = (doc?.equipe ?? []) as { nome: string; cargo: string; status: string }[];
   // Sem fallback fixo: se o servidor não devolver os números (cargo sem
   // acesso ao financeiro), mostra "—" em vez de inventar R$ 326.400.
@@ -131,7 +247,6 @@ export function AdminPanel({
   // indicador "Ocupação" do documento do painel não é mais usado aqui.
   const ocupacaoPct = ocupacaoReal?.taxaOcupacao ?? 0;
   const ocupacaoTxt = ocupacaoReal === null ? '–' : `${ocupacaoPct}%`;
-  const indicadoresPainel = (painel?.indicadores ?? {}) as Record<string, string>;
 
   // ---- Relatório de Vendas (visão geral): tudo calculado dos dados reais ----
   // Variação mês a mês (último mês do financeiroMensal vs o anterior).
@@ -140,11 +255,19 @@ export function AdminPanel({
   const variacao = (atual: number, anterior: number) => (anterior > 0 ? ((atual - anterior) / anterior) * 100 : 0);
   const variacaoReceita = ultMes && penultMes ? variacao(ultMes.receita, penultMes.receita) : 0;
   const variacaoLucro = ultMes && penultMes ? variacao(ultMes.lucro, penultMes.lucro) : 0;
-  // Ocupação vs a meta de 80% (o selo mostra o desvio da meta).
-  const variacaoOcupacao = ((ocupacaoPct - 80) / 80) * 100;
+  // Ocupação vs a meta de 80%: desvio em pontos percentuais (antes era
+  // variação relativa e ocupação 0% virava selo "-100,0%").
+  const desvioOcupacaoPp = ocupacaoPct - 80;
 
-  // Reservas ativas (a cancelada não é venda) e os dois meses com check-in.
-  const reservasAtivas = reservasLista.filter((r) => r.status !== 'CANCELADA');
+  // Diária média real (média das diárias vigentes dos quartos) e RevPAR
+  // real = ocupação real × diária média. Sem fallback fixo R$ 500/R$ 400.
+  const diariaMediaReal = quartos.length > 0
+    ? quartos.reduce((a, q) => a + (q.diariaEfetiva ?? q.diaria), 0) / quartos.length : null;
+  const revparReal = diariaMediaReal != null && ocupacaoReal !== null
+    ? (ocupacaoPct / 100) * diariaMediaReal : null;
+
+  // Reservas ativas (cancelada e No-Show não são venda) e os meses de check-in.
+  const reservasAtivas = reservasLista.filter((r) => r.status !== 'CANCELADA' && r.status !== 'NO_SHOW');
   const mesesCheckin = [...new Set(reservasAtivas.map((r) => r.checkin.slice(0, 7)))].sort();
   const ultimoMesCheckin = mesesCheckin[mesesCheckin.length - 1];
   const penultimoMesCheckin = mesesCheckin[mesesCheckin.length - 2];
@@ -230,30 +353,33 @@ export function AdminPanel({
     salvarDoc({ ...doc, indicadores: { ...indicadores, [chave]: valor } });
   };
 
-  // Botão de uma aba do menu lateral (seções MENU / FINANCIAL / TOOLS).
+  const totalAlertas = alertasEquipe.length + alertasDoc.length;
+
+  // Botão de uma aba do menu lateral (seções MENU / FINANCEIRO / FERRAMENTAS).
   const botaoAba = (a: { id: AbaAdmin; label: string }) => (
     <button key={a.id} className={aba === a.id ? 'ativo' : ''} onClick={() => setAba(a.id)}>
       <IconeAdmin id={a.id} />
       <span className="dz-menu-label">{a.label}</span>
-      {a.id === 'alertas' && naoLidas > 0 && <span className="dash-badge">{naoLidas}</span>}
+      {a.id === 'alertas' && totalAlertas > 0 && <span className="dash-badge">{totalAlertas}</span>}
     </button>
   );
 
   return (
     <div className="admin">
       <aside className="admin-menu">
-        <a className="logo" href="#" onClick={(e) => e.preventDefault()}>
+        <a className="logo" href="#" onClick={(e) => e.preventDefault()}
+          style={{ flexShrink: 0, whiteSpace: 'nowrap', fontSize: 'clamp(.82rem, 4vw, 1.05rem)' }}>
           ✦ IMPERIAL <span>PALACE</span>
         </a>
         <p className="admin-secao">Menu</p>
         {abas.filter((a) => a.id === 'visao' || a.id === 'reservas' || a.id === 'alertas' || a.id === 'chat' || a.id === 'equipe').map(botaoAba)}
         {podeVerFinanceiro && (
           <>
-            <p className="admin-secao">Financial</p>
+            <p className="admin-secao">Financeiro</p>
             {abas.filter((a) => a.id === 'financeiro' || a.id === 'relatorios' || a.id === 'gerencial').map(botaoAba)}
           </>
         )}
-        <p className="admin-secao">Tools</p>
+        <p className="admin-secao">Ferramentas</p>
         <button className="voltar" onClick={onVoltar}>
           <IconeAdmin id="voltar" />
           {t(lang, 'voltarSite')}
@@ -262,21 +388,25 @@ export function AdminPanel({
           <span className="admin-ocupacao-logo" aria-hidden="true">✦</span>
           <small>Ocupação agora</small>
           <b>{ocupacaoTxt}</b>
-          <span>Diária média {indicadores['Diária média'] ?? indicadoresPainel['Diária média'] ?? 'R$ 500'}</span>
-          <span>RevPAR {indicadores['RevPAR'] ?? indicadoresPainel['RevPAR'] ?? 'R$ 400'}</span>
+          {podeVerFinanceiro && (
+            <>
+              <span>Diária média {diariaMediaReal != null ? BRL(diariaMediaReal) : '—'}</span>
+              <span>RevPAR {revparReal != null ? BRL(revparReal) : '—'}</span>
+            </>
+          )}
         </div>
       </aside>
       <main className="admin-conteudo">
         <div className="admin-topo">
-          <div className="admin-busca">
+          <div className="admin-busca" style={{ minWidth: 0, flex: '1 1 auto' }}>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
             <input
               value={busca}
               onChange={(e) => buscarAdmin(e.target.value)}
-              placeholder="Buscar hóspedes, quartos, equipe, alertas…"
+              placeholder="Buscar no painel…"
               aria-label="Buscar no painel"
             />
-            <span className="cmd-chip">⌘F</span>
+            <span className="cmd-chip" style={{ flexShrink: 0 }}>⌘F</span>
           </div>
           <button className="admin-sino" aria-label={t(lang, 'alertas')} onClick={() => setAba('alertas')}>
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2" /><path d="M3.5 6.5 12 13l8.5-6.5" /></svg>
@@ -297,7 +427,7 @@ export function AdminPanel({
         </div>
         <div className="admin-cabecalho">
           <div>
-            <h2>
+            <h2 style={{ fontFamily: "'Playfair Display', serif" }}>
               {aba === 'visao'
                 ? (podeVerFinanceiro ? 'Relatório de Vendas' : String(painel?.titulo ?? t(lang, 'visaoGeral')))
                 : abas.find((a) => a.id === aba)?.label}
@@ -306,8 +436,8 @@ export function AdminPanel({
           </div>
           {aba === 'visao' && (
             <div className="admin-acoes">
-              {lideranca && (
-                <button className="dz-btn-verde" onClick={() => doc && salvarDoc(doc)}>
+              {podeVerEquipe && doc && (
+                <button className="dz-btn-verde" onClick={() => salvarDoc(doc)}>
                   + {t(lang, 'salvarPainel')}
                 </button>
               )}
@@ -344,18 +474,20 @@ export function AdminPanel({
                   ) : (
                     <b className="sr-valor">{BRL(receita)}</b>
                   )}
-                  <span className="sr-nota">Receita vs mês anterior</span>
+                  <span className="sr-nota">Indicador de apresentação (editável) · vs mês anterior</span>
                 </div>
                 <div className="sr-kpi">
                   <span className="sr-icone"><IconeSr id="lucro" /></span>
                   <span className={classeVariacao(variacaoLucro)}>{fmtVariacao(variacaoLucro)}</span>
                   <small>Lucro</small>
                   <b className="sr-valor">{BRL(lucro)}</b>
-                  <span className="sr-nota">Lucro vs mês anterior</span>
+                  <span className="sr-nota">Indicador de apresentação · vs mês anterior</span>
                 </div>
                 <div className="sr-kpi">
                   <span className="sr-icone"><IconeSr id="ocupacao" /></span>
-                  <span className={classeVariacao(variacaoOcupacao)}>{fmtVariacao(variacaoOcupacao)}</span>
+                  <span className={classeVariacao(desvioOcupacaoPp)}>
+                    {ocupacaoReal === null ? '—' : `${desvioOcupacaoPp > 0 ? '+' : ''}${desvioOcupacaoPp} p.p.`}
+                  </span>
                   <small>Ocupação</small>
                   {/* Ocupação real do banco — não editável (os demais indicadores continuam editáveis). */}
                   <b className="sr-valor">{ocupacaoTxt}</b>
@@ -420,7 +552,7 @@ export function AdminPanel({
                     <h3>Hábitos dos hóspedes</h3>
                     <p className="muted">Receita e lucro por mês</p>
                   </div>
-                  <span className="sr-chip">2026</span>
+                  <span className="sr-chip">{new Date().getFullYear()}</span>
                 </div>
                 {financeiroMensal.length > 0 && (
                   <>
@@ -428,26 +560,31 @@ export function AdminPanel({
                       <span><i style={{ background: '#22c55e' }} /> Receita</span>
                       <span><i style={{ background: '#0b3d2e' }} /> Lucro</span>
                     </p>
+                    {(() => {
+                      const teto = Math.max(1, ...financeiroMensal.map((f) => Math.max(f.receita, f.lucro)));
+                      return (
                     <div className="sr-grafico">
                       <div className="sr-eixo-y" aria-hidden="true">
-                        <span>R$ 400 mil</span>
-                        <span>R$ 300 mil</span>
-                        <span>R$ 200 mil</span>
-                        <span>R$ 100 mil</span>
+                        <span>{BRL(teto)}</span>
+                        <span>{BRL(teto * 0.75)}</span>
+                        <span>{BRL(teto * 0.5)}</span>
+                        <span>{BRL(teto * 0.25)}</span>
                         <span>R$ 0</span>
                       </div>
                       <div className="sr-barras">
                         {financeiroMensal.map((f) => (
                           <div className="sr-grupo" key={f.mes}>
                             <div className="sr-par-barras">
-                              <div className="sr-barra rec" style={{ height: `${Math.max(6, (f.receita / 400000) * 160)}px` }} />
-                              <div className="sr-barra luc" style={{ height: `${Math.max(6, (f.lucro / 400000) * 160)}px` }} />
+                              <div className="sr-barra rec" style={{ height: `${Math.max(6, (f.receita / teto) * 160)}px` }} />
+                              <div className="sr-barra luc" style={{ height: `${Math.max(6, (f.lucro / teto) * 160)}px` }} />
                             </div>
                             <small>{f.mes.split('/')[0]}</small>
                           </div>
                         ))}
                       </div>
                     </div>
+                      );
+                    })()}
                   </>
                 )}
               </div>
@@ -457,7 +594,7 @@ export function AdminPanel({
                     <h3>Crescimento de hóspedes</h3>
                     <p className="muted">Reservas por tipo de quarto</p>
                   </div>
-                  <span className="sr-chip">Hoje</span>
+                  <span className="sr-chip">Todas</span>
                 </div>
                 <div className="sr-bolhas" aria-hidden="true">
                   {bolhas.map((b, i) => (
@@ -488,29 +625,43 @@ export function AdminPanel({
         {aba === 'visao' && !podeVerFinanceiro && (
           <PainelOperacional
             lang={lang} sessao={sessao} painel={painel} limpezas={limpezas}
+            limpezasInformadas={limpezasInformadas}
             onConcluirLimpeza={concluirLimpezaPainel}
           />
         )}
 
         {aba === 'reservas' && <ReservasMovimento lang={lang} sessao={sessao} notify={notify} />}
 
-        {aba === 'chat' && canalChat && <ChatEquipe lang={lang} notify={notify} />}
+        {aba === 'chat' && canalChat && (
+          <>
+            {/* Chat vazio: a mesma frase vinha nas duas colunas — fica só na
+                lista; a coluna da conversa mostra texto próprio via ::after.
+                "Stories ativos" vazio já tem texto próprio no componente. */}
+            <style>{`
+              .chat-equipe-paineis:has(.chat-equipe-lista > p.muted) .chat-equipe-conversa .chat-vazio{font-size:0}
+              .chat-equipe-paineis:has(.chat-equipe-lista > p.muted) .chat-equipe-conversa .chat-vazio::after{
+                content:'Selecione uma conversa para responder.';font-size:.95rem}
+            `}</style>
+            <ChatEquipe lang={lang} notify={notify} />
+          </>
+        )}
 
         {aba === 'alertas' && (
           <div>
-            <div className="alertas-lado">
-              <div>
-                {alertasDoc.length === 0 && <p className="muted">Nenhum alerta automático ainda.</p>}
-                {alertasDoc.map((a, i) => (
-                  <div className="alerta" key={i}>{a}</div>
-                ))}
+            {totalAlertas === 0 && <p className="muted">Nenhum alerta automático ainda.</p>}
+            {alertasEquipe.map((a, i) => (
+              <div className="alerta" key={`eq-${i}`}>
+                <strong>{nomeSetorBonito(a.para)}:</strong> {limparPrefixoAlerta(a.mensagem)}
+                {a.quando ? <small className="muted"> · {fmtDataHoraBR(a.quando)}</small> : null}
               </div>
-              <AlertasEquipe />
-            </div>
+            ))}
+            {alertasDoc.map((a, i) => (
+              <div className="alerta" key={`doc-${i}`}>{a}</div>
+            ))}
           </div>
         )}
 
-        {aba === 'equipe' && lideranca && (
+        {aba === 'equipe' && podeVerEquipe && (
           <div>
             {equipeDoc.map((e, i) => (
               <div className="tarefa" key={i}>
@@ -568,20 +719,28 @@ export function AdminPanel({
               {BRL(receita)} − {BRL(despesas)} = <strong>{BRL(lucro)}</strong>
             </p>
             <p className="muted" style={{ marginTop: '.9rem' }}>
-              Os indicadores são editáveis e ficam salvos no banco.
+              Receita, despesas e lucro acima são indicadores de apresentação
+              editáveis (salvos no banco) — não são a receita apurada das
+              reservas. Diária média e RevPAR são calculados dos dados reais.
             </p>
             <div className="indicadores" style={{ marginTop: '.6rem' }}>
-              {(['Diária média', 'RevPAR', 'Funcionários', 'Lucro'] as const).map((chave) => (
-                <div className="indicador" key={chave}>
-                  <small>{chave}</small>
-                  <input
-                    value={indicadores[chave] ?? ''}
-                    onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, [chave]: e.target.value } })}
-                    onBlur={(e) => setIndicador(chave, e.target.value)}
-                    aria-label={chave}
-                  />
-                </div>
-              ))}
+              <div className="indicador">
+                <small>Diária média (calculada)</small>
+                <input value={diariaMediaReal != null ? BRL(diariaMediaReal) : '—'} readOnly aria-label="Diária média calculada" />
+              </div>
+              <div className="indicador">
+                <small>RevPAR (ocupação × diária média)</small>
+                <input value={revparReal != null ? BRL(revparReal) : '—'} readOnly aria-label="RevPAR calculado" />
+              </div>
+              <div className="indicador">
+                <small>Funcionários (indicador de apresentação)</small>
+                <input
+                  value={indicadores['Funcionários'] ?? ''}
+                  onChange={(e) => setDoc({ ...doc, indicadores: { ...indicadores, Funcionários: e.target.value } })}
+                  onBlur={(e) => setIndicador('Funcionários', e.target.value)}
+                  aria-label="Funcionários"
+                />
+              </div>
             </div>
             {financeiroMensal.length > 0 && (
               <div className="card" style={{ marginTop: '1rem' }}>
@@ -617,7 +776,11 @@ export function AdminPanel({
         {aba === 'relatorios' && podeVerFinanceiro && (
           <div>
             <p className="muted">
-              Ocupação-alvo 80% · RevPAR R$ 400 · Diária média R$ 500 · 50 funcionários.
+              Ocupação real {ocupacaoTxt} (meta 80%) · Diária média{' '}
+              {diariaMediaReal != null ? BRL(diariaMediaReal) : '—'} · RevPAR{' '}
+              {revparReal != null ? BRL(revparReal) : '—'} · Reservas ativas{' '}
+              {reservasAtivas.length} (sem canceladas/No-Show)
+              {indicadores['Funcionários'] ? ` · Funcionários ${indicadores['Funcionários']} (indicador de apresentação)` : ''}.
             </p>
             <div className="card" style={{ marginTop: '1rem' }}>
               <h3>Resumo do mês</h3>
@@ -625,7 +788,9 @@ export function AdminPanel({
                 Receita {BRL(receita)} · Despesas {BRL(despesas)} · Lucro {BRL(lucro)}.
               </p>
               <p className="muted">
-                Relatório gerado a partir do painel administrativo salvo no banco.
+                Indicadores de apresentação editáveis, salvos no painel — não
+                são a receita apurada das reservas. Ocupação, diária média,
+                RevPAR e reservas acima são calculados dos dados reais.
               </p>
             </div>
           </div>
@@ -638,32 +803,46 @@ export function AdminPanel({
 // Painel operacional (quem não vê financeiro): tarefas do setor, alertas
 // e as limpezas pendentes — o Relatório de Vendas fica só para quem vê os números.
 function PainelOperacional({
-  lang, sessao, painel, limpezas, onConcluirLimpeza,
+  lang, sessao, painel, limpezas, limpezasInformadas, onConcluirLimpeza,
 }: {
   lang: Lang;
   sessao: Sessao;
   painel: Record<string, unknown> | null;
   limpezas: LimpezaPendente[];
+  limpezasInformadas: boolean;
   onConcluirLimpeza: (numero: number) => void;
 }) {
   const tarefas = (painel?.tarefas ?? []) as { titulo: string; detalhe?: string; status?: string }[];
-  const alertas = (painel?.alertas ?? []) as string[];
-  const podeLimpar = sessao.setor === 'Governança';
+  const alertas = [...new Set(((painel?.alertas ?? []) as string[]).map(limparPrefixoAlerta))].filter(Boolean);
+  const podeLimpar = normCargo(sessao.setor) === 'governanca';
+  const ehSpa = normCargo(sessao.setor) === 'spa e massagem';
+  // Detalhe de tarefa sem ISO cru nem separadores vazios ("· ·"):
+  // troca datetimes ISO por dd/mm/aaaa hh:mm e limpa "·" órfãos.
+  const detalheBonito = (d: string) => d
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?/g,
+      (iso) => fmtDataHoraBR(iso))
+    .replace(/\d{4}-\d{2}-\d{2}/g, (iso) => fmtDataBR(iso))
+    .replace(/(·\s*){2,}/g, '· ').replace(/\s·\s*\./g, '.').replace(/^\s*·\s*/, '').trim();
   return (
     <div>
       {tarefas.map((tf, i) => (
         <div className="tarefa" key={i}>
           <span className="status">{tf.status ?? '—'}</span>
           <b>{tf.titulo}</b>
-          {tf.detalhe ? <small>{tf.detalhe}</small> : null}
+          {tf.detalhe && detalheBonito(tf.detalhe) ? <small>{detalheBonito(tf.detalhe)}</small> : null}
         </div>
       ))}
-      {tarefas.length === 0 && <p className="muted">Nenhuma tarefa pendente.</p>}
+      {tarefas.length === 0 && (
+        <p className="muted">{ehSpa ? 'Nenhum atendimento de spa hoje.' : 'Nenhuma tarefa pendente.'}</p>
+      )}
+      {/* Sem limpezas na resposta da API (ex.: Concierge), não afirmar que
+          não há limpeza — o bloco some. Recepção vê a lista, sem botão. */}
+      {limpezasInformadas && (<>
       <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'limpezasPendentes')}</h3>
       {limpezas.length === 0 ? (
         <p className="muted">Nenhum quarto aguardando limpeza.</p>
       ) : (
-        <table className="tabela">
+        <TabelaScroll>
           <thead>
             <tr><th>Quarto</th><th>Hóspede</th><th>Desde</th><th></th></tr>
           </thead>
@@ -672,24 +851,26 @@ function PainelOperacional({
               <tr key={l.quarto}>
                 <td><strong>{l.quarto}</strong> · {l.tipo}</td>
                 <td>{l.hospede}</td>
-                <td>{l.desde ? new Date(l.desde).toLocaleString('pt-BR') : '—'}</td>
+                <td>{fmtDataHoraBR(l.desde) || '—'}</td>
                 <td>
-                  <button
-                    className="btn btn-gold btn-sm"
-                    disabled={!podeLimpar}
-                    onClick={() => onConcluirLimpeza(l.quarto)}
-                  >
-                    {t(lang, 'limpezaConcluida')}
-                  </button>
+                  {podeLimpar && (
+                    <button
+                      className="btn btn-gold btn-sm"
+                      onClick={() => onConcluirLimpeza(l.quarto)}
+                    >
+                      {t(lang, 'limpezaConcluida')}
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </TabelaScroll>
       )}
       {!podeLimpar && limpezas.length > 0 && (
         <p className="muted">Só a Governança marca a limpeza concluída.</p>
       )}
+      </>)}
       {alertas.length > 0 && (
         <>
           <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'alertas')}</h3>
@@ -876,6 +1057,10 @@ function GerencialTab({ lang, sessao }: { lang: Lang; sessao: Sessao }) {
             <strong>{kpis.reservasCanceladas}</strong>
           </div>
           <div className="indicador">
+            <small>Reservas No-Show</small>
+            <strong>{(kpis as Kpis & { reservasNoShow?: number }).reservasNoShow ?? 0}</strong>
+          </div>
+          <div className="indicador">
             <small>{t(lang, 'kpiReceita')}</small>
             <strong>{BRL(kpis.receita)}</strong>
           </div>
@@ -889,18 +1074,28 @@ function GerencialTab({ lang, sessao }: { lang: Lang; sessao: Sessao }) {
           </div>
         </div>
       )}
+      {ehGG && (
+        <section aria-label="Preços e cupons" style={{
+          marginTop: '1.6rem', border: '1px solid rgba(11,61,46,.25)', borderRadius: 16,
+          padding: '1rem 1.1rem', background: 'rgba(11,61,46,.04)',
+        }}>
+          <h3 style={{ marginTop: 0, fontFamily: "'Playfair Display', serif" }}>Preços e cupons</h3>
+          <PrecificacaoForm lang={lang} />
+          <CuponsForm lang={lang} />
+        </section>
+      )}
       <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'auditoria')}</h3>
       {auditoria.length === 0 ? (
         <p className="muted">{t(lang, 'auditoriaVazia')}</p>
       ) : (
-        <table className="tabela">
+        <TabelaScroll>
           <thead>
             <tr><th>Data/hora</th><th>Responsável</th><th>Cargo</th><th>Ação</th><th>Entidade</th><th>Antes → Depois</th><th>Detalhes</th></tr>
           </thead>
           <tbody>
             {auditoria.map((a) => (
               <tr key={a.id}>
-                <td>{a.quando ? new Date(a.quando).toLocaleString('pt-BR') : '—'}</td>
+                <td>{fmtDataHoraBR(a.quando) || '—'}</td>
                 <td>{a.usuario}</td>
                 <td>{a.cargo}</td>
                 <td>{a.acao}</td>
@@ -910,13 +1105,7 @@ function GerencialTab({ lang, sessao }: { lang: Lang; sessao: Sessao }) {
               </tr>
             ))}
           </tbody>
-        </table>
-      )}
-      {ehGG && (
-        <>
-          <PrecificacaoForm lang={lang} />
-          <CuponsForm lang={lang} />
-        </>
+        </TabelaScroll>
       )}
     </div>
   );
@@ -976,12 +1165,12 @@ function PrecificacaoForm({ lang }: { lang: Lang }) {
             <input value={tp.nome} onChange={(e) => mudarTemp(i, 'nome', e.target.value)} />
           </div>
           <div className="campo">
-            <label>{t(lang, 'inicio')}</label>
-            <input type="date" value={tp.inicio} onChange={(e) => mudarTemp(i, 'inicio', e.target.value)} />
+            <label>{t(lang, 'inicio')} (dd/mm/aaaa)</label>
+            <CampoDataBR valorIso={tp.inicio} rotulo={t(lang, 'inicio')} onIso={(iso) => mudarTemp(i, 'inicio', iso)} />
           </div>
           <div className="campo">
-            <label>{t(lang, 'fim')}</label>
-            <input type="date" value={tp.fim} onChange={(e) => mudarTemp(i, 'fim', e.target.value)} />
+            <label>{t(lang, 'fim')} (dd/mm/aaaa)</label>
+            <CampoDataBR valorIso={tp.fim} rotulo={t(lang, 'fim')} onIso={(iso) => mudarTemp(i, 'fim', iso)} />
           </div>
           <div className="campo">
             <label>{t(lang, 'multiplicador')}</label>
@@ -1058,7 +1247,7 @@ function CuponsForm({ lang }: { lang: Lang }) {
       {cupons.length === 0 ? (
         <p className="muted">{t(lang, 'nenhumCupom')}</p>
       ) : (
-        <table className="tabela">
+        <TabelaScroll>
           <thead>
             <tr><th>{t(lang, 'codigo')}</th><th>{t(lang, 'tipo')}</th><th>{t(lang, 'valor')}</th><th>{t(lang, 'validade')}</th><th>{t(lang, 'usos')}</th><th>{t(lang, 'ativo')}</th><th></th></tr>
           </thead>
@@ -1068,7 +1257,7 @@ function CuponsForm({ lang }: { lang: Lang }) {
                 <td><strong>{c.codigo}</strong></td>
                 <td>{c.tipo === 'PERCENTUAL' ? t(lang, 'cupomPercentual') : t(lang, 'cupomFixo')}</td>
                 <td>{c.tipo === 'PERCENTUAL' ? `${c.valor}%` : BRL(c.valor)}</td>
-                <td>{c.validadeInicio} → {c.validadeFim}</td>
+                <td>{fmtDataBR(c.validadeInicio)} → {fmtDataBR(c.validadeFim)}</td>
                 <td>{c.usos ?? 0}{c.limiteUsos ? ` / ${c.limiteUsos}` : ''}</td>
                 <td>{c.ativo ? t(lang, 'sim') : t(lang, 'nao')}</td>
                 <td>
@@ -1080,7 +1269,7 @@ function CuponsForm({ lang }: { lang: Lang }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </TabelaScroll>
       )}
       <div className="campo-row" style={{ marginTop: '.8rem' }}>
         <div className="campo">
@@ -1105,12 +1294,12 @@ function CuponsForm({ lang }: { lang: Lang }) {
       </div>
       <div className="campo-row">
         <div className="campo">
-          <label>{t(lang, 'validadeInicio')}</label>
-          <input type="date" value={ini} onChange={(e) => setIni(e.target.value)} />
+          <label>{t(lang, 'validadeInicio')} (dd/mm/aaaa)</label>
+          <CampoDataBR valorIso={ini} rotulo={t(lang, 'validadeInicio')} onIso={setIni} />
         </div>
         <div className="campo">
-          <label>{t(lang, 'validadeFim')}</label>
-          <input type="date" value={fim} onChange={(e) => setFim(e.target.value)} />
+          <label>{t(lang, 'validadeFim')} (dd/mm/aaaa)</label>
+          <CampoDataBR valorIso={fim} rotulo={t(lang, 'validadeFim')} onIso={setFim} />
         </div>
         <div className="campo">
           <label>{t(lang, 'limiteUsos')}</label>
@@ -1337,7 +1526,7 @@ function ListaUsuarios({ lang }: { lang: Lang }) {
           </button>
         ))}
       </div>
-      <table className="tabela">
+      <TabelaScroll>
         <thead>
           <tr>
             <th>{t(lang, 'nome')}</th><th>{t(lang, 'usuario')}</th><th>{t(lang, 'tipo')}</th>
@@ -1356,25 +1545,7 @@ function ListaUsuarios({ lang }: { lang: Lang }) {
           ))}
           {visiveis.length === 0 && <tr><td colSpan={5} className="muted">Nenhum usuário neste filtro.</td></tr>}
         </tbody>
-      </table>
-    </div>
-  );
-}
-
-function AlertasEquipe() {
-  const [alertas, setAlertas] = useState<{ para: string; mensagem: string }[]>([]);
-  useEffect(() => {
-    // O perfil vem do cargo de quem chamou — sem parâmetro de perfil.
-    painelEquipe().then((p) => setAlertas(p.alertas)).catch(() => undefined);
-  }, []);
-  if (alertas.length === 0) return null;
-  return (
-    <div style={{ marginTop: '1rem' }}>
-      {alertas.map((a, i) => (
-        <div className="alerta" key={i}>
-          <strong>{a.para}:</strong> {a.mensagem}
-        </div>
-      ))}
+      </TabelaScroll>
     </div>
   );
 }
@@ -1417,10 +1588,15 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   // Camareira e o Spa não veem totais (o backend omite o campo).
   const mostrarTotal = linhas.some((r) => r.total != null);
 
+  const STATUS_ROTULO: Record<string, string> = {
+    PAGA: 'Paga', CONCLUIDA: 'Concluída', CANCELADA: 'Cancelada', NO_SHOW: 'No-Show',
+    AGUARDANDO_PIX: 'Aguardando Pix', TRAVADA: 'Travada', CHECKIN_BLOQUEADO: 'Check-in bloqueado',
+  };
   const badge = (r: PainelEquipeLinha) =>
-    r.pago ? 'pago' : r.status === 'AGUARDANDO_PIX' || r.status === 'TRAVADA' ? 'aguardando' : 'devendo';
-  const label = (r: PainelEquipeLinha) =>
-    r.pago ? 'Pago' : r.status === 'AGUARDANDO_PIX' || r.status === 'TRAVADA' ? 'Aguardando' : 'Devendo / bloqueado';
+    r.status === 'PAGA' || r.status === 'CONCLUIDA' ? 'pago'
+    : r.status === 'AGUARDANDO_PIX' || r.status === 'TRAVADA' ? 'aguardando'
+    : r.status === 'CANCELADA' || r.status === 'NO_SHOW' ? 'info' : 'devendo';
+  const label = (r: PainelEquipeLinha) => STATUS_ROTULO[r.status] ?? r.status;
 
   async function fazerCheckin(id: string) {
     setErro(''); setMsg('');
@@ -1483,17 +1659,20 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   }
 
   /** Quem pode mexer em manutenção: Governança, Recepção e a direção. */
-  const podeManutencao = sessao.setor === 'Governança' || sessao.setor === 'Recepção e Reservas'
-    || sessao.cargo === 'Gerente Geral' || sessao.cargo === 'Proprietário';
+  const setorNorm = normCargo(sessao.setor);
+  const ehDirecao = cargoEh(sessao, 'Gerente Geral', 'Proprietário');
+  const ehRecepcao = setorNorm === 'recepcao e reservas' || cargoEh(sessao, 'Recepcionista', 'Gerente de Recepção');
+  const podeManutencao = setorNorm === 'governanca' || ehRecepcao || ehDirecao;
   /** Quem pode marcar No-Show: Recepção e a direção. */
-  const podeNoShow = sessao.cargo === 'Recepcionista' || sessao.cargo === 'Gerente Geral'
-    || sessao.cargo === 'Proprietário';
-  /** Quem pode lançar consumo no fólio: Recepção, Spa, Concierge e a direção. */
-  const podeConsumo = ['Recepcionista', 'Massoterapeuta', 'Concierge', 'Gerente Spa', 'Gerente Geral', 'Proprietário']
-    .includes(sessao.cargo);
+  const podeNoShow = ehRecepcao || ehDirecao;
+  /** Quem pode lançar consumo no fólio: Recepção, Spa, Concierge e a direção.
+   *  Casamento normalizado de cargo/setor — "Gerente de Spa" (cargo real)
+   *  casa com "Gerente Spa", e todo o setor Spa e Massagem entra. */
+  const podeConsumo = ehRecepcao || ehDirecao
+    || setorNorm === 'spa e massagem'
+    || cargoEh(sessao, 'Concierge', 'Massoterapeuta', 'Gerente Spa', 'Gerente de Spa');
   /** Quem pode realocar hóspede: Recepção e a direção. */
-  const podeRealocar = sessao.cargo === 'Recepcionista' || sessao.cargo === 'Gerente Geral'
-    || sessao.cargo === 'Proprietário';
+  const podeRealocar = ehRecepcao || ehDirecao;
   const mostrarAcoes = podeNoShow || podeConsumo || podeRealocar;
   const hoje = hojeMais(0);
 
@@ -1536,7 +1715,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
 
   return (
     <div>
-      <p className="muted">Sua fila: <strong>{perfil || '—'}</strong></p>
+      <p className="muted">Sua fila: <strong>{perfil ? nomeSetorBonito(perfil) : '—'}</strong></p>
       {erro && <p className="msg erro">{erro}</p>}
       {msg && <p className="msg ok">{msg}</p>}
       {saldoBloqueado && (
@@ -1547,7 +1726,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
           </button>
         </div>
       )}
-      <table className="tabela">
+      <TabelaScroll>
         <thead>
           <tr><th>Hóspede</th><th>Quarto</th><th>Período</th><th>Status</th>{mostrarTotal && <th>Total</th>}<th>{t(lang, 'preferencias')}</th>{mostrarAcoes && <th>Ações</th>}</tr>
         </thead>
@@ -1557,7 +1736,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
               <tr key={r.reservaId}>
                 <td><span className="hospede-cel">{r.foto ? <img className="foto-mini" src={r.foto} alt="" /> : null}{r.hospede}</span></td>
                 <td>{r.quarto}</td>
-                <td>{r.checkin} → {r.checkout}</td>
+                <td>{fmtDataBR(r.checkin)} → {fmtDataBR(r.checkout)}</td>
                 <td><span className={`badge ${badge(r)}`}>{label(r)}</span></td>
                 {mostrarTotal && <td>{r.total != null ? BRL(r.total) : '—'}</td>}
                 <td>
@@ -1574,12 +1753,15 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                 </td>
                 {mostrarAcoes && (
                   <td>
-                    {r.status === 'PAGA' && !r.checkinFeito && r.checkin < hoje && podeNoShow && (
+                    {r.status === 'PAGA' && !r.checkinFeito
+                      && !(r as PainelEquipeLinha & { checkinRecepcaoFeito?: boolean }).checkinRecepcaoFeito
+                      && r.checkin < hoje && podeNoShow && (
                       <button className="btn btn-outline btn-sm" onClick={() => void fazerNoShow(r.reservaId)}>
                         {t(lang, 'noShow')}
                       </button>
                     )}
-                    {podeConsumo && r.pago && r.checkinFeito && (
+                    {podeConsumo && r.pago && (r.checkinFeito
+                      || (r as PainelEquipeLinha & { checkinRecepcaoFeito?: boolean }).checkinRecepcaoFeito) && (
                       <button className="btn btn-outline btn-sm" onClick={() => setConsumoReserva(r)}>
                         {t(lang, 'lancarConsumo')}
                       </button>
@@ -1603,36 +1785,35 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
           ))}
           {linhas.length === 0 && <tr><td colSpan={6 + (mostrarAcoes ? 1 : 0)} className="muted">Nenhuma reserva.</td></tr>}
         </tbody>
-      </table>
+      </TabelaScroll>
       <p className="muted" style={{ marginTop: '.5rem' }}>
-        Verde = pago · Vermelho = devendo / bloqueado · Amarelo = aguardando pagamento.
+        Status real da reserva: Paga/Concluída (verde) · Aguardando Pix/Travada (amarelo) ·
+        Check-in bloqueado (vermelho) · Cancelada/No-Show (azul).
         {perfil === 'camareira' ? ' Camareira não vê valores financeiros — só os alertas de limpeza.' : ''}
       </p>
 
       {limpezas.length > 0 && (
         <>
           <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'limpezasPendentes')}</h3>
-          <table className="tabela">
+          <TabelaScroll>
             <tbody>
               {limpezas.map((l) => (
                 <tr key={l.quarto}>
                   <td><strong>Quarto {l.quarto}</strong> · {l.tipo}</td>
                   <td>{l.hospede}</td>
-                  <td>{l.desde ? new Date(l.desde).toLocaleString('pt-BR') : '—'}</td>
+                  <td>{fmtDataHoraBR(l.desde) || '—'}</td>
                   <td>
-                    <button
-                      className="btn btn-gold btn-sm"
-                      disabled={sessao.setor !== 'Governança'}
-                      onClick={() => concluir(l.quarto)}
-                    >
-                      {t(lang, 'limpezaConcluida')}
-                    </button>
+                    {setorNorm === 'governanca' && (
+                      <button className="btn btn-gold btn-sm" onClick={() => concluir(l.quarto)}>
+                        {t(lang, 'limpezaConcluida')}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
-          </table>
-          {sessao.setor !== 'Governança' && (
+          </TabelaScroll>
+          {setorNorm !== 'governanca' && (
             <p className="muted">Só a Governança marca a limpeza concluída.</p>
           )}
         </>
@@ -1644,13 +1825,13 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
           {manutencoes.length === 0 ? (
             <p className="muted">Nenhum quarto em manutenção.</p>
           ) : (
-            <table className="tabela">
+            <TabelaScroll>
               <tbody>
                 {manutencoes.map((m) => (
                   <tr key={m.quarto}>
                     <td><strong>Quarto {m.quarto}</strong> · {m.tipo}</td>
                     <td>{m.motivo || '—'}</td>
-                    <td>{m.desde ? new Date(m.desde).toLocaleString('pt-BR') : '—'}</td>
+                    <td>{fmtDataHoraBR(m.desde) || '—'}</td>
                     <td>{m.por || ''}</td>
                     <td>
                       {podeManutencao && (
@@ -1662,7 +1843,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </TabelaScroll>
           )}
           {podeManutencao && (
             <div className="campo-row" style={{ marginTop: '.6rem' }}>
@@ -1688,26 +1869,26 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
         <div>
           <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'chegadasHoje')}</h3>
           {chegadas.length === 0 ? <p className="muted">Nenhuma chegada hoje.</p> : (
-            <table className="tabela">
+            <TabelaScroll>
               <tbody>
                 {chegadas.map((c) => (
                   <tr key={c.reservaId}>
                     <td><strong>{c.hospede}</strong></td>
                     <td>Quarto {c.quarto}</td>
                     <td>{c.horaChegada ? `Chegada prevista ${c.horaChegada}` : ''}</td>
-                    <td>{c.checkinFeito ? <span className="badge pago">Check-in feito</span> : (
+                    <td>{c.checkinFeito || c.checkinRecepcaoFeito ? <span className="badge pago">Check-in feito</span> : (
                       <button className="btn btn-gold btn-sm" onClick={() => fazerCheckin(c.reservaId)}>Check-in</button>
                     )}</td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </TabelaScroll>
           )}
         </div>
         <div>
           <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'saidasHoje')}</h3>
           {saidas.length === 0 ? <p className="muted">Nenhuma saída hoje.</p> : (
-            <table className="tabela">
+            <TabelaScroll>
               <tbody>
                 {saidas.map((c) => (
                   <tr key={c.reservaId}>
@@ -1719,7 +1900,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </TabelaScroll>
           )}
         </div>
       </div>
@@ -1760,8 +1941,9 @@ function ConsumoModal({ lang, sessao, linha, onFechar, onFeito }: {
   lang: Lang; sessao: Sessao; linha: PainelEquipeLinha;
   onFechar: () => void; onFeito: (r: Reserva) => void;
 }) {
-  const setorPadrao = sessao.cargo === 'Massoterapeuta' || sessao.setor === 'Spa e Massagem' ? 'Spa'
-    : sessao.cargo === 'Concierge' ? 'Concierge' : 'Recepção';
+  const setorPadrao = normCargo(sessao.setor) === 'spa e massagem'
+    || cargoEh(sessao, 'Massoterapeuta', 'Gerente de Spa', 'Gerente Spa') ? 'Spa'
+    : cargoEh(sessao, 'Concierge') ? 'Concierge' : 'Recepção';
   const [descricao, setDescricao] = useState('');
   const [valor, setValor] = useState('');
   const [setor, setSetor] = useState(setorPadrao);
@@ -1929,7 +2111,7 @@ function GestaoQuartos({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; n
       <h3>{t(lang, 'quartosDoHotel')}</h3>
       <div className="quartos-lado">
         <div>
-          <table className="tabela">
+          <TabelaScroll>
             <thead><tr><th>Nº</th><th>Tipo</th><th>Vista</th><th>Diária</th><th></th></tr></thead>
             <tbody>
               {quartos.map((q) => (
@@ -1956,7 +2138,7 @@ function GestaoQuartos({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; n
                 </tr>
               ))}
             </tbody>
-          </table>
+          </TabelaScroll>
         </div>
 
         {podeEditarDiaria ? (

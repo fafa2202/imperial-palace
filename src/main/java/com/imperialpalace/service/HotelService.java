@@ -910,6 +910,28 @@ public class HotelService {
         return auditoriasRepo.save(a);
     }
 
+    /**
+     * Solicitação de recuperação de senha (§57). NÃO reseta senha nem gera
+     * token: só registra em auditoria e alerta a recepção para ajudar o
+     * hóspede pelo canal cadastrado. Um alerta por e-mail a cada hora,
+     * para o formulário público não virar spam na recepção.
+     */
+    public void registrarSolicitacaoSenha(String email) {
+        String alvo = email == null ? "" : email.trim().toLowerCase();
+        if (alvo.isBlank()) return;
+        registrarAuditoria(alvo, "Hóspede", "ESQUECI_SENHA", "conta:" + alvo, "", "",
+                "Solicitação de recuperação de senha pelo login; recepção avisada.");
+        String mensagem = "Recuperação de senha solicitada para " + alvo
+                + " — ajudar o hóspede pelo canal cadastrado.";
+        Instant limite = agora().minus(Duration.ofHours(1));
+        boolean recente = alertasRepo.findByParaOrderByQuandoDesc("recepcao").stream()
+                .anyMatch(a -> mensagem.equals(a.getMensagem())
+                        && a.getQuando() != null && a.getQuando().isAfter(limite));
+        if (!recente) {
+            alertasRepo.save(new Alerta("recepcao", mensagem, agora()));
+        }
+    }
+
     /** Log de auditoria completo, do mais recente para o mais antigo. */
     public List<Auditoria> listarAuditoria() {
         return auditoriasRepo.findAllByOrderByQuandoDesc();

@@ -209,6 +209,27 @@ public class HotelController {
         }
     }
 
+    public record EsqueciSenhaReq(String email) {}
+
+    /**
+     * "Esqueci minha senha" (§57): resposta SEMPRE genérica, exista ou não
+     * a conta (sem revelar cadastro). Não há envio de e-mail nem reset
+     * automático nesta demonstração: se a conta existir, a solicitação
+     * fica registrada em auditoria e a recepção recebe um alerta para
+     * ajudar pelo canal cadastrado. Nenhuma senha é alterada aqui.
+     */
+    @PostMapping("/auth/esqueci-senha")
+    public Map<String, String> esqueciSenha(@RequestBody(required = false) EsqueciSenhaReq req) {
+        String email = req == null || req.email() == null ? "" : req.email().trim().toLowerCase();
+        if (!email.isBlank()) {
+            auth.contaDe(AuthService.normalizarLogin(email))
+                    .ifPresent(c -> hotel.registrarSolicitacaoSenha(c.getEmail()));
+        }
+        return Map.of("mensagem",
+                "Se o e-mail existir, enviamos as instruções de recuperação. "
+                        + "A recepção também foi avisada para ajudar você.");
+    }
+
     public record LogoutReq(String token) {}
 
     @PostMapping("/auth/logout")
@@ -1430,7 +1451,13 @@ public class HotelController {
 
     @GetMapping("/admin/usuarios")
     public ResponseEntity<?> listarUsuarios(@RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        exigirLideranca(token);
+        Usuario u = exigirLideranca(token);
+        // E-mails de hóspedes: só Gerente Geral, Proprietário ou liderança
+        // da Direção (Governanta/Gerente de Spa ficam de fora).
+        if (!AuthService.podeVerUsuarios(u.cargo(), u.setor())) {
+            throw new AcessoNegadoException(
+                    "Só o Gerente Geral, o Proprietário e a liderança da Direção veem a lista de usuários.");
+        }
         return ResponseEntity.ok(hotel.listarUsuarios());
     }
 

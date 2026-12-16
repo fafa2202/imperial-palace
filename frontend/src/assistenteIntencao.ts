@@ -73,6 +73,58 @@ export function detectarIdioma(texto: string): Lang | null {
   return null;
 }
 
+/** Destino que o hóspede pediu para ABRIR ("abre Minha estadia",
+ *  "me leva para o painel", "mostra os planos", "open the map").
+ *  Exige verbo de navegação + destino: só citar "planos" ou "painel"
+ *  continua sendo pergunta de informação, não ordem de abrir. */
+export type DestinoNavegacao = 'mapa' | 'estadia' | 'planos' | 'admin' | 'galeria';
+
+export function detectarNavegacao(texto: string): DestinoNavegacao | null {
+  const n = ` ${norm(texto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ')} `;
+  const tem = (...ps: string[]) => ps.some((x) => n.includes(x));
+  const verbo = tem(
+    ' abre ', ' abrir ', ' abra ', ' mostra ', ' mostrar ', ' mostre ',
+    ' leva ', ' levar ', ' me leva ', ' vai para ', ' ir para ', ' quero ver ',
+    ' quero ir ', ' entrar no ', ' entrar na ', ' acessa ', ' acessar ',
+    ' open ', ' show ', ' take me ', ' go to ', ' access ',
+    ' muestra ', ' llevame ', ' lleva ',
+    ' ouvre ', ' ouvrir ', ' montre ', ' montrer ',
+    ' offne ', ' offnen ', ' zeig ', ' zeigen ', ' bring mich ',
+  ) || /^\s*(ver|veja)\s/.test(norm(texto));
+  if (!verbo) return null;
+  if (tem(' minha estadia ', ' estadia ', ' minha reserva ', ' my stay ', ' mi estancia ', ' mon sejour ', ' mein aufenthalt ', ' extrato ')) return 'estadia';
+  if (tem(' painel ', ' panel ', ' admin ', ' administrativo ', ' dashboard ', ' tableau ')) return 'admin';
+  if (tem(' plano ', ' planos ', ' plans ', ' planes ', ' forfait ', ' forfaits ', ' tarif ', ' tarife ')) return 'planos';
+  if (tem(' galeria ', ' gallery ', ' galerie ', ' fotos ', ' photos ')) return 'galeria';
+  if (tem(' mapa ', ' map ', ' quartos no mapa ', ' room map ')) return 'mapa';
+  return null;
+}
+
+/** Idioma em que a frase foi ESCRITA (sem seletor): pontuação por
+ *  palavras típicas de pergunta/preço/disponibilidade em cada idioma.
+ *  "Was kosten die Zimmer?" -> 'de'. Exige pelo menos 2 sinais e um
+ *  vencedor claro; empate ou frase curta demais -> null (usa o idioma
+ *  atual do site). */
+export function detectarIdiomaTexto(texto: string): Lang | null {
+  const palavras = new Set(norm(texto).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean));
+  const sinais: Record<Lang, string[]> = {
+    pt: ['quanto', 'custam', 'custa', 'quartos', 'quarto', 'preco', 'precos', 'diaria', 'disponiveis', 'livres', 'noite', 'quais', 'tem', 'abre', 'minha', 'estadia', 'mostra', 'mapa', 'planos'],
+    en: ['how', 'much', 'what', 'are', 'the', 'rooms', 'room', 'price', 'prices', 'cost', 'available', 'availability', 'free', 'any', 'per', 'night', 'there', 'open', 'my', 'stay', 'show', 'map', 'plans'],
+    es: ['cuanto', 'cuestan', 'cuesta', 'habitaciones', 'habitacion', 'precio', 'precios', 'hay', 'disponibles', 'libres', 'noche', 'cuales', 'las', 'los', 'abre', 'mi', 'estancia', 'muestra', 'planes'],
+    fr: ['combien', 'coutent', 'coute', 'chambres', 'chambre', 'prix', 'disponibles', 'libres', 'nuit', 'quelles', 'avez', 'vous', 'des', 'les', 'sont', 'ouvre', 'mon', 'sejour', 'montre', 'forfaits'],
+    de: ['was', 'kosten', 'kostet', 'zimmer', 'preis', 'preise', 'wie', 'viel', 'frei', 'freie', 'verfugbar', 'gibt', 'nacht', 'welche', 'die', 'der', 'offne', 'mein', 'aufenthalt', 'zeig', 'tarife'],
+  };
+  let melhor: Lang | null = null;
+  let melhorPontos = 0;
+  let segundo = 0;
+  for (const [lang, lista] of Object.entries(sinais) as [Lang, string[]][]) {
+    const pontos = lista.filter((w) => palavras.has(w)).length;
+    if (pontos > melhorPontos) { segundo = melhorPontos; melhorPontos = pontos; melhor = lang; }
+    else if (pontos > segundo) segundo = pontos;
+  }
+  return melhorPontos >= 2 && melhorPontos > segundo ? melhor : null;
+}
+
 /** Plano citado na conversa ("quero o Plus", "muda para o Premium"). */
 export function detectarPlano(texto: string): 'ESSENCIAL' | 'PLUS' | 'PREMIUM' | null {
   const n = ` ${norm(texto)} `;
@@ -121,6 +173,10 @@ export function detectarIntencao(texto: string, itensMenu: { item: string }[]): 
   if ((tem(' trocar ', ' mudar ', ' assinar ', ' upgrade ') && tem(' plano ')) || tem(' quero o plano ', ' quero mudar de plano ', ' troca meu plano ', ' muda meu plano ') || (tem(' quero ') && detectarPlano(texto))) return 'trocarPlano';
   const itemMenu = detectarItemMenu(texto, itensMenu);
   if (tem(' room service ', ' servico de quarto ', ' pedir no quarto ', ' pede no quarto ') || (itemMenu && tem(' pedir ', ' quero ', ' traz ', ' me da ', ' me traz '))) return 'pedirQuarto';
+  // Pedido de abrir tela ("abre Minha estadia" caía em 'horarios' pelo
+  // verbo "abre"): a intenção é a do destino, para abrir direto.
+  const nav = detectarNavegacao(texto);
+  if (nav) return nav === 'mapa' ? 'quartos' : nav;
   const idioma = detectarIdioma(texto);
   if (idioma && (n.trim().split(' ').length <= 3 || tem(' idioma ', ' lingua ', ' language ', ' fala ', ' speak ', ' parle ', ' sprich ', ' muda ', ' troca ', ' switch '))) return 'idioma';
   if (tem(' ocupacao ', ' lotado ', ' lotacao ', ' quantos hospedes ', ' quantas pessoas ', ' hospedes tem ', ' pessoas hospedadas ', ' hotel cheio ', ' quantos hospedes tem ', ' quantas pessoas tem ', ' hospedados ', ' ocupados ')) return 'ocupacao';
@@ -130,21 +186,23 @@ export function detectarIntencao(texto: string, itensMenu: { item: string }[]): 
   if (tem(' funcionario ', ' equipe ', ' cargos ', ' papeis ', ' quem trabalha ', ' quantos funcionarios ', ' funcionarios ')) return 'equipe';
   if (tem(' cardapio ', ' menu ', ' frigobar ', ' room service ', ' servico de quarto ')) return 'servicos';
   if (tem(' experiencia ', ' atividades ', ' lazer ', ' o que fazer ', ' passeio ', ' atracoes ', ' diversao ')) return 'experiencias';
-  if (tem(' painel ', ' admin ', ' administrativo ', ' relatorio de vendas ', ' area administrativa ', ' gestao ')) return 'admin';
-  if (tem(' me ajuda ', ' o que voce faz ', ' o que voce pode fazer ', ' ajuda ', ' help ', ' socorro ')) return 'ajuda';
+  if (tem(' painel ', ' panel ', ' admin ', ' administrativo ', ' relatorio de vendas ', ' area administrativa ', ' gestao ', ' dashboard ', ' tableau ')) return 'admin';
+  if (tem(' me ajuda ', ' o que voce faz ', ' o que voce pode fazer ', ' ajuda ', ' help ', ' socorro ', ' hilfe ', ' aide ', ' ayuda ')) return 'ajuda';
   if (ehPedidoReserva(texto)) return 'reservar';
-  if (tem('preco', 'diaria', 'price', 'rates', 'rate', 'daily', 'precio', 'prix', 'preis', 'nacht', 'nuit', 'barato', 'luxuoso', 'mais caro', 'cheapest', 'most expensive', 'most luxurious', 'mas barato', 'mas caro', 'moins cher', 'plus cher', 'billigst', 'gunstigst', 'teuerst', 'luxueuse')) return 'precos';
+  // Preço de plano ("quanto custa o Plus?", "Was kosten die Tarife?") é planos, não diária.
+  if (tem('plano', 'planos', 'forfait', 'tarif') && tem('custa', 'custam', 'quanto', 'kosten', 'kostet', 'how much', 'cost', 'cuanto', 'cuestan', 'combien', 'coutent', 'preco', 'price', 'precio', 'prix', 'preis')) return 'planos';
+  if (tem('preco', 'diaria', 'price', 'rates', 'rate', 'daily', 'precio', 'prix', 'preis', 'nacht', 'nuit', 'barato', 'luxuoso', 'mais caro', 'cheapest', 'most expensive', 'most luxurious', 'mas barato', 'mas caro', 'moins cher', 'plus cher', 'billigst', 'gunstigst', 'teuerst', 'luxueuse', 'kosten', 'kostet', 'wie viel', 'how much', 'cost', 'cuanto', 'cuestan', 'cuesta', 'combien', 'coutent', 'coute', 'quanto', 'custam', 'custa', 'valor da diaria', 'valores')) return 'precos';
   if (tem('plano', 'plan', 'forfait', 'tarif', 'tarife')) return 'planos';
   if (tem('ponto', 'clube', 'club', 'fidelidade', 'punkte')) return 'clube';
   if (tem('check in', 'checkin', 'chave', 'key', 'schlussel', 'llave', 'cle')) return 'checkin';
   if (tem('pagamento', 'pagar', 'pix', 'cartao', 'payment', 'pay', 'tarjeta', 'payer', 'carte', 'zahlung', 'bezahlen')) return 'pagamento';
-  if (tem('quarto', 'livre', 'disponivel', 'vago', 'room', 'free', 'available', 'habitacion', 'chambre', 'zimmer', 'frei')) return 'quartos';
+  if (tem('quarto', 'livre', 'livres', 'disponivel', 'disponiveis', 'vago', 'room', 'free', 'available', 'availability', 'habitacion', 'habitaciones', 'disponible', 'disponibles', 'libre', 'libres', 'chambre', 'chambres', 'zimmer', 'frei', 'freie', 'verfugbar', 'mapa', ' map ')) return 'quartos';
   if (tem('galeria', 'gallery', 'galerie', 'foto', 'photo', 'fotos')) return 'galeria';
   if (tem('cafe', 'breakfast', 'desayuno', 'petit dejeuner', 'fruhstuck', 'manha')) return 'cafe';
   if (tem('spa', 'massagem', 'massage', 'masaje')) return 'spa';
   if (tem('restaurante', 'restaurant')) return 'restaurante';
   if (tem('check out', 'checkout', 'horario', 'saida', 'abreise', 'depart', 'heure', 'uhrzeit', ' abre ', ' fecha ', ' que horas ')) return 'horarios';
-  if (tem('estadia', 'extrato', 'reserva', 'minha', 'stay', 'folio', 'buchung', 'sejour')) return 'estadia';
+  if (tem('estadia', 'extrato', 'reserva', 'minha', 'stay', 'folio', 'buchung', 'sejour', 'estancia', 'aufenthalt')) return 'estadia';
   if (tem('movimento', 'chegada', 'saidas', 'hoje', 'today', 'hoy', "aujourd'hui", 'heute', 'ankunft')) return 'movimento';
   if (tem(' ola ', ' oi ', 'bom dia', 'boa tarde', 'boa noite', 'hello', ' hi ', 'hola', 'bonjour', 'hallo')) return 'ola';
   return 'naoEntendi';

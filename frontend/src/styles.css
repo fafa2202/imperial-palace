@@ -1453,3 +1453,18 @@ html.tema-escuro .detail-datas .data-br.detail-data{background:#1a2f25}
   .lb-prev{left:.6rem}.lb-next{right:.6rem}
   .lb-titulo{font-size:1.1rem}
 }
+
+/* ---------- §57 auditoria: pagamento no escuro + datas dd/mm/aaaa ----------
+   A tabela do resumo do pagamento (e do folio/extrato) tinha fundo branco
+   fixo (.tabela{background:#fff}) e no tema escuro o texto claro sumia
+   nela. Agora a tabela acompanha o cartão escuro; o QR do PIX e do
+   comprovante continua com fundo branco para escanear. */
+html.tema-escuro .tabela{background:var(--white);color:var(--ink)}
+html.tema-escuro .tabela td{color:var(--ink)}
+html.tema-escuro .tabela td.muted{color:var(--muted)}
+html.tema-escuro .pix-qr img, html.tema-escuro .comprovante-qr img{background:#fff}
+/* Campo de data dentro de formulário: caixa igual aos outros campos, com
+   o texto dd/mm/aaaa visível e o calendário nativo transparente por cima. */
+.campo .data-br{border:1px solid var(--line);border-radius:10px;padding:.65rem .8rem;background:#fff;color:var(--ink)}
+.campo .data-br>span{padding:0 1.6rem 0 0;font-size:.95rem}
+html.tema-escuro .campo .data-br{background:#1a2f25;color:var(--ink);border-color:var(--line)}

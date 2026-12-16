@@ -8,7 +8,7 @@ import {
 } from './api';
 import { EXPERIENCIAS, FRIGOBAR_FALLBACK, GALERIA, PLANOS } from './data';
 import { t, type Lang } from './i18n';
-import { detectarIdioma, detectarIntencao, detectarItemMenu, detectarPlano, ehPedidoReserva, extrairQuarto, norm } from './assistenteIntencao';
+import { detectarIdioma, detectarIdiomaTexto, detectarIntencao, detectarItemMenu, detectarNavegacao, detectarPlano, ehPedidoReserva, extrairQuarto, norm, type DestinoNavegacao } from './assistenteIntencao';
 
 type AcaoTipo = 'mapa' | 'estadia' | 'planos' | 'admin' | 'galeria' | 'pagamento' | 'login';
 type AbaEstadia = 'reservas' | 'extrato' | 'clube' | 'pedir' | 'cartoes' | 'prefs' | 'plano';
@@ -212,13 +212,36 @@ function metodoPagamento(texto: string): 'cartao' | 'pix' | null {
   return null;
 }
 
-/** Documento do hóspede: CPF com dígitos válidos ou passaporte (6 a 20
- *  letras e números, como no check-in online). */
+/** Documento do hóspede: CPF com dígitos válidos ou passaporte plausível.
+ *  Frase comum NÃO é documento: antes os espaços eram removidos e
+ *  "me leva para o painel" virava um "passaporte" de 17 letras. Agora o
+ *  passaporte precisa ser um código só (um token com letras E números,
+ *  ex. AB123456) — pode vir dentro de uma frase ("meu passaporte é
+ *  AB123456"), mas palavra comum sozinha ("cancelar", "documento") e
+ *  frase sem código são recusadas. */
 function extrairDocumento(texto: string): { documento: string; tipo: 'CPF' | 'PASSAPORTE' } | null {
-  const limpo = texto.trim().replace(/\s+/g, '');
-  const digitos = limpo.replace(/\D/g, '');
-  if (digitos.length === 11 && cpfValido(digitos)) return { documento: digitos, tipo: 'CPF' };
-  if (/^[A-Za-z0-9]{6,20}$/.test(limpo) && !/^\d+$/.test(limpo)) return { documento: limpo.toUpperCase(), tipo: 'PASSAPORTE' };
+  const tokens = texto.trim().split(/\s+/).filter(Boolean);
+  // CPF: 11 dígitos válidos, com ou sem pontuação (000.000.000-00).
+  for (const token of tokens) {
+    const digitos = token.replace(/\D/g, '');
+    if (digitos.length === 11 && /^[\d.\-]+$/.test(token) && cpfValido(digitos)) {
+      return { documento: digitos, tipo: 'CPF' };
+    }
+  }
+  const soDigitos = texto.replace(/\D/g, '');
+  if (tokens.length <= 4 && soDigitos.length === 11 && cpfValido(soDigitos)) {
+    return { documento: soDigitos, tipo: 'CPF' };
+  }
+  // Passaporte plausível: um token de 6 a 20 caracteres com pelo menos
+  // uma letra e dois números (formato dos passaportes reais).
+  for (const token of tokens) {
+    const limpo = token.replace(/[^A-Za-z0-9]/g, '');
+    if (/^[A-Za-z0-9]{6,20}$/.test(limpo)
+      && /[A-Za-z]/.test(limpo)
+      && (limpo.match(/\d/g) ?? []).length >= 2) {
+      return { documento: limpo.toUpperCase(), tipo: 'PASSAPORTE' };
+    }
+  }
   return null;
 }
 
@@ -388,7 +411,22 @@ interface FluxoReserva {
   pontos: number;
 }
 
-type RespostaIA = { texto: string; acao?: AcaoTipo; abaEstadia?: AbaEstadia; opcoes?: string[]; abrirPagamento?: { reserva: Reserva; aba: 'cartao' | 'pix' } };
+type RespostaIA = {
+  texto: string; acao?: AcaoTipo; abaEstadia?: AbaEstadia; opcoes?: string[];
+  abrirPagamento?: { reserva: Reserva; aba: 'cartao' | 'pix' };
+  /** Abrir a tela direto, sem segundo clique no botão de ação. O texto
+   *  "Abri..." só entra na conversa depois de a tela abrir (enviar). */
+  abrirAgora?: { acao: AcaoTipo; abaEstadia?: AbaEstadia };
+};
+
+/** "Abri..." por destino e idioma (sem chave no i18n: texto local). */
+const TEXTO_ABRI: Record<Lang, Record<DestinoNavegacao | 'login', string>> = {
+  pt: { mapa: 'Abri o mapa de quartos para você.', estadia: 'Abri Minha estadia para você.', planos: 'Abri os planos para você.', admin: 'Abri o painel para você.', galeria: 'Abri a galeria para você.', login: 'Abri a tela de login para você entrar.' },
+  en: { mapa: 'I opened the room map for you.', estadia: 'I opened My stay for you.', planos: 'I opened the plans for you.', admin: 'I opened the panel for you.', galeria: 'I opened the gallery for you.', login: 'I opened the sign-in screen for you.' },
+  es: { mapa: 'Te abrí el mapa de habitaciones.', estadia: 'Te abrí Mi estancia.', planos: 'Te abrí los planes.', admin: 'Te abrí el panel.', galeria: 'Te abrí la galería.', login: 'Te abrí la pantalla de acceso.' },
+  fr: { mapa: 'J’ai ouvert le plan des chambres pour vous.', estadia: 'J’ai ouvert Mon séjour pour vous.', planos: 'J’ai ouvert les forfaits pour vous.', admin: 'J’ai ouvert le tableau pour vous.', galeria: 'J’ai ouvert la galerie pour vous.', login: 'J’ai ouvert l’écran de connexion pour vous.' },
+  de: { mapa: 'Ich habe den Zimmerplan für Sie geöffnet.', estadia: 'Ich habe Mein Aufenthalt für Sie geöffnet.', planos: 'Ich habe die Tarife für Sie geöffnet.', admin: 'Ich habe das Panel für Sie geöffnet.', galeria: 'Ich habe die Galerie für Sie geöffnet.', login: 'Ich habe den Anmeldebildschirm für Sie geöffnet.' },
+};
 
 /** Monta a resposta com dados reais do site (nunca inventa números). */
 async function construirResposta(
@@ -397,6 +435,18 @@ async function construirResposta(
   pergunta: string,
 ): Promise<RespostaIA> {
   const intencao = detectarIntencao(pergunta, FRIGOBAR_FALLBACK);
+  // Digitou em outro idioma sem trocar o seletor ("Was kosten die
+  // Zimmer?"): a resposta sai no idioma detectado da frase.
+  const idiomaTexto = detectarIdiomaTexto(pergunta);
+  const langResp: Lang = idiomaTexto ?? lang;
+  const nav = detectarNavegacao(pergunta);
+  /** Pediu para abrir (mapa/planos/estadia/galeria): abre direto, sem
+   *  botão de segundo clique. Sem pedido de abrir, mantém o botão. */
+  const comAbertura = (texto: string, destino: DestinoNavegacao): RespostaIA => (
+    nav === destino
+      ? { texto: `${TEXTO_ABRI[langResp][destino]}\n${texto}`, abrirAgora: { acao: destino } }
+      : { texto, acao: destino }
+  );
   const hospede = !!sessao && ehHospede(sessao);
   const equipe = !!sessao && !hospede;
   try {
@@ -404,39 +454,43 @@ async function construirResposta(
       case 'quartos': {
         const datas = extrairDatas(pergunta);
         if (datas.checkin && datas.checkout) {
-          if (datas.checkout <= datas.checkin) return { texto: t(lang, 'iaResDatasInvalidas') };
+          if (datas.checkout <= datas.checkin) return { texto: t(langResp, 'iaResDatasInvalidas') };
           const livres = await quartosLivres(datas.checkin, datas.checkout);
           if (livres.length === 0) {
             return {
-              texto: t(lang, 'iaRespQuartosDatasNenhum')
+              texto: t(langResp, 'iaRespQuartosDatasNenhum')
                 .replace('{ci}', fmtData(datas.checkin)).replace('{co}', fmtData(datas.checkout)),
             };
           }
           const lista = livres.slice(0, 6)
-            .map((q) => `${q.numero} (${q.vista}, ${BRL(q.diaria)}${t(lang, 'porNoite')})`)
-            .join(' · ');
-          return {
-            texto: t(lang, 'iaRespQuartosDatas')
+            .map((q) => `• ${q.numero} (${q.vista}, ${BRL(q.diaria)}${t(langResp, 'porNoite')})`)
+            .join('\n');
+          return comAbertura(
+            t(langResp, 'iaRespQuartosDatas')
               .replace('{ci}', fmtData(datas.checkin)).replace('{co}', fmtData(datas.checkout))
-              .replace('{lista}', lista),
-            acao: 'mapa',
-          };
+              .replace('{lista}', `\n${lista}`),
+            'mapa',
+          );
         }
         const mapa = await mapaQuartos();
         const livres = mapa.filter((q) => !q.ocupado);
-        if (livres.length === 0) return { texto: t(lang, 'iaRespQuartosNenhum') };
+        if (livres.length === 0) return { texto: t(langResp, 'iaRespQuartosNenhum') };
         const lista = livres.slice(0, 6)
-          .map((q) => `${q.numero} (${q.vista}, ${BRL(q.diaria)}${t(lang, 'porNoite')})`)
-          .join(' · ');
-        return {
-          texto: t(lang, 'iaRespQuartos').replace('{n}', String(livres.length)).replace('{lista}', lista),
-          acao: 'mapa',
-        };
+          .map((q) => `• ${q.numero} (${q.vista}, ${BRL(q.diaria)}${t(langResp, 'porNoite')})`)
+          .join('\n');
+        // O template do i18n cola uma frase solta sobre o 402 no fim
+        // ("... O 402 tem vista para a piscina.") sem relação com a
+        // lista: corta essa última frase antes de montar a resposta.
+        const modelo = t(langResp, 'iaRespQuartos').replace(/\.\s*[^.]*\b402\b[^.]*\.?\s*$/, '.');
+        return comAbertura(
+          modelo.replace('{n}', String(livres.length)).replace('{lista}', `\n${lista}`),
+          'mapa',
+        );
       }
       case 'pagamento': {
         const info = await getInfo().catch(() => ({ travaMinutos: 15, pixMinutos: 30 }));
         return {
-          texto: t(lang, 'iaRespPagamento')
+          texto: t(langResp, 'iaRespPagamento')
             .replace('{trava}', String(info.travaMinutos))
             .replace('{pix}', String(info.pixMinutos)),
         };
@@ -446,30 +500,30 @@ async function construirResposta(
         const n = ` ${norm(pergunta)} `;
         if (/\bbarato\b/.test(n) || n.includes(' mais em conta ') || n.includes(' cheapest ') || n.includes(' mais barato ') || n.includes(' moins cher ') || n.includes(' billigst ') || n.includes(' gunstigst ') || n.includes(' mas barato ')) {
           const q = [...mapa].sort((a, b) => a.diaria - b.diaria)[0];
-          return {
-            texto: t(lang, 'iaRespMaisBarato')
+          return comAbertura(
+            t(langResp, 'iaRespMaisBarato')
               .replace('{tipo}', q.tipo).replace('{diaria}', BRL(q.diaria)).replace('{quarto}', String(q.numero)),
-            acao: 'mapa',
-          };
+            'mapa',
+          );
         }
         if (/\bluxuoso\b/.test(n) || n.includes(' mais caro ') || n.includes(' melhor quarto ') || n.includes(' presidencial ') || n.includes(' most expensive ') || n.includes(' most luxurious ') || n.includes(' mas caro ') || n.includes(' plus cher ') || n.includes(' teuerst ') || n.includes(' luxueuse ')) {
           const q = [...mapa].sort((a, b) => b.diaria - a.diaria)[0];
-          return {
-            texto: t(lang, 'iaRespMaisLuxuoso')
+          return comAbertura(
+            t(langResp, 'iaRespMaisLuxuoso')
               .replace('{tipo}', q.tipo).replace('{diaria}', BRL(q.diaria)).replace('{quarto}', String(q.numero)),
-            acao: 'mapa',
-          };
+            'mapa',
+          );
         }
         const vistos = new Map<string, number>();
         for (const q of mapa) if (!vistos.has(q.tipo)) vistos.set(q.tipo, q.diaria);
         const lista = [...vistos.entries()]
           .sort((a, b) => a[1] - b[1])
-          .map(([tipo, diaria]) => `${tipo} — ${BRL(diaria)}${t(lang, 'porNoite')}`)
-          .join(' · ');
-        return {
-          texto: t(lang, 'iaRespPrecos').replace('{lista}', lista),
-          acao: 'mapa',
-        };
+          .map(([tipo, diaria]) => `• ${tipo} — ${BRL(diaria)}${t(langResp, 'porNoite')}`)
+          .join('\n');
+        return comAbertura(
+          t(langResp, 'iaRespPrecos').replace('{lista}', `\n${lista}`),
+          'mapa',
+        );
       }
       case 'clube': {
         if (hospede) {
@@ -482,48 +536,48 @@ async function construirResposta(
           };
           if (falta <= 0) {
             return {
-              texto: t(lang, 'iaRespClubeHospedeMax')
+              texto: t(langResp, 'iaRespClubeHospedeMax')
                 .replace('{pontos}', base.pontos).replace('{nivel}', base.nivel).replace('{mult}', base.mult),
               acao: 'estadia',
             };
           }
           return {
-            texto: t(lang, 'iaRespClubeHospede')
+            texto: t(langResp, 'iaRespClubeHospede')
               .replace('{pontos}', base.pontos).replace('{nivel}', base.nivel)
               .replace('{mult}', base.mult).replace('{falta}', String(falta)),
             acao: 'estadia',
           };
         }
-        return { texto: t(lang, 'iaRespClubeVisitante') };
+        return { texto: t(langResp, 'iaRespClubeVisitante') };
       }
       case 'planos': {
         const linhas = PLANOS.map((p) => {
-          const preco = p.mensalidade === 0 ? t(lang, 'gratis') : `${BRL(p.mensalidade)}${t(lang, 'porMes')}`;
+          const preco = p.mensalidade === 0 ? t(langResp, 'gratis') : `${BRL(p.mensalidade)}${t(langResp, 'porMes')}`;
           const ben = p.id === 'ESSENCIAL'
-            ? t(lang, 'iaPlanoEss')
-            : p.id === 'PLUS' ? t(lang, 'iaPlanoPlus') : t(lang, 'iaPlanoPremium');
-          return `• ${p.nome} — ${preco}, ${p.desconto} ${t(lang, 'offDiarias')}. ${ben}`;
+            ? t(langResp, 'iaPlanoEss')
+            : p.id === 'PLUS' ? t(langResp, 'iaPlanoPlus') : t(langResp, 'iaPlanoPremium');
+          return `• ${p.nome} — ${preco}, ${p.desconto} ${t(langResp, 'offDiarias')}. ${ben}`;
         });
-        let texto = `${t(lang, 'iaRespPlanosIntro')}\n${linhas.join('\n')}`;
+        let texto = `${t(langResp, 'iaRespPlanosIntro')}\n${linhas.join('\n')}`;
         if (sessao?.plano) {
           const nome = PLANOS.find((p) => p.id === sessao.plano?.toUpperCase())?.nome ?? sessao.plano;
-          texto += `\n${t(lang, 'iaRespSeuPlano').replace('{plano}', nome)}`;
+          texto += `\n${t(langResp, 'iaRespSeuPlano').replace('{plano}', nome)}`;
         }
-        return { texto, acao: 'planos' };
+        return comAbertura(texto, 'planos');
       }
       case 'checkin': {
-        let texto = t(lang, 'iaRespCheckin');
+        let texto = t(langResp, 'iaRespCheckin');
         if (hospede) {
           const reservas = await minhasReservas().catch(() => []);
           const comChave = reservas.find((r) => !/cancel/i.test(r.status) && r.chaveLiberada);
           if (comChave) {
-            texto += `\n${t(lang, 'iaRespCheckinChave')
+            texto += `\n${t(langResp, 'iaRespCheckinChave')
               .replace('{quarto}', String(comChave.quartoNumero))
               .replace('{chave}', comChave.chaveDigital)}`;
           } else {
             const feita = reservas.find((r) => !/cancel/i.test(r.status) && r.checkinFeito);
             if (feita) {
-              texto += `\n${t(lang, 'iaRespChaveAguardando')
+              texto += `\n${t(langResp, 'iaRespChaveAguardando')
                 .replace('{quarto}', String(feita.quartoNumero))
                 .replace('{data}', fmtData(feita.checkin))}`;
             }
@@ -532,46 +586,56 @@ async function construirResposta(
         return { texto, acao: 'estadia' };
       }
       case 'galeria':
-        return {
-          texto: t(lang, 'iaRespGaleria').replace('{n}', String(GALERIA.length)),
-          acao: 'galeria',
-        };
+        return comAbertura(
+          t(langResp, 'iaRespGaleria').replace('{n}', String(GALERIA.length)),
+          'galeria',
+        );
       case 'cancelar':
-        return { texto: t(lang, 'iaRespCancelar'), acao: 'estadia' };
+        return { texto: t(langResp, 'iaRespCancelar'), acao: 'estadia' };
       case 'cafe': {
         const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
         const item = itens.find((i) => /caf/i.test(i.item));
         return {
-          texto: t(lang, 'iaRespCafe').replace('{preco}', BRL(item ? item.preco : 45)),
+          texto: t(langResp, 'iaRespCafe').replace('{preco}', BRL(item ? item.preco : 45)),
           acao: 'estadia',
         };
       }
       case 'spa': {
         const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
         const item = itens.find((i) => /spa|massagem/i.test(i.item));
-        return { texto: t(lang, 'iaRespSpa').replace('{preco}', BRL(item ? item.preco : 180)) };
+        return { texto: t(langResp, 'iaRespSpa').replace('{preco}', BRL(item ? item.preco : 180)) };
       }
       case 'restaurante':
-        return { texto: t(lang, 'iaRespRestaurante') };
+        return { texto: t(langResp, 'iaRespRestaurante') };
       case 'horarios':
-        return { texto: `${t(lang, 'iaRespHorariosServicos')}\n${t(lang, 'iaRespHorarios')}` };
+        return { texto: `${t(langResp, 'iaRespHorariosServicos')}\n${t(langResp, 'iaRespHorarios')}` };
       case 'estadia': {
-        if (!hospede) return { texto: t(lang, 'iaRespEstadiaVisitante') };
+        if (!hospede) {
+          // "Abre Minha estadia" deslogado: pede login abrindo a tela de
+          // login; sem pedido de abrir, botão para entrar.
+          return nav === 'estadia'
+            ? { texto: `${t(langResp, 'iaRespEstadiaVisitante')}\n${TEXTO_ABRI[langResp].login}`, abrirAgora: { acao: 'login' } }
+            : { texto: t(langResp, 'iaRespEstadiaVisitante'), acao: 'login' };
+        }
         const reservas = await minhasReservas();
         const ativas = reservasAtivas(reservas);
         const hoje = hojeISO();
         const proxima = ativas.filter((r) => r.checkout >= hoje)
           .sort((a, b) => (a.checkin < b.checkin ? -1 : 1))[0] ?? ativas[0];
-        if (!proxima) return { texto: t(lang, 'iaRespEstadiaNenhuma'), acao: 'mapa' };
+        if (!proxima) {
+          return nav === 'estadia'
+            ? comAbertura(t(langResp, 'iaRespEstadiaNenhuma'), 'estadia')
+            : { texto: t(langResp, 'iaRespEstadiaNenhuma'), acao: 'mapa' };
+        }
         const [ex, clube] = await Promise.all([
           getExtrato(proxima.id).catch(() => null),
           getClube().catch(() => null),
         ]);
         const planoNome = sessao?.plano
           ? (PLANOS.find((p) => p.id === sessao.plano?.toUpperCase())?.nome ?? sessao.plano)
-          : t(lang, 'iaSemPlano');
-        return {
-          texto: t(lang, 'iaRespEstadia2')
+          : t(langResp, 'iaSemPlano');
+        return comAbertura(
+          t(langResp, 'iaRespEstadia2')
             .replace('{n}', String(ativas.length))
             .replace('{quarto}', String(proxima.quartoNumero))
             .replace('{ci}', fmtData(proxima.checkin))
@@ -580,18 +644,18 @@ async function construirResposta(
             .replace('{nivel}', clube?.nivel ?? 'Bronze')
             .replace('{plano}', planoNome)
             .replace('{saldo}', BRL(ex?.saldoRestante ?? proxima.saldoRestante)),
-          acao: 'estadia',
-        };
+          'estadia',
+        );
       }
       case 'movimento': {
-        if (!equipe) return { texto: t(lang, 'iaNaoEntendi') };
+        if (!equipe) return { texto: t(langResp, 'iaNaoEntendi') };
         const [ch, sa] = await Promise.all([chegadasHoje(), saidasHoje()]);
         if (ch.length === 0 && sa.length === 0) {
-          return { texto: t(lang, 'iaRespMovimentoNenhum'), acao: 'admin' };
+          return { texto: t(langResp, 'iaRespMovimentoNenhum'), acao: 'admin' };
         }
         const detalhe = ch.slice(0, 3).map((c) => `${c.quarto} — ${c.hospede}`).join(' · ');
         return {
-          texto: t(lang, 'iaRespMovimento')
+          texto: t(langResp, 'iaRespMovimento')
             .replace('{chegadas}', String(ch.length))
             .replace('{saidas}', String(sa.length))
             .replace('{detalhe}', detalhe),
@@ -601,7 +665,7 @@ async function construirResposta(
       case 'ocupacao': {
         const o = await getOcupacao();
         return {
-          texto: t(lang, 'iaRespOcupacao')
+          texto: t(langResp, 'iaRespOcupacao')
             .replace('{ocupados}', String(o.ocupados))
             .replace('{total}', String(o.totalQuartos))
             .replace('{taxa}', String(o.taxaOcupacao))
@@ -613,10 +677,10 @@ async function construirResposta(
       }
       case 'quartoLivre': {
         const quarto = extrairQuarto(pergunta);
-        if (quarto == null) return { texto: t(lang, 'iaRespQuartoLivrePergunta') };
+        if (quarto == null) return { texto: t(langResp, 'iaRespQuartoLivrePergunta') };
         const mapa = await mapaQuartos();
         if (!mapa.some((q) => q.numero === quarto)) {
-          return { texto: t(lang, 'iaResQuartoNaoExiste').replace('{quarto}', String(quarto)) };
+          return { texto: t(langResp, 'iaResQuartoNaoExiste').replace('{quarto}', String(quarto)) };
         }
         // Reserva do próprio hóspede: responder com a reserva dele, não com
         // a data de liberação — foi o bug de "quando o quarto 404 vai ser
@@ -626,7 +690,7 @@ async function construirResposta(
           const minha = reservasAtivas(reservas).find((r) => r.quartoNumero === quarto);
           if (minha) {
             return {
-              texto: t(lang, 'iaRespQuartoLivreProprio')
+              texto: t(langResp, 'iaRespQuartoLivreProprio')
                 .replace('{quarto}', String(quarto))
                 .replace('{ci}', fmtData(minha.checkin))
                 .replace('{co}', fmtData(minha.checkout))
@@ -638,13 +702,13 @@ async function construirResposta(
         const p = await proximaLivre(quarto);
         if (p.livreAgora) {
           return {
-            texto: t(lang, 'iaRespQuartoLivreAgora')
+            texto: t(langResp, 'iaRespQuartoLivreAgora')
               .replace('{quarto}', String(quarto)).replace('{diaria}', BRL(p.diaria)),
             acao: 'mapa',
           };
         }
         return {
-          texto: t(lang, 'iaRespQuartoLivreData')
+          texto: t(langResp, 'iaRespQuartoLivreData')
             .replace('{quarto}', String(quarto))
             .replace('{data}', fmtData(p.proximaLivre))
             .replace('{diaria}', BRL(p.diaria)),
@@ -652,19 +716,19 @@ async function construirResposta(
         };
       }
       case 'financeiro': {
-        if (!sessao || ehHospede(sessao)) return { texto: t(lang, 'iaRespFinanceiroVisitante') };
+        if (!sessao || ehHospede(sessao)) return { texto: t(langResp, 'iaRespFinanceiroVisitante') };
         try {
           const doc = await painelAdmin();
           const valor = (v: unknown) => (typeof v === 'number' ? BRL(v) : String(v ?? ''));
           return {
-            texto: t(lang, 'iaRespFinanceiro')
+            texto: t(langResp, 'iaRespFinanceiro')
               .replace('{receita}', valor(doc.receita))
               .replace('{despesas}', valor(doc.despesas))
               .replace('{lucro}', valor(doc.lucro)),
             acao: 'admin',
           };
         } catch {
-          return { texto: t(lang, 'iaRespFinanceiroSemAcesso') };
+          return { texto: t(langResp, 'iaRespFinanceiroSemAcesso') };
         }
       }
       case 'equipe': {
@@ -679,7 +743,7 @@ async function construirResposta(
           .map(([setor, cargos]) => `${setor} (${cargos.length}): ${cargos.join(', ')}`)
           .join('\n');
         return {
-          texto: t(lang, 'iaRespEquipe')
+          texto: t(langResp, 'iaRespEquipe')
             .replace('{n}', String(total))
             .replace('{setores}', String(porSetor.size))
             .replace('{lista}', linhas),
@@ -689,27 +753,28 @@ async function construirResposta(
         const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
         const lista = itens.map((i) => `${i.item} ${BRL(i.preco)}`).join(' · ');
         return {
-          texto: t(lang, 'iaRespServicos').replace('{itens}', lista),
+          texto: t(langResp, 'iaRespServicos').replace('{itens}', lista),
           ...(hospede ? { acao: 'estadia' as const, abaEstadia: 'pedir' as const } : {}),
         };
       }
       case 'experiencias': {
-        const lista = EXPERIENCIAS.map((e) => t(lang, e.tituloKey)).join(' · ');
-        return { texto: t(lang, 'iaRespExperiencias').replace('{lista}', lista), acao: 'galeria' };
+        const lista = EXPERIENCIAS.map((e) => t(langResp, e.tituloKey)).join(' · ');
+        return { texto: t(langResp, 'iaRespExperiencias').replace('{lista}', lista), acao: 'galeria' };
       }
       case 'admin': {
-        if (!sessao || ehHospede(sessao)) return { texto: t(lang, 'iaRespAdminVisitante') };
-        return { texto: t(lang, 'iaRespAdminEquipe'), acao: 'admin' };
+        if (!sessao || ehHospede(sessao)) return { texto: t(langResp, 'iaRespAdminVisitante') };
+        // O texto diz "Abri o painel...": abre direto, sem botão.
+        return { texto: t(langResp, 'iaRespAdminEquipe'), abrirAgora: { acao: 'admin' } };
       }
       case 'ajuda':
-        return { texto: t(lang, 'iaRespAjuda') };
+        return { texto: t(langResp, 'iaRespAjuda') };
       case 'ola':
-        return { texto: t(lang, 'iaRespOla') };
+        return { texto: t(langResp, 'iaRespOla') };
       default:
-        return { texto: t(lang, 'iaNaoEntendi') };
+        return { texto: t(langResp, 'iaNaoEntendi') };
     }
   } catch {
-    return { texto: t(lang, 'iaErro') };
+    return { texto: t(langResp, 'iaErro') };
   }
 }
 
@@ -896,7 +961,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
   async function processarFluxo(pergunta: string): Promise<RespostaIA> {
     const f = fluxoRef.current;
     if (!f) return { texto: t(lang, 'iaNaoEntendi') };
-    const cancelar = /cancelar|cancel|annuler|stornieren|desistir/i.test(norm(pergunta));
+    const cancelar = /cancelar|cancel|annuler|stornieren|abbrechen|desistir/i.test(norm(pergunta));
     if (cancelar && f.etapa !== 'aguardandoPagamento') {
       setFluxo(null);
       return { texto: t(lang, 'iaResCancelado') };
@@ -1086,6 +1151,42 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         setFluxo(null);
         return { texto: t(lang, 'iaNaoEntendi') };
     }
+  }
+
+  /** A mensagem é de OUTRO assunto (preço, planos, "me leva para o
+   *  painel", cancelar a reserva...) e não a resposta da etapa atual?
+   *  Nesse caso a reserva em andamento é abandonada e a conversa
+   *  responde normal — o fluxo nunca prende o hóspede nem transforma a
+   *  frase em "documento inválido". "Cancelar" sozinho (o botão das
+   *  etapas) cancela o fluxo, não sai para cancelar reserva. */
+  function ehSaidaDoFluxo(pergunta: string, f: FluxoReserva): boolean {
+    if (f.etapa === 'aguardandoPagamento' || f.etapa === 'concluido') return false;
+    const n = norm(pergunta).trim().replace(/[.!]+$/, '');
+    if (/^(cancelar|cancel|cancela|annuler|abbrechen|desistir|parar|esquece)$/.test(n)) return false;
+    const intencao = detectarIntencao(pergunta, FRIGOBAR_FALLBACK);
+    // Cancelar uma reserva existente é outro fluxo.
+    if (intencao === 'cancelar' && /reserva|booking|buchung|reservation|reserva/.test(n)) return true;
+    if (detectarNavegacao(pergunta)) return true;
+    // Assuntos que nunca são resposta de etapa da reserva.
+    if (['precos', 'planos', 'admin', 'galeria', 'ajuda', 'trocarPlano', 'idioma', 'login', 'criarConta'].includes(intencao)) return true;
+    // Pergunta sobre outro tema, mesmo citando quarto/data.
+    const temas = ['quartos', 'quartoLivre', 'estadia', 'clube', 'checkin', 'pagamento', 'cafe', 'spa', 'restaurante', 'horarios', 'servicos', 'experiencias', 'equipe', 'financeiro', 'ocupacao', 'cancelar', 'fazerCheckin', 'fazerCheckout', 'pedirQuarto', 'reservar', 'ola'];
+    if (pergunta.includes('?') && temas.includes(intencao) && !ehSim(pergunta) && !ehNao(pergunta) && !metodoPagamento(pergunta)) return true;
+    // Resposta plausível da etapa atual fica no fluxo.
+    const datas = extrairDatas(pergunta);
+    const respostaDaEtapa =
+      (f.etapa === 'quarto' || f.etapa === 'troca') ? (extrairQuarto(pergunta) != null || ehSim(pergunta) || ehNao(pergunta))
+      : f.etapa === 'datas' ? !!(datas.checkin || datas.checkout)
+      : (f.etapa === 'pessoas' || f.etapa === 'capacidade') ? (extrairPessoas(pergunta, true) != null || ehSim(pergunta) || ehNao(pergunta) || /outro quarto|another room|otra habitacion|autre chambre|anderes zimmer/.test(n))
+      : f.etapa === 'documento' ? (!!extrairDocumento(pergunta) || querPular(pergunta))
+      : f.etapa === 'confirmar' ? (ehSim(pergunta) || ehNao(pergunta))
+      : f.etapa === 'pagamento' ? !!metodoPagamento(pergunta)
+      : false; // 'nome': qualquer tema reconhecido abaixo sai do fluxo
+    if (respostaDaEtapa) return false;
+    if (temas.includes(intencao)) return true;
+    // Pergunta genérica ("qual o horário...?") também não é resposta.
+    return pergunta.includes('?')
+      && /\b(quanto|qual|quais|quando|onde|como|what|how|when|where|cuanto|cual|cuando|combien|quel|quand|was|wie|wann|wo)\b/.test(n);
   }
 
   /** Pagamento concluído: confirma código, chave às 11h e pontos. */
@@ -1753,6 +1854,16 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
     const idEu = ++idRef.current;
     setMsgs((ms) => [...ms, { id: idEu, autor: 'eu', texto: pergunta }]);
     setDigitando(true);
+    // Mensagem de outro assunto no meio da reserva (ou de uma ação)
+    // abandona o fluxo e responde normal: a conversa não fica presa.
+    if (fluxoRef.current && ehSaidaDoFluxo(pergunta, fluxoRef.current)) setFluxo(null);
+    if (acaoRef.current && !ehSim(pergunta) && !ehNao(pergunta)) {
+      const intencaoSaida = detectarIntencao(pergunta, FRIGOBAR_FALLBACK);
+      if (detectarNavegacao(pergunta)
+        || ['precos', 'planos', 'admin', 'galeria', 'ajuda', 'idioma'].includes(intencaoSaida)) {
+        setAcao(null);
+      }
+    }
     const fluxoAtivo = fluxoRef.current && fluxoRef.current.etapa !== 'concluido';
     const acaoAtiva = acaoRef.current != null;
     const intencao = acaoAtiva || fluxoAtivo ? '' : detectarIntencao(pergunta, FRIGOBAR_FALLBACK);
@@ -1769,8 +1880,19 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
               : construirResposta(lang, sessao, pergunta),
       new Promise((r) => setTimeout(r, 650)),
     ]);
+    // Botão "Cancelar" visível em todas as etapas da reserva (menos
+    // aguardando pagamento, com a reserva já travada).
+    let opcoes = resp.opcoes;
+    const fluxoAgora = fluxoRef.current;
+    if (fluxoAgora && fluxoAgora.etapa !== 'concluido' && fluxoAgora.etapa !== 'aguardandoPagamento') {
+      const rotuloCancelar = t(lang, 'cancelar');
+      if (!opcoes?.includes(rotuloCancelar)) opcoes = [...(opcoes ?? []), rotuloCancelar];
+    }
+    // Pediu para abrir: abre a tela ANTES de a mensagem "Abri..." entrar
+    // na conversa, e sem botão de ação para um segundo clique.
+    if (resp.abrirAgora) executarAcao(resp.abrirAgora.acao, resp.abrirAgora.abaEstadia);
     const idIa = ++idRef.current;
-    setMsgs((ms) => [...ms, { id: idIa, autor: 'ia', texto: resp.texto, acao: resp.acao, abaEstadia: resp.abaEstadia, opcoes: resp.opcoes }]);
+    setMsgs((ms) => [...ms, { id: idIa, autor: 'ia', texto: resp.texto, acao: resp.acao, abaEstadia: resp.abaEstadia, opcoes }]);
     setDigitando(false);
     if (resp.abrirPagamento) {
       setAberto(false);
@@ -1779,6 +1901,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
   }
 
   function executarAcao(acao: AcaoTipo, abaEstadia?: AbaEstadia) {
+    // Botão de ação já usado some: nada de botões antigos duplicados.
+    setMsgs((ms) => ms.map((m) => (m.acao ? { ...m, acao: undefined, abaEstadia: undefined } : m)));
     if (acao === 'pagamento') {
       const r = fluxoRef.current?.reserva;
       if (r) {
@@ -1876,7 +2000,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
               {msgs.map((m, idx) => (
                 <div key={m.id}>
                   <div className={`ia-msg ${m.autor}`}>{m.texto}</div>
-                  {m.acao && (
+                  {m.acao && idx === msgs.length - 1 && (
                     <div className="ia-acao">
                       <button type="button" onClick={() => executarAcao(m.acao as AcaoTipo, m.abaEstadia)}>
                         {rotuloAcao[m.acao]}

@@ -10,6 +10,12 @@ import { Modal, Campo, Timer } from './components';
 import type { Lang } from './i18n';
 import { t } from './i18n';
 
+/** Data ISO (aaaa-mm-dd) exibida sempre como dd/mm/aaaa (§57). */
+function dataBR(iso?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : (iso ?? '');
+}
+
 // ============================ RESERVA + PAGAMENTO ============================
 export function BookingModal({
   lang, sessao, mapa, quartoInicial, checkin, checkout, nomeInicial, hospedesInicial, reservaPronta, abaPagamentoInicial, onFechar, onAbrirMapa, notify, onReservaPaga, onAbrirLogin,
@@ -222,10 +228,16 @@ export function BookingModal({
       </Campo>
       <div className="campo-row">
         <Campo label={t(lang, 'checkin')}>
-          <input type="date" value={ci} onChange={(e) => setCi(e.target.value)} />
+          <span className="data-br">
+            <span>{dataBR(ci) || 'dd/mm/aaaa'}</span>
+            <input type="date" lang="pt-BR" value={ci} onChange={(e) => setCi(e.target.value)} />
+          </span>
         </Campo>
         <Campo label={t(lang, 'checkout')}>
-          <input type="date" value={co} onChange={(e) => setCo(e.target.value)} />
+          <span className="data-br">
+            <span>{dataBR(co) || 'dd/mm/aaaa'}</span>
+            <input type="date" lang="pt-BR" value={co} onChange={(e) => setCo(e.target.value)} />
+          </span>
         </Campo>
       </div>
       {sessao && pontosDisp >= 1000 ? (
@@ -351,11 +363,15 @@ function formatarValidade(v: string): string {
 }
 
 function validadeValida(v: string): boolean {
-  const m = /^(\d{2})\/(\d{2})$/.exec(v);
-  if (!m) return false;
-  const mes = +m[1];
+  // O campo guarda só os dígitos (ex.: "1228") e exibe "12/28" via
+  // formatarValidade; o botão de teste preenche "12/28" com barra.
+  // Aceitar os dois formatos — é a mesma validação no pagamento e no
+  // check-out digital (§57: antes o check-out rejeitava 12/28 e 12/30).
+  const d = (v ?? '').replace(/\D/g, '');
+  if (d.length !== 4) return false;
+  const mes = +d.slice(0, 2);
   if (mes < 1 || mes > 12) return false;
-  const fim = new Date(2000 + +m[2], mes, 0, 23, 59, 59); // último dia do mês
+  const fim = new Date(2000 + +d.slice(2), mes, 0, 23, 59, 59); // último dia do mês
   return fim.getTime() >= Date.now();
 }
 
@@ -462,7 +478,7 @@ export function ComprovanteQr({ lang, reserva }: { lang: Lang; reserva: Reserva 
             {t(lang, 'quarto')}: <strong>{reserva.quartoNumero}</strong> · {reserva.hospedeNome}
           </p>
           <p>
-            {reserva.checkin} → {reserva.checkout} · {reserva.diarias} {t(lang, 'diarias')}
+            {dataBR(reserva.checkin)} → {dataBR(reserva.checkout)} · {reserva.diarias} {t(lang, 'diarias')}
           </p>
           <p>
             {t(lang, 'totalGeral')}: <strong>{BRL(reserva.totalGeral)}</strong> · {t(lang, 'valorPago')}:{' '}
@@ -633,7 +649,7 @@ export function PagamentoModal({
     // O Asaas precisa de titular, validade e CVV (o demo ignora).
     const dadosCartao = cartaoSalvoId != null
       ? { cvv }
-      : { nomeTitular: titular.trim(), validade, cvv };
+      : { nomeTitular: titular.trim(), validade: formatarValidade(validade), cvv };
     try {
       // Quitar o saldo: a recusa não trava a reserva (o saldo continua
       // pendente e o hóspede pode tentar outro cartão ou o PIX).
@@ -1070,7 +1086,7 @@ export function CheckinModal({
   return (
     <Modal onFechar={onFechar} titulo={t(lang, 'checkinOnline')} grande>
       <p className="muted">
-        Reserva {reservaAtual.id} · Quarto {reservaAtual.quartoNumero} · {reservaAtual.checkin} → {reservaAtual.checkout}
+        Reserva {reservaAtual.id} · Quarto {reservaAtual.quartoNumero} · {dataBR(reservaAtual.checkin)} → {dataBR(reservaAtual.checkout)}
       </p>
       {antesDaData && (
         <div className="warnbox" style={{ marginTop: '.6rem' }}>
@@ -1111,7 +1127,10 @@ export function CheckinModal({
         </div>
         <div className="campo-row">
           <Campo label="Data de nascimento">
-            <input type="date" value={nasc} onChange={(e) => setNasc(e.target.value)} required />
+            <span className="data-br">
+              <span>{dataBR(nasc) || 'dd/mm/aaaa'}</span>
+              <input type="date" lang="pt-BR" value={nasc} onChange={(e) => setNasc(e.target.value)} required />
+            </span>
           </Campo>
           <Campo label="Telefone">
             <input value={tel} onChange={(e) => setTel(e.target.value)} placeholder="(00) 90000-0000" />
@@ -1217,7 +1236,7 @@ export function CheckoutModal({
       numeroCartao: meio === 'CARTAO' ? num.replace(/\D/g, '') : null,
       cartaoSalvoId: null,
       nomeTitular: meio === 'CARTAO' ? titular.trim() || null : null,
-      validade: meio === 'CARTAO' ? validade || null : null,
+      validade: meio === 'CARTAO' ? formatarValidade(validade) || null : null,
       cvv: meio === 'CARTAO' ? cvv || null : null,
       lateCheckout: late,
       avaliacaoNota: nota || null,
@@ -1386,7 +1405,14 @@ export function CheckoutModal({
           <table className="tabela">
             <tbody>
               <tr><td>{t(lang, 'diarias')}</td><td>{BRL(extrato.totalDiarias)}</td></tr>
+              {extrato.descontoPlano > 0 && <tr><td>{t(lang, 'descontoPlano')}</td><td>− {BRL(extrato.descontoPlano)}</td></tr>}
+              {extrato.descontoPontos > 0 && <tr><td>{t(lang, 'descontoPontos')}</td><td>− {BRL(extrato.descontoPontos)}</td></tr>}
+              {(extrato.descontoCupom ?? 0) > 0 && <tr><td>{t(lang, 'descontoCupom')} ({extrato.cupomCodigo})</td><td>− {BRL(extrato.descontoCupom)}</td></tr>}
+              {(extrato.totalAdicionais ?? 0) > 0 && <tr><td>{t(lang, 'adicionais')}</td><td>{BRL(extrato.totalAdicionais)}</td></tr>}
               <tr><td>Consumos</td><td>{BRL(extrato.totalConsumos)}</td></tr>
+              <tr><td>{t(lang, 'taxaServico')}</td><td>{BRL(extrato.taxaServico)}</td></tr>
+              {(extrato.creditoAlteracao ?? 0) > 0 && <tr><td>{t(lang, 'creditoAlteracao')}</td><td>− {BRL(extrato.creditoAlteracao)}</td></tr>}
+              <tr><td><strong>{t(lang, 'totalGeral')}</strong></td><td><strong>{BRL(extrato.totalGeral)}</strong></td></tr>
               <tr><td>{t(lang, 'valorPago')}</td><td>{BRL(extrato.valorPago)}</td></tr>
               <tr><td><strong>{t(lang, 'saldoRestante')}</strong></td><td><strong>{BRL(extrato.saldoRestante)}</strong></td></tr>
             </tbody>

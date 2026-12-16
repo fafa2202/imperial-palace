@@ -1,9 +1,30 @@
 import { useState } from 'react';
-import { cadastroCliente, guardarSessao, login, loginHospedeDemo, salvarPreferencias, type Sessao } from './api';
+import { api, cadastroCliente, guardarSessao, login, loginHospedeDemo, salvarPreferencias, type Sessao } from './api';
 import { Modal, Campo, PREFS_COMPLETAS_VAZIAS } from './components';
 import type { Lang } from './i18n';
 import { t } from './i18n';
 import { PrefsWizard } from './PrefsWizard';
+
+/** Máscara dd/mm/aaaa do nascimento — não depende do locale do navegador (§57). */
+function mascararData(v: string): string {
+  const d = v.replace(/\D/g, '').slice(0, 8);
+  if (d.length <= 2) return d;
+  if (d.length <= 4) return `${d.slice(0, 2)}/${d.slice(2)}`;
+  return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
+}
+
+/** "dd/mm/aaaa" -> ISO "aaaa-mm-dd"; null se vazio, '' se inválida. */
+function dataBrParaIso(v: string): string | null {
+  const txt = v.trim();
+  if (!txt) return null;
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(txt);
+  if (!m) return '';
+  const dia = +m[1]; const mes = +m[2]; const ano = +m[3];
+  const dt = new Date(ano, mes - 1, dia);
+  if (ano < 1900 || dt.getFullYear() !== ano || dt.getMonth() !== mes - 1 || dt.getDate() !== dia
+      || dt.getTime() > Date.now()) return '';
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
 
 export function AuthModal({
   lang,
@@ -24,13 +45,16 @@ export function AuthModal({
   /** Abre a consulta pública por código + e-mail (sem login). */
   onConsultarReserva?: () => void;
 }) {
-  const [modo, setModo] = useState<'login' | 'cadastro'>(modoInicial ?? 'login');
+  const [modo, setModo] = useState<'login' | 'cadastro' | 'esqueci'>(modoInicial ?? 'login');
   const [usuario, setUsuario] = useState(emailInicial ?? '');
   const [senha, setSenha] = useState('');
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState(emailInicial ?? '');
   const [cadSenha, setCadSenha] = useState('');
+  /** Nascimento digitado como dd/mm/aaaa; vira ISO só ao enviar. */
   const [nascimento, setNascimento] = useState('');
+  const [emailEsqueci, setEmailEsqueci] = useState(emailInicial ?? '');
+  const [msgEsqueci, setMsgEsqueci] = useState('');
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
   // Preferências perguntadas logo após criar a conta.
@@ -77,14 +101,40 @@ export function AuthModal({
       setErro('A senha precisa de no mínimo 6 caracteres.');
       return;
     }
+    const nascimentoIso = dataBrParaIso(nascimento);
+    if (nascimentoIso === '') {
+      setErro('Data de nascimento inválida — use dd/mm/aaaa (ex.: 15/03/1990).');
+      return;
+    }
     setCarregando(true);
     try {
-      const s = await cadastroCliente(nome.trim(), email.trim(), cadSenha, nascimento || null, '');
+      const s = await cadastroCliente(nome.trim(), email.trim(), cadSenha, nascimentoIso, '');
       guardarSessao(s);
       setSessaoNova(s);
       setMostrarPrefs(true);
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui criar a conta.');
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function pedirNovaSenha(e?: React.FormEvent) {
+    e?.preventDefault();
+    setErro('');
+    setMsgEsqueci('');
+    const alvo = emailEsqueci.trim();
+    if (!alvo) { setErro('Informe o e-mail da sua conta.'); return; }
+    setCarregando(true);
+    try {
+      // Resposta sempre genérica (não revela se o e-mail existe); o
+      // servidor registra a solicitação para a recepção ajudar (§57).
+      const r = await api<{ mensagem: string }>('/api/auth/esqueci-senha', {
+        method: 'POST', body: JSON.stringify({ email: alvo }),
+      });
+      setMsgEsqueci(r.mensagem || 'Se o e-mail existir, enviamos as instruções de recuperação.');
+    } catch {
+      setErro('Não consegui registrar o pedido agora — tente de novo em instantes.');
     } finally {
       setCarregando(false);
     }
@@ -97,7 +147,7 @@ export function AuthModal({
         onSalvar={async (json) => {
           // Preferências salvas na conta (o cadastro já criou a sessão).
           try {
-            await salvarPreferencias(json, nascimento || null);
+            await salvarPreferencias(json, dataBrParaIso(nascimento) || null);
           } catch {
             /* preferências são opcionais: não bloqueiam a entrada */
           }
@@ -116,7 +166,30 @@ export function AuthModal({
 
   return (
     <Modal onFechar={onFechar} titulo={t(lang, 'loginTitulo')}>
-      {modo === 'login' ? (
+      {modo === 'esqueci' ? (
+        <form onSubmit={pedirNovaSenha}>
+          <p className="muted">
+            Informe o e-mail da sua conta. Se ele existir, registramos o pedido
+            e a recepção ajuda você a recuperar o acesso.
+          </p>
+          <Campo label={t(lang, 'email')}>
+            <input
+              type="email" value={emailEsqueci} onChange={(e) => setEmailEsqueci(e.target.value)}
+              placeholder="voce@email.com" autoComplete="email" required
+            />
+          </Campo>
+          <button className="btn btn-gold btn-block" type="submit" disabled={carregando}>
+            Enviar pedido de recuperação
+          </button>
+          {msgEsqueci && <p className="msg ok" style={{ marginTop: '.7rem' }}>{msgEsqueci}</p>}
+          {erro && <p className="msg erro">{erro}</p>}
+          <p style={{ marginTop: '.8rem' }}>
+            <a href="#" onClick={(e) => { e.preventDefault(); setModo('login'); setErro(''); setMsgEsqueci(''); }}>
+              ← {t(lang, 'voltarLogin')}
+            </a>
+          </p>
+        </form>
+      ) : modo === 'login' ? (
         <form onSubmit={entrar}>
           <Campo label={t(lang, 'loginOuEmail')}>
             <input
@@ -137,6 +210,18 @@ export function AuthModal({
               required
             />
           </Campo>
+          <p style={{ margin: '-.3rem 0 .7rem', textAlign: 'right' }}>
+            <a
+              href="#"
+              onClick={(e) => {
+                e.preventDefault();
+                setEmailEsqueci(usuario.includes('@') ? usuario.trim() : emailEsqueci);
+                setModo('esqueci'); setErro(''); setMsgEsqueci('');
+              }}
+            >
+              Esqueci minha senha
+            </a>
+          </p>
           <button className="btn btn-gold btn-block" type="submit" disabled={carregando}>
             {t(lang, 'entrar')}
           </button>
@@ -186,8 +271,13 @@ export function AuthModal({
               required
             />
           </Campo>
-          <Campo label="Data de nascimento">
-            <input type="date" value={nascimento} onChange={(e) => setNascimento(e.target.value)} />
+          <Campo label="Data de nascimento (dd/mm/aaaa)">
+            <input
+              value={nascimento}
+              onChange={(e) => setNascimento(mascararData(e.target.value))}
+              placeholder="15/03/1990" inputMode="numeric" maxLength={10}
+              autoComplete="bday"
+            />
           </Campo>
           <button className="btn btn-gold btn-block" type="submit" disabled={carregando}>
             {t(lang, 'criarContaEntrar')}
