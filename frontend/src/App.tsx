@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BRL, CONFIG_PADRAO, TEMA_MUDOU_EVENTO, aplicarAcessibilidade, aplicarTemaEscuro, ehHospede, getConta, getNotificacoes, getPresenca, guardarSessao,
+  BRL, CONFIG_PADRAO, TEMA_MUDOU_EVENTO, aplicarAcessibilidade, aplicarTemaEscuro, ehHospede, getConta, getOcupacao, getNotificacoes, getPresenca, guardarSessao,
   heartbeatPresenca, hojeMais, lerSessao, lerTemaEscuro, listarQuartos,
   logout, mapaQuartos, marcarNotificacoesLidas, meuCanalChat, salvarConfig, trocarPlano,
   type Notificacao, type Presenca, type Quarto, type QuartoMapa, type Reserva, type Sessao,
@@ -104,6 +104,8 @@ export default function App() {
   const [solido, setSolido] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
   const [quartos, setQuartos] = useState<Quarto[]>([]);
+  const [ocupacaoReal, setOcupacaoReal] = useState<number | null>(null);
+  useEffect(() => { getOcupacao().then((o) => setOcupacaoReal(o.taxaOcupacao)).catch(() => undefined); }, []);
   const [mapa, setMapa] = useState<QuartoMapa[]>([]);
   const [erroQuartos, setErroQuartos] = useState(false);
 
@@ -1022,7 +1024,7 @@ export default function App() {
           <h2>{t(lang, 'gestTituloA')} <em>{t(lang, 'gestTituloB')}</em></h2>
           <p className="secao-sub" style={{ marginLeft: 'auto', marginRight: 'auto' }}>{t(lang, 'gestSub')}</p>
           <div className="stats">
-            <div className="stat"><b>80%</b><span>{t(lang, 'statOcup')}</span></div>
+            <div className="stat"><b>{ocupacaoReal === null ? '–' : `${ocupacaoReal}%`}</b><span>{t(lang, 'statOcup')}</span></div>
             <div className="stat"><b>R$ 500</b><span>{t(lang, 'statDiaria')}</span></div>
             <div className="stat"><b>R$ 400</b><span>{t(lang, 'statRevpar')}</span></div>
             <div className="stat"><b>50</b><span>{t(lang, 'statEquipe')}</span></div>
@@ -1088,11 +1090,11 @@ export default function App() {
             <a href="#inicio">{t(lang, 'inicio')}</a>
             <a href="#quartos">{t(lang, 'quartos')}</a>
             <a href="#experiencias">{t(lang, 'experiencias')}</a>
+            <a href="#galeria" onClick={(e) => { e.preventDefault(); setGaleriaAberta(true); }}>{t(lang, 'galeria')}</a>
+            <a href="#planos" onClick={(e) => { e.preventDefault(); setPlanosAberto(true); }}>{t(lang, 'planos')}</a>
             <a href="#mapa">{t(lang, 'mapa')}</a>
             <a href="#vantagens">{t(lang, 'sobre')}</a>
             <a href="#contato">{t(lang, 'contato')}</a>
-            <a href="#galeria" onClick={(e) => { e.preventDefault(); setGaleriaAberta(true); }}>{t(lang, 'galeria')}</a>
-            <a href="#planos" onClick={(e) => { e.preventDefault(); setPlanosAberto(true); }}>{t(lang, 'planos')}</a>
           </nav>
           <div className="social">
             <a href="#contato" aria-label="Instagram"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" ry="5" /><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" /><line x1="17.5" y1="6.5" x2="17.51" y2="6.5" /></svg></a>
