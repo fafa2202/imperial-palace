@@ -21,7 +21,14 @@ const Tour360 = lazy(() => import('./Tour360').then((m) => ({ default: m.Tour360
 import { DEPOIMENTOS, EXPERIENCIAS, FOTO_TIPO, GALERIA, GALERIA_VIDEOS, IMG, PLANOS, VIDEO, type GaleriaCat } from './conteudoHotel';
 import { LANGS, t, type Lang } from './i18n';
 
-const ORDEM_TIPOS = ['Standard', 'Deluxe', 'Suíte Executiva', 'Família', 'Suíte Master', 'Quarto Deluxe', 'Suíte Vista Piscina', 'Suíte Imperial', 'Suíte Família'];
+// Vitrine pública: só os 4 cards originais (ordem/nomes do Fabiano).
+// A categoria Standard continua no inventário/gestão, fora da vitrine.
+const VITRINE = [
+  { tipo: 'Deluxe', nome: 'Quarto Deluxe', capacidade: 2, metragemM2: 32, descricao: 'Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.' },
+  { tipo: 'Suíte Executiva', nome: 'Suíte Vista Piscina', capacidade: 3, metragemM2: 45, descricao: 'Varanda de frente para a piscina, sol da tarde e vista para o jardim.' },
+  { tipo: 'Suíte Master', nome: 'Suíte Imperial', capacidade: 4, metragemM2: 68, descricao: 'Sala de estar, piscina privativa e o pôr do sol mais disputado do hotel.' },
+  { tipo: 'Família', nome: 'Suíte Família', capacidade: 5, metragemM2: 56, descricao: 'Dois ambientes, varanda ampla e espaço de sobra para toda a família.' },
+];
 const CAMA_TIPO: Record<string, string> = {
   Standard: '1 cama Queen',
   Deluxe: '1 cama King',
@@ -326,11 +333,10 @@ export default function App() {
     return () => io.disconnect();
   }, [quartos, mapa, depoIdx, galeriaAberta, galeriaFiltro]);
 
-  const tipos = useMemo(() => {
-    const vistos = new Map<string, Quarto>();
-    for (const q of quartos) if (!vistos.has(q.tipo)) vistos.set(q.tipo, q);
-    return [...vistos.values()].sort((a, b) => ORDEM_TIPOS.indexOf(a.tipo) - ORDEM_TIPOS.indexOf(b.tipo));
-  }, [quartos]);
+  const tipos = useMemo(() => VITRINE.flatMap((v) => {
+    const q = quartos.find((x) => x.tipo === v.tipo);
+    return q ? [{ ...q, nome: v.nome, capacidade: v.capacidade, metragemM2: v.metragemM2, descricao: v.descricao }] : [];
+  }), [quartos]);
 
   // Andares derivados dos quartos reais (o inventário muda — nada de
   // fixar 3/4/5): as abas acompanham os andares que existem no mapa.
