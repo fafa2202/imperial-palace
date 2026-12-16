@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  BRL, buscarReserva, cancelarReserva, checkinOnline, checkoutDigital, comprovanteQrTexto,
+  BRL, CHAVE_MASCARADA, buscarReserva, cancelarReserva, chavePodeExibir, checkinOnline, checkoutDigital, comprovanteQrTexto,
   consultarStatusPagamento, cpfValido, criarReserva, gerarPix, getClube, getExtrato, getInfo, hojeMais, listarCartoes, luhnValido,
   pagarCartao, precoNoites, quitarSaldo, simularPixPago, validarCupom,
   type CartaoSalvo, type Extrato, type PrecoNoite, type QuartoMapa, type Reserva, type Sessao, type ValidacaoCupom,
@@ -60,6 +60,8 @@ export function BookingModal({
   const [cupomMsg, setCupomMsg] = useState('');
   const [cupomCarregando, setCupomCarregando] = useState(false);
   const [erro, setErro] = useState('');
+  const [erroPreco, setErroPreco] = useState('');
+  const [precoTentativa, setPrecoTentativa] = useState(0);
   const [carregando, setCarregando] = useState(false);
   const [reserva, setReserva] = useState<Reserva | null>(reservaPronta ?? null);
   const [etapa, setEtapa] = useState<'mapa' | 'pagamento' | 'sucesso'>(reservaPronta ? 'pagamento' : 'mapa');
@@ -80,7 +82,7 @@ export function BookingModal({
     : quarto ? quarto.diaria * noites : 0;
   const taxaPlano = sessao?.plano === 'PLUS' ? 0.2 : sessao?.plano === 'PREMIUM' ? 0.3 : sessao?.plano ? 0.1 : 0;
   const descontoPlanoPrev = Math.round(totalDiarias * taxaPlano * 100) / 100;
-  const descontoPontosPrev = Math.floor(pontosUsar / 1000) * 50;
+  const descontoPontosPrev = Math.min(Math.floor(Math.min(pontosUsar, pontosDisp) / 1000) * 50, Math.max(0, totalDiarias - descontoPlanoPrev));
   const descontoCupomPrev = cupomValidado?.desconto ?? 0;
   const subtotalPrev = Math.max(0, totalDiarias - descontoPlanoPrev - descontoPontosPrev - descontoCupomPrev);
   const taxa = Math.round(subtotalPrev * 0.1 * 100) / 100;
@@ -91,13 +93,33 @@ export function BookingModal({
 
   useEffect(() => {
     setNoitesPreco(null);
+    setErroPreco('');
     if (!quartoSel || !ci || !co || co <= ci) return;
     let vivo = true;
     precoNoites(quartoSel, ci, co)
       .then((ns) => { if (vivo) setNoitesPreco(ns); })
-      .catch(() => { if (vivo) setNoitesPreco(null); });
+      .catch((e) => { if (vivo) setErroPreco(e instanceof Error ? e.message : 'Não consegui confirmar o preço das noites.'); });
     return () => { vivo = false; };
-  }, [quartoSel, ci, co]);
+  }, [quartoSel, ci, co, precoTentativa]);
+
+  // Cupom validado vale para quarto/datas/plano da validação: trocou
+  // qualquer um, o desconto sai e precisa aplicar de novo.
+  const cupomContexto = useRef('');
+  useEffect(() => {
+    const contexto = `${quartoSel}|${ci}|${co}|${sessao?.plano ?? ''}`;
+    if (cupomContexto.current && cupomContexto.current !== contexto) {
+      setCupomValidado((atual) => {
+        if (atual) setCupomMsg('Quarto, datas ou plano mudaram — aplique o cupom de novo para confirmar o desconto.');
+        return null;
+      });
+    }
+    cupomContexto.current = contexto;
+  }, [quartoSel, ci, co, sessao?.plano]);
+
+  // Pontos nunca passam do saldo (nem ficam negativos).
+  useEffect(() => {
+    setPontosUsar((v) => Math.min(Math.max(0, v), Math.floor(pontosDisp / 1000) * 1000));
+  }, [pontosDisp]);
 
   async function aplicarCupom() {
     const codigo = cupom.trim();
@@ -126,13 +148,22 @@ export function BookingModal({
     else onFechar();
   }
 
+  const quartoIndisponivel = !!quarto && (quarto.ocupado || quarto.emLimpeza || quarto.emManutencao
+    || (!!quarto.reservaChega && !!quarto.reservaAte && ci < quarto.reservaAte && co > quarto.reservaChega));
+  const precoConfirmado = !!noitesPreco && noitesPreco.length === noites;
+
   async function travar() {
+    if (carregando) return;
     setErro('');
     // Reserva exige login (o servidor também bloqueia com 401): sem
     // sessão, abre a tela de login em vez de travar o quarto.
     if (!sessao) { setErro(t(lang, 'loginParaReservar')); onAbrirLogin?.(); return; }
     if (!nome.trim()) { setErro('Informe o seu nome.'); return; }
-    if (co <= ci) { setErro('O check-out precisa ser depois do check-in.'); return; }
+    if (!ci || ci < hojeMais(0)) { setErro('O check-in não pode ser no passado.'); return; }
+    if (!co || co <= ci) { setErro('O check-out precisa ser depois do check-in.'); return; }
+    if (pontosUsar > pontosDisp) { setErro(`Você tem ${pontosDisp.toLocaleString('pt-BR')} pontos — ajuste a quantidade.`); return; }
+    if (quartoIndisponivel) { setErro('Este quarto não está livre nessas datas. Escolha outro quarto ou outras datas no mapa.'); return; }
+    if (!precoConfirmado) { setErro('Ainda estou confirmando o preço das noites com o servidor — aguarde ou toque em tentar de novo.'); return; }
     setCarregando(true);
     try {
       const r = await criarReserva(
@@ -164,7 +195,8 @@ export function BookingModal({
         onFechar={onFechar} notify={notify} onAbrirLogin={onAbrirLogin}
         onPago={(r) => { setReserva(r); setEtapa('sucesso'); onReservaPaga(r); }}
         onCancelar={async () => {
-          try { await cancelarReserva(reserva.id); } catch { /* já expirou/cancelada */ }
+          if (!window.confirm(`Cancelar a reserva ${reserva.id} do quarto ${reserva.quartoNumero}? O quarto volta a ficar livre.`)) return;
+          try { await cancelarReserva(reserva.id); notify('Reserva cancelada.'); } catch (e) { notify(e instanceof Error ? e.message : 'Não consegui cancelar — ela pode já ter expirado.'); }
           onFechar();
         }}
       />
@@ -181,7 +213,7 @@ export function BookingModal({
         {reserva.chaveDigital ? (
           <div className="chave" style={{ marginTop: '1rem' }}>
             <p>CHAVE DIGITAL — liberada às 11h no dia da chegada</p>
-            <b>{reserva.chaveDigital}</b>
+            <b>{chavePodeExibir(reserva) ? reserva.chaveDigital : CHAVE_MASCARADA}</b>
             <p>Apresente este código na porta do quarto {reserva.quartoNumero}.</p>
           </div>
         ) : null}
@@ -230,13 +262,13 @@ export function BookingModal({
         <Campo label={t(lang, 'checkin')}>
           <span className="data-br">
             <span>{dataBR(ci) || 'dd/mm/aaaa'}</span>
-            <input type="date" lang="pt-BR" value={ci} onChange={(e) => setCi(e.target.value)} />
+            <input type="date" lang="pt-BR" value={ci} min={hojeMais(0)} onChange={(e) => setCi(e.target.value)} />
           </span>
         </Campo>
         <Campo label={t(lang, 'checkout')}>
           <span className="data-br">
             <span>{dataBR(co) || 'dd/mm/aaaa'}</span>
-            <input type="date" lang="pt-BR" value={co} onChange={(e) => setCo(e.target.value)} />
+            <input type="date" lang="pt-BR" value={co} min={hojeMais(1)} onChange={(e) => setCo(e.target.value)} />
           </span>
         </Campo>
       </div>
@@ -245,7 +277,7 @@ export function BookingModal({
           <input
             type="number" min={0} max={Math.floor(pontosDisp / 1000) * 1000} step={1000}
             value={pontosUsar}
-            onChange={(e) => setPontosUsar(Math.max(0, +e.target.value || 0))}
+            onChange={(e) => setPontosUsar(Math.min(Math.floor(pontosDisp / 1000) * 1000, Math.max(0, Math.floor((+e.target.value || 0) / 1000) * 1000)))}
           />
         </Campo>
       ) : null}
@@ -313,11 +345,17 @@ export function BookingModal({
         {cupomValidado && <p className="msg ok" style={{ margin: '.4rem 0 0' }}>{t(lang, 'cupomAplicado')} — {cupomValidado.codigo} (− {BRL(cupomValidado.desconto)})</p>}
         {cupomMsg && <p className="msg erro" style={{ margin: '.4rem 0 0' }}>{cupomMsg}</p>}
       </Campo>
+      {erroPreco && (
+        <p className="msg erro" role="alert">
+          {erroPreco}{' '}
+          <button type="button" className="link-btn" onClick={() => setPrecoTentativa((v) => v + 1)}>{t(lang, 'tentarDeNovo')}</button>
+        </p>
+      )}
       <p className="muted">
         Ao reservar, o quarto fica travado por <strong>15 minutos</strong> para você pagar —
         ninguém mais consegue reservá-lo nesse tempo.
       </p>
-      <button className="btn btn-gold btn-block" onClick={travar} disabled={carregando}>
+      <button className="btn btn-gold btn-block" onClick={travar} disabled={carregando || quartoIndisponivel || !precoConfirmado}>
         Travar este quarto por 15 min →
       </button>
       {erro && <p className="msg erro">{erro}</p>}
@@ -487,7 +525,7 @@ export function ComprovanteQr({ lang, reserva }: { lang: Lang; reserva: Reserva 
           {reserva.pagoCom && <p>{reserva.pagoCom}</p>}
           {reserva.chaveDigital && (
             <p>
-              {t(lang, 'chaveDigital')}: <strong>{reserva.chaveDigital}</strong>
+              {t(lang, 'chaveDigital')}: <strong>{chavePodeExibir(reserva) ? reserva.chaveDigital : CHAVE_MASCARADA}</strong>
             </p>
           )}
           <p className="muted" style={{ marginTop: '.4rem' }}>{t(lang, 'comprovanteQrDica')}</p>
@@ -531,7 +569,12 @@ export function PagamentoModal({
   const [salvar, setSalvar] = useState(false);
   const [cartoes, setCartoes] = useState<CartaoSalvo[]>([]);
   const [cartaoSalvoId, setCartaoSalvoId] = useState<number | null>(null);
-  const [pix, setPix] = useState<Reserva | null>(null);
+  // Reaproveita um PIX já gerado e ainda válido (trocar de aba/modal não gera outro).
+  const [pix, setPix] = useState<Reserva | null>(() => {
+    const codigo = modoDiferenca ? reserva.pixDiferencaCopiaCola : reserva.pixCopiaCola;
+    const expira = modoDiferenca ? reserva.pixDiferencaExpiraEm : reserva.pixExpiraEm;
+    return codigo && (!expira || new Date(expira).getTime() > Date.now()) ? reserva : null;
+  });
   const [qr, setQr] = useState('');
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
@@ -545,19 +588,23 @@ export function PagamentoModal({
     if (sessao) listarCartoes().then(setCartoes).catch(() => undefined);
   }, [sessao]);
 
-  useEffect(() => {
+  const [infoErro, setInfoErro] = useState('');
+  const carregarInfo = () => {
+    setInfoErro('');
     getInfo()
       .then((i) => {
-        setInfo({ pagamento: i.pagamento, demonstracao: i.demonstracao });
+        setInfo({ pagamento: i.pagamento, demonstracao: i.demonstracao === true });
         // Asaas não aceita cartão salvo (sem token): volta para cartão digitado.
         if (i.pagamento === 'ASAAS') setCartaoSalvoId(null);
       })
-      .catch(() => undefined);
-  }, []);
+      .catch((e) => setInfoErro(e instanceof Error ? e.message : 'Não consegui confirmar o modo de pagamento.'));
+  };
+  useEffect(carregarInfo, []);
 
-  // Até o /api/info responder, comporta-se como demonstração (o fluxo atual).
-  const demonstracao = info?.demonstracao ?? true;
-  const pagamento = info?.pagamento ?? 'DEMO';
+  // Sem confirmação da API, NUNCA assume demonstração: nada de botão de
+  // teste nem "Simular PIX" até o servidor dizer que é demo.
+  const demonstracao = info?.demonstracao === true;
+  const pagamento = info?.pagamento ?? '';
 
   // QR do PIX: no modo diferença, o código é o do PIX da diferença.
   const codigoPix = modoDiferenca ? (pix?.pixDiferencaCopiaCola ?? '') : (pix?.pixCopiaCola ?? '');
@@ -605,8 +652,11 @@ export function PagamentoModal({
         }
       }
       if (st.status === 'CANCELADA' || st.status === 'CONCLUIDA') return true;
+      if (manual) setErro('Ainda não vi a confirmação do PIX. Se você já pagou, aguarde alguns segundos e toque em «Já paguei» de novo.');
       return false;
-    } catch {
+    } catch (e) {
+      // Erro de polling não some: avisa e deixa tentar de novo.
+      setErro(`Não consegui confirmar o PIX agora: ${e instanceof Error ? e.message : 'falha de conexão.'} Toque em «Já paguei» para verificar de novo.`);
       return false;
     } finally {
       if (manual) setVerificando(false);
@@ -619,8 +669,11 @@ export function PagamentoModal({
   useEffect(() => {
     if (!pix || aba !== 'pix' || demonstracao) return;
     const id = window.setInterval(async () => {
+      if (document.hidden) return; // aba oculta: não gasta chamada
       if (expiraPix && new Date(expiraPix).getTime() < Date.now()) {
         window.clearInterval(id);
+        setErro('Este PIX expirou. Gere um novo para pagar.');
+        setPix(null);
         return;
       }
       if (await verificarPagamentoPix(false)) window.clearInterval(id);
@@ -630,6 +683,7 @@ export function PagamentoModal({
   }, [pix, aba, demonstracao, expiraPix]);
 
   async function pagarComCartao() {
+    if (carregando) return;
     setErro('');
     const novosErros: typeof erros = {};
     const bandeira = detectarBandeira(num);
@@ -695,6 +749,8 @@ export function PagamentoModal({
   }
 
   async function criarPix() {
+    if (carregando) return;
+    if (pix && (!expiraPix || new Date(expiraPix).getTime() > Date.now())) return; // reaproveita o PIX válido
     setErro('');
     setCarregando(true);
     try {
@@ -721,7 +777,10 @@ export function PagamentoModal({
     }
   }
 
+  const [simulando, setSimulando] = useState(false);
   async function simularPago() {
+    if (simulando || !demonstracao) return;
+    setSimulando(true);
     setErro('');
     try {
       const r = await simularPixPago(reserva.id);
@@ -731,6 +790,8 @@ export function PagamentoModal({
       const e = err as Error & { status?: number };
       if (e.status === 401) { onAbrirLogin?.(); return; }
       setErro(err instanceof Error ? err.message : 'Não consegui confirmar o PIX.');
+    } finally {
+      setSimulando(false);
     }
   }
 
@@ -757,6 +818,12 @@ export function PagamentoModal({
         </p>
       )}
       {demonstracao && <p className="muted" style={{ marginTop: '.3rem' }}>{t(lang, 'pagamentoDemo')}</p>}
+      {infoErro && (
+        <p className="msg erro" role="alert">
+          {infoErro} Por segurança, trato como pagamento real até confirmar.{' '}
+          <button type="button" className="link-btn" onClick={carregarInfo}>{t(lang, 'tentarDeNovo')}</button>
+        </p>
+      )}
 
       <div className="pag-tabs">
         <button className={`pag-tab${aba === 'resumo' ? ' ativo' : ''}`} onClick={() => setAba('resumo')}>
@@ -965,7 +1032,7 @@ export function PagamentoModal({
                       {copiado ? t(lang, 'copiado') : `${t(lang, 'copiar')} código`}
                     </button>
                     {demonstracao ? (
-                      <button className="btn btn-gold" onClick={simularPago}>
+                      <button className="btn btn-gold" onClick={simularPago} disabled={simulando}>
                         {t(lang, 'simularPix')}
                       </button>
                     ) : (
@@ -992,7 +1059,7 @@ export function PagamentoModal({
         {modoDiferenca || modoSaldo ? (
           <a href="#" onClick={(e) => { e.preventDefault(); onFechar(); }}>{t(lang, 'fechar')}</a>
         ) : (
-          <a href="#" onClick={(e) => { e.preventDefault(); onCancelar(); }}>Cancelar reserva</a>
+          <a href="#" onClick={(e) => { e.preventDefault(); if (!carregando && !simulando) onCancelar(); }}>Cancelar reserva</a>
         )}
       </p>
     </Modal>
@@ -1036,7 +1103,10 @@ export function CheckinModal({
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
+    if (carregando) return;
     setErro('');
+    if (nasc && nasc > hojeMais(0)) { setErro('A data de nascimento não pode ser no futuro.'); return; }
+    if (tel.trim() && tel.replace(/\D/g, '').length < 10) { setErro('Telefone incompleto — informe DDD + número.'); return; }
     if (tipoDoc === 'CPF' && !cpfValido(doc)) {
       setErro('CPF inválido — confira os dígitos.');
       return;
@@ -1205,17 +1275,25 @@ export function CheckoutModal({
   const [verificando, setVerificando] = useState(false);
   const [copiado, setCopiado] = useState(false);
 
-  const demonstracao = info?.demonstracao ?? true;
+  // Sem confirmação da API, nunca assume demonstração.
+  const demonstracao = info?.demonstracao === true;
+  const [erroExtrato, setErroExtrato] = useState('');
+  const [extratoTentativa, setExtratoTentativa] = useState(0);
 
   useEffect(() => {
     getInfo()
-      .then((i) => setInfo({ pagamento: i.pagamento, demonstracao: i.demonstracao }))
-      .catch(() => undefined);
+      .then((i) => setInfo({ pagamento: i.pagamento, demonstracao: i.demonstracao === true }))
+      .catch(() => setInfo(null));
   }, []);
 
   useEffect(() => {
-    getExtrato(reserva.id).then(setExtrato).catch(() => setErro('Não consegui carregar o extrato.'));
-  }, [reserva.id]);
+    let vivo = true;
+    setErroExtrato('');
+    getExtrato(reserva.id)
+      .then((ex) => { if (vivo) setExtrato(ex); })
+      .catch((e) => { if (vivo) setErroExtrato(e instanceof Error ? e.message : 'Não consegui carregar o extrato.'); });
+    return () => { vivo = false; };
+  }, [reserva.id, extratoTentativa]);
 
   // QR do PIX pendente: prefere a imagem oficial do Asaas; senão,
   // renderiza no cliente a partir do copia-e-cola, como no pagamento.
@@ -1275,7 +1353,8 @@ export function CheckoutModal({
       }
       if (st.status === 'CANCELADA' || st.status === 'CONCLUIDA') return true;
       return false;
-    } catch {
+    } catch (e) {
+      setErro(`Não consegui confirmar o PIX agora: ${e instanceof Error ? e.message : 'falha de conexão.'} Toque em «Já paguei» para verificar de novo.`);
       return false;
     } finally {
       if (manual) setVerificando(false);
@@ -1286,8 +1365,10 @@ export function CheckoutModal({
   useEffect(() => {
     if (!pixPendente) return;
     const id = window.setInterval(async () => {
+      if (document.hidden) return;
       if (pixPendente.pixExpiraEm && new Date(pixPendente.pixExpiraEm).getTime() < Date.now()) {
         window.clearInterval(id);
+        setErro('Este PIX expirou. Volte e gere um novo para concluir o check-out.');
         return;
       }
       if (await verificarPixCheckout(false)) window.clearInterval(id);
@@ -1298,6 +1379,7 @@ export function CheckoutModal({
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
+    if (carregando) return;
     setErro('');
     if (meio === 'CARTAO' && (extrato?.saldoRestante ?? 0) > 0) {
       if (!luhnValido(num.replace(/\D/g, ''))) {
@@ -1367,7 +1449,14 @@ export function CheckoutModal({
   return (
     <Modal onFechar={onFechar} titulo={t(lang, 'checkoutDigital')} grande>
       {!extrato ? (
-        <p className="muted">{t(lang, 'carregando')}</p>
+        erroExtrato ? (
+          <div role="alert">
+            <p className="msg erro">Não consegui carregar o extrato: {erroExtrato}</p>
+            <button type="button" className="btn btn-gold" onClick={() => setExtratoTentativa((v) => v + 1)}>{t(lang, 'tentarDeNovo')}</button>
+          </div>
+        ) : (
+          <p className="muted" role="status">{t(lang, 'carregando')}</p>
+        )
       ) : pixPendente ? (
         <div>
           <p>
@@ -1417,9 +1506,9 @@ export function CheckoutModal({
               <tr><td><strong>{t(lang, 'saldoRestante')}</strong></td><td><strong>{BRL(extrato.saldoRestante)}</strong></td></tr>
             </tbody>
           </table>
-          {extrato.consumos.length > 0 && (
+          {(extrato.consumos ?? []).length > 0 && (
             <div style={{ marginTop: '.8rem' }}>
-              {extrato.consumos.map((c, i) => (
+              {(extrato.consumos ?? []).map((c, i) => (
                 <div className="extrato-linha" key={i}>
                   <div className="desc">
                     {c.descricao}
@@ -1477,7 +1566,7 @@ export function CheckoutModal({
             )}
             <label style={{ display: 'flex', gap: '.5rem', alignItems: 'center', margin: '.5rem 0' }}>
               <input type="checkbox" checked={late} onChange={(e) => setLate(e.target.checked)} />
-              {t(lang, 'lateCheckout')} (saída após o horário)
+              {t(lang, 'lateCheckout')} (saída após o horário — 50% da diária)
             </label>
             <Campo label={`${t(lang, 'avaliacao')} (1 a 5 estrelas)`}>
               <span className="estrelas">

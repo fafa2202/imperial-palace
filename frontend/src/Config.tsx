@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
-  CONFIG_PADRAO, aplicarAcessibilidade, atualizarPerfil, enviarFoto, excluirConta, exportarDados, getConta,
-  salvarConfig, trocarEmail, trocarSenha,
+  CONFIG_PADRAO, aplicarAcessibilidade, atualizarPerfil, cpfValido, enviarFoto, erroFotoArquivo, excluirConta, exportarDados, getConta,
+  salvarConfig, telefoneValido, trocarEmail, trocarSenha,
   type ConfigConta, type Conta, type Sessao,
 } from './api';
 import { Campo, Modal } from './components';
@@ -111,9 +111,13 @@ export function Configuracoes({
   const [conta, setConta] = useState<Conta | null>(null);
   const [erro, setErro] = useState('');
 
+  const [tentativa, setTentativa] = useState(0);
   useEffect(() => {
-    getConta().then(setConta).catch((e) => setErro(e instanceof Error ? e.message : ''));
-  }, []);
+    let vivo = true;
+    setErro('');
+    getConta().then((c) => { if (vivo) setConta(c); }).catch((e) => { if (vivo) setErro(e instanceof Error ? e.message : 'Não consegui carregar sua conta.'); });
+    return () => { vivo = false; };
+  }, [tentativa]);
 
   const subs: { id: SubAba; label: string }[] = [
     { id: 'perfil', label: t(lang, 'configPerfil') },
@@ -123,7 +127,12 @@ export function Configuracoes({
     ...(hospede ? [{ id: 'cartoes' as SubAba, label: t(lang, 'configCartoes') }] : []),
   ];
 
-  if (!conta) return <p className="muted">{erro || t(lang, 'carregando')}</p>;
+  if (!conta) return erro ? (
+    <div role="alert">
+      <p className="msg erro">{erro}</p>
+      <button type="button" className="btn btn-gold" onClick={() => setTentativa((v) => v + 1)}>{t(lang, 'tentarDeNovo')}</button>
+    </div>
+  ) : <p className="muted" role="status">{t(lang, 'carregando')}</p>;
 
   return (
     <div>
@@ -181,13 +190,19 @@ function PerfilSecao({
   const [msg, setMsg] = useState('');
   const [erro, setErro] = useState('');
 
+  const [salvando, setSalvando] = useState(false);
   async function salvar() {
+    if (salvando) return;
     setMsg(''); setErro('');
+    if (nome.trim().length < 2) { setErro('Informe o seu nome.'); return; }
+    if (telefone.trim() && !telefoneValido(telefone)) { setErro('Telefone inválido — informe DDD + número (ex.: (11) 99999-9999).'); return; }
+    if (documento.trim() && tipoDoc === 'CPF' && !cpfValido(documento)) { setErro('CPF inválido — confira os dígitos.'); return; }
     const nascIso = dataBrParaIso(nasc);
     if (nascIso === '') {
       setErro('Data de nascimento inválida — use dd/mm/aaaa (ex.: 15/03/1990).');
       return;
     }
+    setSalvando(true);
     try {
       const c = await atualizarPerfil({
         nome: nome.trim(), telefone: telefone.trim(),
@@ -199,7 +214,7 @@ function PerfilSecao({
       notify(t(lang, 'configPerfilSalvo'));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui salvar o perfil.');
-    }
+    } finally { setSalvando(false); }
   }
 
   async function escolherFoto(e: React.ChangeEvent<HTMLInputElement>) {
@@ -207,10 +222,8 @@ function PerfilSecao({
     e.target.value = '';
     if (!arquivo) return;
     setMsg(''); setErro('');
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(arquivo.type) || arquivo.size > 5 * 1024 * 1024) {
-      setErro(t(lang, 'configFotoInvalida'));
-      return;
-    }
+    const erroFoto = erroFotoArquivo(arquivo);
+    if (erroFoto) { setErro(erroFoto); return; }
     try {
       setFotoPrevia(await redimensionarFoto(arquivo));
     } catch (err) {
@@ -251,7 +264,11 @@ function PerfilSecao({
   }
 
   async function trocar() {
+    if (salvando) return;
     setMsg(''); setErro('');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(novoEmail.trim())) { setErro('Informe um e-mail válido.'); return; }
+    if (!window.confirm(`Trocar o e-mail da conta para ${novoEmail.trim()}? Você passa a entrar com ele.`)) return;
+    setSalvando(true);
     try {
       const r = await trocarEmail(novoEmail.trim());
       onConta({ ...conta, usuario: r.email });
@@ -261,7 +278,7 @@ function PerfilSecao({
       notify(r.mensagem);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui trocar o e-mail.');
-    }
+    } finally { setSalvando(false); }
   }
 
   return (
@@ -336,7 +353,7 @@ function PerfilSecao({
       </Campo>
       <p className="muted" style={{ marginTop: '-.4rem', marginBottom: '.6rem' }}>{bio.length}/140</p>
       {hospede && <p className="muted" style={{ marginBottom: '.6rem' }}>{t(lang, 'configNascimentoNota')}</p>}
-      <button className="btn btn-gold" onClick={salvar}>{t(lang, 'salvar')}</button>
+      <button className="btn btn-gold" disabled={salvando} onClick={salvar}>{t(lang, 'salvar')}</button>
       <div style={{ marginTop: '1.2rem', borderTop: '1px solid var(--line)', paddingTop: '1rem' }}>
         <h3 style={{ fontSize: '1.2rem' }}>{t(lang, 'configTrocarEmail')}</h3>
         <p className="muted" style={{ margin: '.3rem 0 .6rem' }}>{t(lang, 'configEmailAviso')}</p>
@@ -346,7 +363,7 @@ function PerfilSecao({
             placeholder={conta.usuario}
           />
         </Campo>
-        <button className="btn btn-outline" disabled={!novoEmail.trim()} onClick={trocar}>
+        <button className="btn btn-outline" disabled={!novoEmail.trim() || salvando} onClick={trocar}>
           {t(lang, 'configTrocarEmail')}
         </button>
       </div>
@@ -366,8 +383,13 @@ function SegurancaSecao({ lang, sessao, hospede, notify }: {
   const [msg, setMsg] = useState('');
   const [erro, setErro] = useState('');
 
+  const [ocupado, setOcupado] = useState(false);
   async function trocar() {
+    if (ocupado) return;
     setMsg(''); setErro('');
+    if (nova.length < 6) { setErro('A nova senha precisa de no mínimo 6 caracteres.'); return; }
+    if (nova !== conf) { setErro('A confirmação não bate com a nova senha.'); return; }
+    setOcupado(true);
     try {
       await trocarSenha(atual, nova, conf);
       setAtual(''); setNova(''); setConf('');
@@ -375,7 +397,7 @@ function SegurancaSecao({ lang, sessao, hospede, notify }: {
       notify(t(lang, 'configSenhaTrocada'));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui trocar a senha.');
-    }
+    } finally { setOcupado(false); }
   }
 
   return (
@@ -397,7 +419,7 @@ function SegurancaSecao({ lang, sessao, hospede, notify }: {
           <input type="password" value={conf} onChange={(e) => setConf(e.target.value)} autoComplete="new-password" />
         </Campo>
       </div>
-      <button className="btn btn-gold" disabled={!atual || !nova || !conf} onClick={trocar}>
+      <button className="btn btn-gold" disabled={!atual || !nova || !conf || ocupado} onClick={trocar}>
         {t(lang, 'configTrocarSenha')}
       </button>
       {msg && <p className="msg ok">{msg}</p>}
@@ -414,13 +436,21 @@ function AcessibilidadeSecao({ lang, conta, onIdioma }: {
   const [erro, setErro] = useState('');
 
   async function mudar(nova: ConfigConta, idiomaNovo?: Lang) {
+    const anterior = config;
+    const idiomaAnterior = lang;
     setConfig(nova);
     aplicarAcessibilidade(nova);
     if (idiomaNovo) onIdioma(idiomaNovo);
+    setErro('');
     try {
-      await salvarConfig(nova);
+      const r = await salvarConfig(nova);
+      if (r.config) { setConfig({ ...CONFIG_PADRAO, ...r.config }); aplicarAcessibilidade(r.config); }
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Não consegui salvar.');
+      // Não salvou: volta tudo ao que estava (tela, tema e idioma).
+      setConfig(anterior);
+      aplicarAcessibilidade(anterior);
+      if (idiomaNovo) onIdioma(idiomaAnterior);
+      setErro(`${e instanceof Error ? e.message : 'Não consegui salvar.'} Nada foi alterado.`);
     }
   }
 
@@ -468,13 +498,19 @@ function PrivacidadeSecao({ lang, conta, onContaExcluida, notify }: {
   const [config, setConfig] = useState<ConfigConta>({ ...CONFIG_PADRAO, ...(conta.config ?? {}) });
   const [erro, setErro] = useState('');
   const [confirmando, setConfirmando] = useState(false);
+  const [senhaExcluir, setSenhaExcluir] = useState('');
+  const [excluindo, setExcluindo] = useState(false);
 
   async function mudar(nova: ConfigConta) {
+    const anterior = config;
     setConfig(nova);
+    setErro('');
     try {
-      await salvarConfig(nova);
+      const r = await salvarConfig(nova);
+      if (r.config) setConfig({ ...CONFIG_PADRAO, ...r.config });
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Não consegui salvar.');
+      setConfig(anterior);
+      setErro(`${e instanceof Error ? e.message : 'Não consegui salvar.'} Nada foi alterado.`);
     }
   }
 
@@ -499,15 +535,17 @@ function PrivacidadeSecao({ lang, conta, onContaExcluida, notify }: {
   }
 
   async function excluir() {
+    if (excluindo) return;
+    if (!senhaExcluir) { setErro('Digite sua senha para confirmar a exclusão da conta.'); return; }
+    setExcluindo(true);
     setErro('');
     try {
-      await excluirConta();
+      await excluirConta(senhaExcluir);
       notify(t(lang, 'configContaExcluida'));
       onContaExcluida();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui excluir a conta.');
-      setConfirmando(false);
-    }
+    } finally { setExcluindo(false); }
   }
 
   return (
@@ -545,8 +583,11 @@ function PrivacidadeSecao({ lang, conta, onContaExcluida, notify }: {
         ) : (
           <div>
             <p style={{ fontWeight: 600, marginBottom: '.6rem' }}>{t(lang, 'configExcluirConfirma2')}</p>
-            <button className="btn btn-perigo" onClick={excluir}>{t(lang, 'configExcluirConfirmar')}</button>{' '}
-            <button className="btn btn-outline" onClick={() => setConfirmando(false)}>{t(lang, 'cancelar')}</button>
+            <Campo label={t(lang, 'senha')}>
+              <input type="password" value={senhaExcluir} onChange={(e) => setSenhaExcluir(e.target.value)} autoComplete="current-password" placeholder="Sua senha atual" />
+            </Campo>
+            <button className="btn btn-perigo" disabled={excluindo || !senhaExcluir} onClick={excluir}>{t(lang, 'configExcluirConfirmar')}</button>{' '}
+            <button className="btn btn-outline" disabled={excluindo} onClick={() => { setConfirmando(false); setSenhaExcluir(''); }}>{t(lang, 'cancelar')}</button>
           </div>
         )}
       </div>

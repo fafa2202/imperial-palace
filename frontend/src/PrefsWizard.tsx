@@ -52,6 +52,7 @@ export function PrefsWizard({
   const [passo, setPasso] = useState(0);
   const [draft, setDraft] = useState<PrefsCompletas>(initial);
   const [salvando, setSalvando] = useState(false);
+  const [erroSalvar, setErroSalvar] = useState('');
   const ultimo = passo === PASSOS.length - 1;
 
   const toggleLista = (campo: ListaCampo, id: string) =>
@@ -87,17 +88,22 @@ export function PrefsWizard({
     });
 
   async function proximo() {
+    if (salvando) return;
     setSalvando(true);
+    setErroSalvar('');
     try {
       await onSalvarEtapa(prefsCompletasParaJson(draft));
+      if (ultimo) {
+        await onConcluir(prefsCompletasParaJson(draft));
+        return;
+      }
+      setPasso(passo + 1);
+    } catch (e) {
+      // Salvar falhou: fica na etapa, com o erro na tela e chance de repetir.
+      setErroSalvar(e instanceof Error ? e.message : 'Não consegui salvar suas preferências. Tente de novo.');
     } finally {
       setSalvando(false);
     }
-    if (ultimo) {
-      await onConcluir(prefsCompletasParaJson(draft));
-      return;
-    }
-    setPasso(passo + 1);
   }
 
   function pular() {
@@ -413,6 +419,7 @@ export function PrefsWizard({
           <p className="muted quiz-sub" style={{ marginBottom: '.6rem' }}>{t(lang, PASSOS[passo].sub)}</p>
           {conteudoEtapa()}
         </div>
+        {erroSalvar && <p className="msg erro" role="alert">{erroSalvar}</p>}
         <div className="quiz-acoes">
           <button className="quiz-next" disabled={salvando} onClick={proximo}>
             {ultimo ? t(lang, 'salvar') : t(lang, 'prefsProximo')}

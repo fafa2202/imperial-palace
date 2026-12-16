@@ -18,10 +18,12 @@ export function Tour360({
   const pano = PANOS[tipo] ?? PANOS['Suíte Vista Piscina'];
   const [pos, setPos] = useState(0); // background-position-x em px
   const [zoom, setZoom] = useState(1);
-  const [auto, setAuto] = useState(true);
+  const [auto, setAuto] = useState(() => !document.documentElement.classList.contains('reduzir-animacoes') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [falhou, setFalhou] = useState(false);
   const arrastando = useRef(false);
   const ultimoX = useRef(0);
+  const ponteiros = useRef(new Map<number, number>());
+  const distanciaPinca = useRef(0);
   const posRef = useRef(0);
   posRef.current = pos;
 
@@ -44,17 +46,38 @@ export function Tour360({
   function onPointerDown(e: React.PointerEvent) {
     arrastando.current = true;
     ultimoX.current = e.clientX;
+    ponteiros.current.set(e.pointerId, e.clientX);
     setAuto(false);
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   }
   function onPointerMove(e: React.PointerEvent) {
     if (!arrastando.current) return;
+    ponteiros.current.set(e.pointerId, e.clientX);
+    if (ponteiros.current.size === 2) {
+      const [a, b] = [...ponteiros.current.values()];
+      const distancia = Math.abs(a - b);
+      if (distanciaPinca.current > 0) {
+        const fator = distancia / distanciaPinca.current;
+        setZoom((z) => Math.min(2.5, Math.max(1, z * fator)));
+      }
+      distanciaPinca.current = distancia;
+      return;
+    }
     const dx = e.clientX - ultimoX.current;
     ultimoX.current = e.clientX;
     setPos((p) => p + dx);
   }
-  function onPointerUp() {
-    arrastando.current = false;
+  function onPointerUp(e?: React.PointerEvent) {
+    if (e) ponteiros.current.delete(e.pointerId);
+    if (ponteiros.current.size < 2) distanciaPinca.current = 0;
+    if (ponteiros.current.size === 0) arrastando.current = false;
+  }
+  function onTeclado(e: React.KeyboardEvent) {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); setAuto(false); setPos((p) => p + 60); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); setAuto(false); setPos((p) => p - 60); }
+    else if (e.key === '+' || e.key === '=') { e.preventDefault(); setZoom((z) => Math.min(2.5, z + 0.15)); }
+    else if (e.key === '-') { e.preventDefault(); setZoom((z) => Math.max(1, z - 0.15)); }
+    else if (e.key === '0') { e.preventDefault(); setZoom(1); setPos(0); }
   }
 
   return (
@@ -65,11 +88,15 @@ export function Tour360({
         <p className="muted" style={{ marginBottom: '1rem' }}>{t(lang, 'tourSub')}</p>
         <div
           className="tour-stage"
+          tabIndex={0}
+          role="application"
+          aria-label={`${t(lang, 'tourTitulo')} — ${tipo}. Use as setas para girar, + e − para aproximar.`}
+          onKeyDown={onTeclado}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerLeave={onPointerUp}
-          onWheel={(e) => setZoom((z) => Math.min(2.5, Math.max(1, z + (e.deltaY < 0 ? 0.15 : -0.15))))}
+          onWheel={(e) => { if (e.ctrlKey) setZoom((z) => Math.min(2.5, Math.max(1, z + (e.deltaY < 0 ? 0.15 : -0.15)))); }}
           style={{
             backgroundImage: `url(${src})`,
             backgroundPositionX: `${pos}px`,

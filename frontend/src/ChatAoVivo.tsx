@@ -7,7 +7,7 @@
 // Novas mensagens aparecem por polling curto (3–4s), como o pagamento.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  abrirConversaChat, abrirConversaEquipe, enviarMensagemChat, enviarMensagemEquipe,
+  abrirConversaChat, abrirConversaEquipe, enviarMensagemChat, enviarMensagemEquipe, erroFotoArquivo,
   getNotificacoes, listarConversasChat, listarConversasEquipe, listarStories,
   marcarChatLido, marcarChatLidoEquipe, marcarNotificacoesLidas, postarStory,
   removerMensagemChat, removerStory,
@@ -81,6 +81,13 @@ const BUSCA_SEM_RESULTADO: Record<Lang, string> = {
   fr: 'Aucune conversation trouvée.',
   de: 'Keine Gespräche gefunden.',
 };
+
+/** Rola ao fim só se a pessoa já estava perto do fim (ou na 1ª abertura). */
+function rolarSePertoDoFim(el: HTMLDivElement | null, forcar: boolean) {
+  if (!el) return;
+  const perto = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+  if (forcar || perto) el.scrollTop = el.scrollHeight;
+}
 
 function chaveCanal(canal: CanalChat): string {
   return canal === 'RECEPCAO' ? 'chatRecepcao'
@@ -166,6 +173,10 @@ export function ChatAoVivo({
   const storiesRef = useRef<HTMLDivElement | null>(null);
   const [storiesTemMais, setStoriesTemMais] = useState(false);
   const primeiroNome = sessao.nome.split(' ')[0];
+  const [erroLista, setErroLista] = useState('');
+  const [carregandoLista, setCarregandoLista] = useState(true);
+  const [erroConversa, setErroConversa] = useState('');
+  const primeiraLeituraRef = useRef(true);
 
   // Fileira de stories: só mostra o desvanecimento da direita (indicação
   // de que rola) quando há story escondido fora da tela.
@@ -181,7 +192,10 @@ export function ChatAoVivo({
   }, [atualizarStoriesTemMais, stories.length, canalAberto]);
 
   const carregarLista = useCallback(() => {
-    listarConversasChat().then(setConversas).catch(() => undefined);
+    listarConversasChat()
+      .then((cs) => { setConversas(cs); setErroLista(''); })
+      .catch((e) => setErroLista(e instanceof Error ? e.message : 'Não consegui carregar as conversas.'))
+      .finally(() => setCarregandoLista(false));
   }, []);
   const carregarStories = useCallback(() => {
     listarStories().then(setStories).catch(() => undefined);
@@ -189,11 +203,11 @@ export function ChatAoVivo({
 
   useEffect(() => { carregarLista(); carregarStories(); }, [carregarLista, carregarStories]);
   useEffect(() => {
-    const id = window.setInterval(carregarLista, 4000);
+    const id = window.setInterval(() => { if (!document.hidden) carregarLista(); }, 4000);
     return () => window.clearInterval(id);
   }, [carregarLista]);
   useEffect(() => {
-    const id = window.setInterval(carregarStories, 30000);
+    const id = window.setInterval(() => { if (!document.hidden) carregarStories(); }, 30000);
     return () => window.clearInterval(id);
   }, [carregarStories]);
 
@@ -201,12 +215,15 @@ export function ChatAoVivo({
   useEffect(() => {
     if (!canalAberto) return;
     let parado = false;
+    primeiraLeituraRef.current = true;
     const ler = () => {
+      if (document.hidden) return;
       abrirConversaChat(canalAberto).then((d) => {
         if (parado) return;
-        setMensagens(d.mensagens);
+        setErroConversa('');
+        setMensagens(d.mensagens ?? []);
         if (d.conversaId) marcarChatLido(d.conversaId).catch(() => undefined);
-      }).catch(() => undefined);
+      }).catch((e) => { if (!parado) setErroConversa(e instanceof Error ? e.message : 'Não consegui carregar a conversa.'); });
     };
     ler();
     const id = window.setInterval(ler, 3000);
@@ -221,10 +238,11 @@ export function ChatAoVivo({
     return () => window.removeEventListener('keydown', f);
   }, [storyAberto]);
 
-  // Rola até a última mensagem quando chega uma nova.
+  // Rola até a última mensagem só se já estava perto do fim
+  // (ler histórico não é interrompido por mensagem nova).
   useEffect(() => {
-    const el = msgsRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    rolarSePertoDoFim(msgsRef.current, primeiraLeituraRef.current);
+    if (mensagens.length > 0) primeiraLeituraRef.current = false;
   }, [mensagens.length]);
 
   const totalNaoLidas = conversas.reduce((s, c) => s + c.naoLidas, 0);
@@ -255,6 +273,8 @@ export function ChatAoVivo({
 
   async function escolherFotoMsg(arquivo: File | undefined) {
     if (!arquivo) return;
+    const erroFoto = erroFotoArquivo(arquivo);
+    if (erroFoto) { notify(erroFoto); return; }
     try {
       setFotoMsg(await redimensionarFoto(arquivo));
     } catch (e) {
@@ -262,8 +282,11 @@ export function ChatAoVivo({
     }
   }
 
+  const [postando, setPostando] = useState(false);
   async function postar() {
+    if (postando) return;
     if (!fotoStory) { notify(t(lang, 'chatFotoObrigatoria')); return; }
+    setPostando(true);
     try {
       await postarStory(fotoStory, legendaStory.trim());
       setFotoStory('');
@@ -273,10 +296,11 @@ export function ChatAoVivo({
       notify(t(lang, 'chatStoryPostado'));
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Não consegui publicar o story.');
-    }
+    } finally { setPostando(false); }
   }
 
   async function apagarStory(story: StoryChat) {
+    if (!window.confirm('Apagar este story? Ele some para todo mundo.')) return;
     try {
       await removerStory(story.id);
       setStoryAberto(null);
@@ -398,7 +422,14 @@ export function ChatAoVivo({
             </div>
 
             <div className="chat-lista">
-              {filtradas.length === 0 && (
+              {carregandoLista && conversas.length === 0 && <p className="muted chat-vazio" role="status">{t(lang, 'carregando')}</p>}
+              {erroLista && conversas.length === 0 && !carregandoLista && (
+                <div className="chat-vazio" role="alert">
+                  <p className="msg erro">{erroLista}</p>
+                  <button type="button" className="btn btn-gold btn-sm" onClick={() => { setCarregandoLista(true); carregarLista(); }}>{t(lang, 'tentarDeNovo')}</button>
+                </div>
+              )}
+              {!carregandoLista && !erroLista && filtradas.length === 0 && (
                 <p className="muted chat-vazio">
                   {busca.trim() ? BUSCA_SEM_RESULTADO[lang] : t(lang, 'chatSemConversas')}
                 </p>
@@ -444,7 +475,13 @@ export function ChatAoVivo({
             </header>
 
             <div className="chat-mensagens" ref={msgsRef}>
-              {mensagens.length === 0 && <p className="muted chat-vazio">{t(lang, 'chatSemMensagens')}</p>}
+              {erroConversa && (
+                <div className="chat-vazio" role="alert">
+                  <p className="msg erro">{erroConversa}</p>
+                  <button type="button" className="btn btn-gold btn-sm" onClick={() => { setErroConversa(''); setCanalAberto((c) => c); carregarLista(); }}>{t(lang, 'tentarDeNovo')}</button>
+                </div>
+              )}
+              {!erroConversa && mensagens.length === 0 && <p className="muted chat-vazio">{t(lang, 'chatSemMensagens')}</p>}
               {mensagens.map((m) => (
                 <div key={m.id} className={`chat-msg${m.remetenteTipo === 'HOSPEDE' ? ' minha' : ''}`} style={m.remetenteTipo === 'HOSPEDE' ? { ...VERDE_HOTEL, borderColor: '#0e3b2e' } : undefined}>
                   {m.foto && <img className="chat-msg-foto" src={m.foto} alt={t(lang, 'chatFoto')} />}
@@ -476,7 +513,7 @@ export function ChatAoVivo({
                 value={texto}
                 onChange={(e) => setTexto(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') void enviar(); }}
-                placeholder={t(lang, 'chatDigite')}
+                placeholder={t(lang, 'chatDigite')} maxLength={1000}
                 aria-label={t(lang, 'chatDigite')}
               />
               <button className="chat-enviar-btn" style={VERDE_HOTEL} aria-label={t(lang, 'chatEnviar')} disabled={enviando || (!texto.trim() && !fotoMsg)} onClick={() => void enviar()}>
@@ -515,6 +552,8 @@ export function ChatAoVivo({
                 const f = e.target.files?.[0];
                 e.target.value = '';
                 if (!f) return;
+                const erroFoto = erroFotoArquivo(f);
+                if (erroFoto) { notify(erroFoto); return; }
                 try { setFotoStory(await redimensionarFoto(f)); } catch (err) { notify(err instanceof Error ? err.message : 'Não consegui ler a imagem.'); }
               }}
             />
@@ -534,7 +573,7 @@ export function ChatAoVivo({
             />
             <div className="chat-story-acoes">
               <button className="btn btn-outline btn-sm" onClick={() => { setPostandoStory(false); setFotoStory(''); setLegendaStory(''); }}>{t(lang, 'cancelar')}</button>
-              <button className="btn btn-gold btn-sm" disabled={!fotoStory} onClick={() => void postar()}>{t(lang, 'chatPostarStory')}</button>
+              <button className="btn btn-gold btn-sm" disabled={!fotoStory || postando} onClick={() => void postar()}>{t(lang, 'chatPostarStory')}</button>
             </div>
           </div>
         </div>
@@ -581,8 +620,15 @@ export function ChatEquipe({
   const inputFoto = useRef<HTMLInputElement | null>(null);
   const msgsRef = useRef<HTMLDivElement | null>(null);
 
+  const [erroFila, setErroFila] = useState('');
+  const [carregandoFila, setCarregandoFila] = useState(true);
+  const [erroConversaEq, setErroConversaEq] = useState('');
+  const primeiraLeituraEqRef = useRef(true);
   const carregarFila = useCallback(() => {
-    listarConversasEquipe().then(setConversas).catch(() => undefined);
+    listarConversasEquipe()
+      .then((cs) => { setConversas(cs); setErroFila(''); })
+      .catch((e) => setErroFila(e instanceof Error ? e.message : 'Não consegui carregar a fila.'))
+      .finally(() => setCarregandoFila(false));
   }, []);
   const carregarStories = useCallback(() => {
     listarStories().then(setStories).catch(() => undefined);
@@ -590,19 +636,22 @@ export function ChatEquipe({
 
   useEffect(() => { carregarFila(); carregarStories(); }, [carregarFila, carregarStories]);
   useEffect(() => {
-    const id = window.setInterval(carregarFila, 4000);
+    const id = window.setInterval(() => { if (!document.hidden) carregarFila(); }, 4000);
     return () => window.clearInterval(id);
   }, [carregarFila]);
 
   useEffect(() => {
     if (!selecionada) return;
     let parado = false;
+    primeiraLeituraEqRef.current = true;
     const ler = () => {
+      if (document.hidden) return;
       abrirConversaEquipe(selecionada).then((d) => {
         if (parado) return;
-        setDetalhe({ hospedeNome: d.hospedeNome, hospedeFoto: d.hospedeFoto, mensagens: d.mensagens });
+        setErroConversaEq('');
+        setDetalhe({ hospedeNome: d.hospedeNome, hospedeFoto: d.hospedeFoto, mensagens: d.mensagens ?? [] });
         marcarChatLidoEquipe(selecionada).catch(() => undefined);
-      }).catch(() => undefined);
+      }).catch((e) => { if (!parado) setErroConversaEq(e instanceof Error ? e.message : 'Não consegui carregar a conversa.'); });
     };
     ler();
     const id = window.setInterval(ler, 3000);
@@ -610,8 +659,8 @@ export function ChatEquipe({
   }, [selecionada]);
 
   useEffect(() => {
-    const el = msgsRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    rolarSePertoDoFim(msgsRef.current, primeiraLeituraEqRef.current);
+    if ((detalhe?.mensagens.length ?? 0) > 0) primeiraLeituraEqRef.current = false;
   }, [detalhe?.mensagens.length]);
 
   async function enviar() {
@@ -632,6 +681,7 @@ export function ChatEquipe({
   }
 
   async function apagarMensagem(id: number) {
+    if (!window.confirm('Apagar esta mensagem? Ela some para o hóspede também.')) return;
     try {
       await removerMensagemChat(id);
       setDetalhe((d) => (d ? { ...d, mensagens: d.mensagens.filter((m) => m.id !== id) } : d));
@@ -642,6 +692,7 @@ export function ChatEquipe({
   }
 
   async function apagarStoryEquipe(story: StoryChat) {
+    if (!window.confirm(`Apagar o story de ${story.autorNome}?`)) return;
     try {
       await removerStory(story.id);
       carregarStories();
@@ -657,7 +708,14 @@ export function ChatEquipe({
     <div className="chat-equipe">
       <div className="chat-equipe-paineis">
         <div className="chat-equipe-lista">
-          {conversas.length === 0 && <p className="muted">{t(lang, 'chatSemConversas')}</p>}
+          {carregandoFila && conversas.length === 0 && <p className="muted" role="status">{t(lang, 'carregando')}</p>}
+          {erroFila && conversas.length === 0 && !carregandoFila && (
+            <div role="alert">
+              <p className="msg erro">{erroFila}</p>
+              <button type="button" className="btn btn-gold btn-sm" onClick={() => { setCarregandoFila(true); carregarFila(); }}>{t(lang, 'tentarDeNovo')}</button>
+            </div>
+          )}
+          {!carregandoFila && !erroFila && conversas.length === 0 && <p className="muted">{t(lang, 'chatSemConversas')}</p>}
           {conversas.map((c) => (
             <button
               key={c.conversaId}
@@ -681,7 +739,12 @@ export function ChatEquipe({
 
         <div className="chat-equipe-conversa">
           {!selecionada || !detalhe ? (
-            <p className="muted chat-vazio">{t(lang, 'chatSemConversas')}</p>
+            erroConversaEq ? (
+              <div className="chat-vazio" role="alert">
+                <p className="msg erro">{erroConversaEq}</p>
+                <button type="button" className="btn btn-gold btn-sm" onClick={() => { setErroConversaEq(''); carregarFila(); }}>{t(lang, 'tentarDeNovo')}</button>
+              </div>
+            ) : <p className="muted chat-vazio">{selecionada ? t(lang, 'carregando') : t(lang, 'chatSemConversas')}</p>
           ) : (
             <>
               <header className="chat-equipe-conv-topo">
@@ -720,6 +783,8 @@ export function ChatEquipe({
                     const f = e.target.files?.[0];
                     e.target.value = '';
                     if (!f) return;
+                    const erroFoto = erroFotoArquivo(f);
+                    if (erroFoto) { notify(erroFoto); return; }
                     try { setFotoMsg(await redimensionarFoto(f)); } catch (err) { notify(err instanceof Error ? err.message : 'Não consegui ler a imagem.'); }
                   }}
                 />
@@ -731,7 +796,7 @@ export function ChatEquipe({
                   value={texto}
                   onChange={(e) => setTexto(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') void enviar(); }}
-                  placeholder={t(lang, 'chatResponder')}
+                  placeholder={t(lang, 'chatResponder')} maxLength={1000}
                   aria-label={t(lang, 'chatResponder')}
                 />
                 <button className="chat-enviar-btn" style={VERDE_HOTEL} aria-label={t(lang, 'chatEnviar')} disabled={enviando || (!texto.trim() && !fotoMsg)} onClick={() => void enviar()}>

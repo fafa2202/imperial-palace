@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  BRL, CONFIG_PADRAO, TEMA_MUDOU_EVENTO, aplicarAcessibilidade, aplicarTemaEscuro, ehHospede, getConta, getOcupacao, getNotificacoes, getPresenca, guardarSessao,
-  heartbeatPresenca, hojeMais, lerSessao, lerTemaEscuro, listarQuartos,
-  logout, mapaQuartos, marcarNotificacoesLidas, meuCanalChat, salvarConfig, trocarPlano,
+  BRL, CONFIG_PADRAO, SESSAO_EXPIRADA_EVENTO, TEMA_MUDOU_EVENTO, aplicarAcessibilidade, aplicarTemaEscuro, ehHospede, getConta, getOcupacao, getNotificacoes, guardarIdiomaSalvo, guardarSessao,
+  heartbeatPresenca, hojeMais, lerIdiomaSalvo, lerSessao, lerTemaEscuro, listarQuartos,
+  logout, mapaQuartos, marcarNotificacoesLidas, meuCanalChat, papeisEquipe, precoNoites, salvarConfig, trocarPlano,
   type Notificacao, type Presenca, type Quarto, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
-import { AuthModal } from './Auth';
-import { Assistente } from './Assistant';
-import { ChatAoVivo } from './ChatAoVivo';
-import { BookingModal, CheckinModal, CheckoutModal } from './Booking';
-import { ConfigModal } from './Config';
-import { ConsultarReservaModal } from './Consulta';
-import { StayModal } from './Stay';
-import { AdminPanel } from './Admin';
-import { Tour360 } from './Tour360';
+// Telas pesadas sob demanda (chunk principal menor): admin, assistente,
+// chat e os modais só baixam quando abertos.
+const AuthModal = lazy(() => import('./Auth').then((m) => ({ default: m.AuthModal })));
+const Assistente = lazy(() => import('./Assistant').then((m) => ({ default: m.Assistente })));
+const ChatAoVivo = lazy(() => import('./ChatAoVivo').then((m) => ({ default: m.ChatAoVivo })));
+const BookingModal = lazy(() => import('./Booking').then((m) => ({ default: m.BookingModal })));
+const CheckinModal = lazy(() => import('./Booking').then((m) => ({ default: m.CheckinModal })));
+const CheckoutModal = lazy(() => import('./Booking').then((m) => ({ default: m.CheckoutModal })));
+const ConfigModal = lazy(() => import('./Config').then((m) => ({ default: m.ConfigModal })));
+const ConsultarReservaModal = lazy(() => import('./Consulta').then((m) => ({ default: m.ConsultarReservaModal })));
+const StayModal = lazy(() => import('./Stay').then((m) => ({ default: m.StayModal })));
+const AdminPanel = lazy(() => import('./Admin').then((m) => ({ default: m.AdminPanel })));
+const Tour360 = lazy(() => import('./Tour360').then((m) => ({ default: m.Tour360 })));
 import { DEPOIMENTOS, EXPERIENCIAS, FOTO_TIPO, GALERIA, GALERIA_VIDEOS, IMG, PLANOS, VIDEO, type GaleriaCat } from './data';
 import { LANGS, t, type Lang } from './i18n';
 
@@ -114,13 +118,17 @@ function OfferBand({ lang }: { lang: Lang }) {
 }
 
 export default function App() {
-  const [lang, setLang] = useState<Lang>('pt');
+  const [lang, setLangEstado] = useState<Lang>(() => (lerIdiomaSalvo(LANGS.map((l) => l.code)) as Lang | null) ?? 'pt');
+  const setLang = useCallback((l: Lang) => { setLangEstado(l); guardarIdiomaSalvo(l); }, []);
+  useEffect(() => { document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang; }, [lang]);
   const [sessao, setSessao] = useState<Sessao | null>(() => lerSessao());
   const [solido, setSolido] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
   const [quartos, setQuartos] = useState<Quarto[]>([]);
   const [ocupacaoReal, setOcupacaoReal] = useState<number | null>(null);
   useEffect(() => { getOcupacao().then((o) => setOcupacaoReal(o.taxaOcupacao)).catch(() => undefined); }, []);
+  const [equipeTotal, setEquipeTotal] = useState<number | null>(null);
+  useEffect(() => { papeisEquipe().then((p) => setEquipeTotal(p.total)).catch(() => undefined); }, []);
   const [mapa, setMapa] = useState<QuartoMapa[]>([]);
   const [erroQuartos, setErroQuartos] = useState(false);
 
@@ -233,6 +241,7 @@ export default function App() {
   const [mapaAviso, setMapaAviso] = useState<number | null>(null);
   /** Plano aguardando confirmação antes de ativar (confirmação antes de agir). */
   const [planoConfirm, setPlanoConfirm] = useState<(typeof PLANOS)[number] | null>(null);
+  const [ativandoPlano, setAtivandoPlano] = useState(false);
   const [quartoSelMapa, setQuartoSelMapa] = useState(402);
 
   /** Presença em tempo real: id de sessão por aba (só na memória da aba, sem login). */
@@ -245,8 +254,9 @@ export default function App() {
   const [presenca, setPresenca] = useState<Presenca>({ online: 0, porQuarto: {} });
   useEffect(() => {
     const atualizar = () => {
+      if (document.hidden) return;
+      // Uma chamada só: o heartbeat já devolve a presença completa.
       heartbeatPresenca(presencaSessaoRef.current, quartoSelMapa).then(setPresenca).catch(() => undefined);
-      getPresenca().then(setPresenca).catch(() => undefined);
     };
     atualizar();
     const timer = window.setInterval(atualizar, 30000);
@@ -330,9 +340,26 @@ export default function App() {
   const depo = DEPOIMENTOS[depoIdx];
   const detalhe = mapa.find((q) => q.numero === quartoSelMapa) ?? mapa.find((q) => q.numero === 402);
   const noites = noitesEntre(checkin, checkout);
-  const totalDiarias = detalhe ? detalhe.diaria * noites : 0;
-  const taxa = totalDiarias * 0.1;
-  const total = totalDiarias + taxa;
+  // Total do mapa com o preço de cada noite vindo da API (fim de semana
+  // e temporada inclusos) e o desconto do plano — igual ao cobrado.
+  const [precoMapa, setPrecoMapa] = useState<{ quarto: number; ci: string; co: string; total: number } | null>(null);
+  const [, setErroPrecoMapa] = useState('');
+  useEffect(() => {
+    if (!detalhe || checkout <= checkin) return;
+    let vivo = true;
+    setErroPrecoMapa('');
+    precoNoites(detalhe.numero, checkin, checkout)
+      .then((ns) => { if (vivo) setPrecoMapa({ quarto: detalhe.numero, ci: checkin, co: checkout, total: ns.reduce((acc, n) => acc + n.valor, 0) }); })
+      .catch((e) => { if (vivo) setErroPrecoMapa(e instanceof Error ? e.message : 'Não consegui confirmar o preço.'); });
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detalhe?.numero, checkin, checkout]);
+  const precoMapaValido = precoMapa && detalhe && precoMapa.quarto === detalhe.numero && precoMapa.ci === checkin && precoMapa.co === checkout;
+  const totalDiarias = precoMapaValido ? precoMapa.total : detalhe ? detalhe.diaria * noites : 0;
+  const taxaPlanoMapa = sessao?.plano === 'PLUS' ? 0.2 : sessao?.plano === 'PREMIUM' ? 0.3 : sessao?.plano ? 0.1 : 0;
+  const descontoPlanoMapa = Math.round(totalDiarias * taxaPlanoMapa * 100) / 100;
+  const taxa = Math.round((totalDiarias - descontoPlanoMapa) * 0.1 * 100) / 100;
+  const total = totalDiarias - descontoPlanoMapa + taxa;
   // Conflito de datas no quarto selecionado: as datas vêm do mapa
   // (reservaChega/reservaAte da próxima reserva FUTURA real do quarto,
   // nunca de reserva fixa — o banco nasce sem reservas). Vale para
@@ -353,17 +380,40 @@ export default function App() {
     return lista[0]?.numero ?? null;
   }, [conflitoQuarto, detalhe, mapa, checkin, checkout]);
 
+  /** Fecha todos os overlays e volta tema/idioma ao padrão do visitante:
+   *  nada do usuário anterior fica na tela (computador compartilhado). */
+  const fecharTudoELimpar = useCallback(() => {
+    setAdminAberto(false); setStayAberto(false); setConfigAberto(false);
+    setChatAberto(false); setAuthAberto(false); setBooking(null);
+    setCheckinReserva(null); setCheckoutReserva(null); setTour(null);
+    setConsultaAberta(false); setGaleriaAberta(false); setPlanosAberto(false);
+    setLightbox(null); setSinoAberto(false); setMenuUsuarioAberto(false);
+    setMenuAberto(false); setPlanoConfirm(null);
+    setNotifs([]); setNaoLidas(0); setCanalChat(null);
+    aplicarAcessibilidade(CONFIG_PADRAO);
+    setEscuro(false);
+    setLang((lerIdiomaSalvo(LANGS.map((l) => l.code)) as Lang | null) ?? 'pt');
+  }, [setLang]);
+
   async function sair() {
     if (sessao) await logout(sessao.token);
     guardarSessao(null);
     setSessao(null);
-    setAdminAberto(false);
-    setStayAberto(false);
-    setConfigAberto(false);
-    setChatAberto(false);
-    resetarAcessibilidadeVisitante();
+    fecharTudoELimpar();
     notify('Você saiu. Até logo!');
   }
+
+  // 401 em qualquer chamada: logout limpo + aviso (api.ts dispara o evento).
+  useEffect(() => {
+    const aoExpirar = () => {
+      setSessao(null);
+      fecharTudoELimpar();
+      notify('Sua sessão expirou. Entre novamente para continuar.');
+      setAuthAberto(true);
+    };
+    window.addEventListener(SESSAO_EXPIRADA_EVENTO, aoExpirar);
+    return () => window.removeEventListener(SESSAO_EXPIRADA_EVENTO, aoExpirar);
+  }, [fecharTudoELimpar]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Abre Configurações: hóspede vai para a aba de "Minha estadia",
    *  equipe abre a janela própria pelo menu do usuário. */
@@ -395,10 +445,14 @@ export default function App() {
       aplicarAcessibilidade(c.config);
       setEscuro(!!c.config?.modoEscuro);
       if (c.config?.idioma) setLang(c.config.idioma as Lang);
+      // Plano/pontos da sessão sempre iguais aos da conta.
+      setSessao((atual) => (atual && (atual.plano !== (c.plano ?? null) || atual.pontos !== c.pontos)
+        ? { ...atual, plano: c.plano ?? null, pontos: c.pontos }
+        : atual));
     }).catch(() => undefined);
   }, [sessao]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const recarregarMapa = () => mapaQuartos().then(setMapa).catch(() => undefined);
+  const recarregarMapa = () => mapaQuartos().then((m) => { setMapa(m); setErroQuartos(false); }).catch(() => setErroQuartos(true));
   const fecharMenu = () => setMenuAberto(false);
 
   // Reservar exige login de hóspede (o servidor também bloqueia com 401):
@@ -549,9 +603,13 @@ export default function App() {
               <h3>{t(lang, 'notificacoes')}</h3>
               <button
                 onClick={async () => {
-                  await marcarNotificacoesLidas();
-                  setNaoLidas(0);
-                  setNotifs((ns) => ns.map((n) => ({ ...n, lida: true })));
+                  try {
+                    await marcarNotificacoesLidas();
+                    setNaoLidas(0);
+                    setNotifs((ns) => ns.map((n) => ({ ...n, lida: true })));
+                  } catch (e) {
+                    notify(e instanceof Error ? e.message : 'Não consegui marcar as notificações como lidas.');
+                  }
                 }}
               >
                 {t(lang, 'marcarLidas')}
@@ -586,9 +644,22 @@ export default function App() {
             className="booking-bar"
             onSubmit={(e) => {
               e.preventDefault();
+              if (checkin < hojeMais(0)) { notify('O check-in não pode ser no passado.'); return; }
               if (checkout <= checkin) { notify('O check-out precisa ser depois do check-in.'); return; }
+              // Busca de verdade: quartos livres nas datas, com capacidade
+              // para os hóspedes, sem manutenção/limpeza/conflito.
+              const livres = mapa.filter((q) => !q.ocupado && !q.emLimpeza && !q.emManutencao
+                && q.capacidade >= hospedes
+                && !(q.reservaChega && q.reservaAte && checkin < q.reservaAte && checkout > q.reservaChega));
               document.querySelector('#mapa')?.scrollIntoView({ behavior: 'smooth' });
-              notify('Disponibilidade atualizada');
+              if (livres.length === 0) {
+                notify(`Nenhum quarto livre para ${hospedes} hóspede(s) nessas datas. Tente outras datas.`);
+                return;
+              }
+              const escolhido = [...livres].sort((a, b) => a.diaria - b.diaria)[0];
+              setQuartoSelMapa(escolhido.numero);
+              setAndarMapa(Math.floor(escolhido.numero / 100));
+              notify(`${livres.length} quarto(s) livre(s) nessas datas — o ${escolhido.numero} está selecionado no mapa.`);
             }}
           >
             <label>
@@ -647,7 +718,12 @@ export default function App() {
           <h2>{t(lang, 'quartosTituloA')} <em>{t(lang, 'quartosTituloB')}</em></h2>
           <p className="secao-sub">{t(lang, 'quartosIntro')}</p>
           <a className="btn btn-outline" href="#mapa">{t(lang, 'verTodos')}</a>
-          {erroQuartos && <p className="msg erro">{t(lang, 'erroCarregar')}</p>}
+          {erroQuartos && (
+            <p className="msg erro" role="alert">
+              {t(lang, 'erroCarregar')}{' '}
+              <button type="button" className="link-btn" onClick={() => { setErroQuartos(false); listarQuartos().then(setQuartos).catch(() => setErroQuartos(true)); mapaQuartos().then(setMapa).catch(() => setErroQuartos(true)); }}>{t(lang, 'tentarDeNovo')}</button>
+            </p>
+          )}
           <div className="grade-quartos" style={{ marginTop: '1.6rem' }}>
             {tipos.map((q) => (
               <article key={q.tipo} className="quarto-card">
@@ -851,7 +927,7 @@ export default function App() {
                       className="btn btn-gold btn-block"
                       onClick={() => abrirReserva(detalhe.numero)}
                       style={{ marginTop: '.6rem' }}
-                      disabled={detalhe.emLimpeza || detalhe.emManutencao}
+                      disabled={detalhe.emLimpeza || detalhe.emManutencao || detalhe.ocupado || conflitoQuarto}
                     >
                       {t(lang, 'reservarQuarto').replace('{n}', String(detalhe.numero))}
                     </button>
@@ -1100,16 +1176,21 @@ export default function App() {
               <button
                 className="btn btn-gold"
                 style={{ flex: 1 }}
+                disabled={ativandoPlano}
                 onClick={async () => {
+                  if (ativandoPlano) return;
                   const p = planoConfirm;
-                  setPlanoConfirm(null);
+                  setAtivandoPlano(true);
                   try {
                     const r = await trocarPlano(p.id);
-                    setSessao({ ...sessao, plano: r.plano || p.id });
+                    const novo = { ...sessao, plano: r.plano || p.id };
+                    guardarSessao(novo);
+                    setSessao(novo);
+                    setPlanoConfirm(null);
                     notify(r.mensagem);
                   } catch (e) {
                     notify(e instanceof Error ? e.message : 'Não consegui trocar o plano.');
-                  }
+                  } finally { setAtivandoPlano(false); }
                 }}
               >
                 Confirmar
@@ -1129,7 +1210,7 @@ export default function App() {
             <div className="stat"><b>{ocupacaoReal === null ? '–' : `${ocupacaoReal}%`}</b><span>{t(lang, 'statOcup')}</span></div>
             <div className="stat"><b>{diariaMedia === null ? '–' : BRL(Math.round(diariaMedia))}</b><span>{t(lang, 'statDiaria')}</span></div>
             <div className="stat"><b>{revpar === null ? '–' : BRL(Math.round(revpar))}</b><span>{t(lang, 'statRevpar')}</span></div>
-            <div className="stat"><b>50</b><span>{t(lang, 'statEquipe')}</span></div>
+            <div className="stat"><b>{equipeTotal ?? '–'}</b><span>{t(lang, 'statEquipe')}</span></div>
           </div>
           <div className="setores">
             {SETORES.map((s) => <span className="setor-pill" key={s}>{s}</span>)}
@@ -1226,6 +1307,7 @@ export default function App() {
         </div>
       </footer>
 
+      <Suspense fallback={null}>
       {lightbox !== null && galeriaFiltrada[lightbox] && (
         <div className="lightbox" onClick={() => setLightbox(null)}>
           <button className="lb-fechar" onClick={() => setLightbox(null)} aria-label={t(lang, 'fechar')}>✕</button>
@@ -1315,8 +1397,7 @@ export default function App() {
           onIdioma={setLang}
           onSessaoAtualizada={(s) => { guardarSessao(s); setSessao(s); }}
           onContaExcluida={() => {
-            setStayAberto(false); setAdminAberto(false); setConfigAberto(false);
-            guardarSessao(null); setSessao(null); resetarAcessibilidadeVisitante();
+            guardarSessao(null); setSessao(null); fecharTudoELimpar();
           }}
         />
       )}
@@ -1329,8 +1410,7 @@ export default function App() {
           onIdioma={setLang}
           onSessaoAtualizada={(s) => { guardarSessao(s); setSessao(s); }}
           onContaExcluida={() => {
-            setStayAberto(false); setAdminAberto(false); setConfigAberto(false);
-            guardarSessao(null); setSessao(null); resetarAcessibilidadeVisitante();
+            guardarSessao(null); setSessao(null); fecharTudoELimpar();
           }}
           notify={notify}
         />
@@ -1402,7 +1482,8 @@ export default function App() {
         />
       )}
 
-      <div className={`toast${toast ? ' mostrar' : ''}`}>{toast}</div>
+      </Suspense>
+      <div className={`toast${toast ? ' mostrar' : ''}`} role="status" aria-live="polite">{toast}</div>
     </>
   );
 }

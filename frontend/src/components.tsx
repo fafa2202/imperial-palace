@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { PreferenciasEquipe } from './api';
 import { t, type Lang } from './i18n';
 
@@ -14,20 +14,49 @@ export function Modal({
   grande?: boolean;
   titulo?: string;
 }) {
+  const caixaRef = useRef<HTMLDivElement>(null);
+  const fecharRef = useRef(onFechar);
+  fecharRef.current = onFechar;
+  const tituloId = useId();
+  // Foco: entra no modal ao abrir, fica preso nele (Tab) e volta para
+  // quem abriu ao fechar. Escape fecha. Rolagem do fundo travada.
   useEffect(() => {
+    const anterior = document.activeElement as HTMLElement | null;
+    const caixa = caixaRef.current;
+    const focaveis = () => Array.from(caixa?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ) ?? []).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    const primeiro = focaveis().find((el) => !el.classList.contains('modal-fechar')) ?? focaveis()[0];
+    (primeiro ?? caixa)?.focus();
+    const overflowAnterior = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const f = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onFechar();
+      const modais = document.querySelectorAll('.modal');
+      if (modais[modais.length - 1] !== caixa) return; // só o modal do topo responde
+      if (e.key === 'Escape') { e.stopPropagation(); fecharRef.current(); return; }
+      if (e.key !== 'Tab' || !caixa) return;
+      const lista = focaveis();
+      if (lista.length === 0) { e.preventDefault(); caixa.focus(); return; }
+      const atual = lista.indexOf(document.activeElement as HTMLElement);
+      if (e.shiftKey && atual <= 0) { e.preventDefault(); lista[lista.length - 1].focus(); }
+      else if (!e.shiftKey && atual === lista.length - 1) { e.preventDefault(); lista[0].focus(); }
     };
-    window.addEventListener('keydown', f);
-    return () => window.removeEventListener('keydown', f);
-  }, [onFechar]);
+    window.addEventListener('keydown', f, true);
+    return () => {
+      window.removeEventListener('keydown', f, true);
+      document.body.style.overflow = overflowAnterior;
+      anterior?.focus?.();
+    };
+    // onFechar muda a cada render do pai; o trap vale pela vida do modal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <div className="modal-fundo" onClick={(e) => e.target === e.currentTarget && onFechar()}>
-      <div className={`modal${grande ? ' grande' : ''}`} role="dialog" aria-modal="true">
+      <div ref={caixaRef} tabIndex={-1} className={`modal${grande ? ' grande' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titulo ? tituloId : undefined}>
         <button className="modal-fechar" onClick={onFechar} aria-label="Fechar">
           ✕
         </button>
-        {titulo ? <h2 style={{ fontSize: '1.9rem', marginBottom: '.4rem' }}>{titulo}</h2> : null}
+        {titulo ? <h2 id={tituloId} style={{ fontSize: '1.9rem', marginBottom: '.4rem' }}>{titulo}</h2> : null}
         {children}
       </div>
     </div>
@@ -38,12 +67,13 @@ export function Modal({
 export function Timer({ fimIso, onExpirar }: { fimIso: string; onExpirar?: () => void }) {
   const [seg, setSeg] = useState(0);
   useEffect(() => {
-    if (!fimIso) return;
-    const fim = new Date(fimIso).getTime();
+    const fim = fimIso ? new Date(fimIso).getTime() : NaN;
+    if (!Number.isFinite(fim)) { setSeg(0); return; }
+    let avisou = false;
     const tick = () => {
       const s = Math.max(0, Math.floor((fim - Date.now()) / 1000));
-      setSeg(s);
-      if (s === 0) onExpirar?.();
+      setSeg(Number.isFinite(s) ? s : 0);
+      if (s === 0 && !avisou) { avisou = true; onExpirar?.(); }
     };
     tick();
     const id = setInterval(tick, 1000);
@@ -66,10 +96,31 @@ export function Campo({
   label: string;
   children: ReactNode;
 }) {
+  const id = useId();
+  // Associa o rótulo ao primeiro campo do conteúdo (input/select/textarea),
+  // mesmo quando ele vem embrulhado (ex.: .data-br com o input dentro).
+  const associar = (no: ReactNode): ReactNode => {
+    if (!isValidElement(no)) return no;
+    const el = no as ReactElement<{ id?: string; children?: ReactNode }>;
+    if (typeof el.type === 'string' && ['input', 'select', 'textarea'].includes(el.type)) {
+      return el.props.id ? el : cloneElement(el, { id });
+    }
+    if (el.props.children) {
+      let feito = false;
+      const filhos = Children.map(el.props.children, (f) => {
+        if (feito) return f;
+        const novo = associar(f);
+        if (novo !== f) feito = true;
+        return novo;
+      });
+      return feito ? cloneElement(el, undefined, filhos) : no;
+    }
+    return no;
+  };
   return (
     <div className="campo">
-      <label>{label}</label>
-      {children}
+      <label htmlFor={id}>{label}</label>
+      {associar(children)}
     </div>
   );
 }

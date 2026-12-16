@@ -12,6 +12,7 @@ export const LANGS: { code: Lang; label: string }[] = [
 type Dict = Record<string, string>;
 
 const pt: Dict = {
+  tentarDeNovo: 'Tentar de novo', maisEscolhido: 'Mais escolhido', confirmarAtivacao: 'Confirmar ativação', diariaLabel: 'Diária', verQuartosMapa: 'Ver quartos no mapa', cancelarReservaBtn: 'Cancelar reserva', pontosGanhos: 'Você ganhou {n} pontos do Clube Imperial.', passaporte: 'Passaporte', consumosLabel: 'Consumos', niveis: 'Níveis', seuNivel: 'Seu nível', adicionarCartao: 'Adicionar cartão', salvarCartao: 'Salvar cartão',
   inicio: 'Início', quartos: 'Quartos', galeria: 'Galeria', planos: 'Planos',
   entrar: 'Entrar', minhaConta: 'Minha conta', sair: 'Sair',
   reservarAgora: 'Reservar agora', buscarQuartos: 'Buscar quartos',
@@ -567,6 +568,7 @@ const pt: Dict = {
 };
 
 const en: Dict = {
+  tentarDeNovo: 'Try again', maisEscolhido: 'Most popular', confirmarAtivacao: 'Confirm activation', diariaLabel: 'Nightly rate', verQuartosMapa: 'See rooms on the map', cancelarReservaBtn: 'Cancel booking', pontosGanhos: 'You earned {n} Clube Imperial points.', passaporte: 'Passport', consumosLabel: 'Consumption', niveis: 'Levels', seuNivel: 'Your level', adicionarCartao: 'Add card', salvarCartao: 'Save card',
   inicio: 'Home', quartos: 'Rooms', galeria: 'Gallery', planos: 'Plans',
   entrar: 'Sign in', minhaConta: 'My account', sair: 'Sign out',
   reservarAgora: 'Book now', buscarQuartos: 'Search rooms',
@@ -1113,6 +1115,7 @@ const en: Dict = {
 };
 
 const es: Dict = {
+  tentarDeNovo: 'Intentar de nuevo', maisEscolhido: 'El más elegido', confirmarAtivacao: 'Confirmar activación', diariaLabel: 'Tarifa por noche', verQuartosMapa: 'Ver habitaciones en el mapa', cancelarReservaBtn: 'Cancelar reserva', pontosGanhos: 'Ganaste {n} puntos del Club Imperial.', passaporte: 'Pasaporte', consumosLabel: 'Consumos', niveis: 'Niveles', seuNivel: 'Tu nivel', adicionarCartao: 'Añadir tarjeta', salvarCartao: 'Guardar tarjeta',
   inicio: 'Inicio', quartos: 'Habitaciones', galeria: 'Galería', planos: 'Planes',
   entrar: 'Entrar', minhaConta: 'Mi cuenta', sair: 'Salir',
   reservarAgora: 'Reservar ahora', buscarQuartos: 'Buscar habitaciones',
@@ -1660,6 +1663,7 @@ const es: Dict = {
 };
 
 const fr: Dict = {
+  tentarDeNovo: 'Réessayer', maisEscolhido: 'Le plus choisi', confirmarAtivacao: 'Confirmer l’activation', diariaLabel: 'Tarif par nuit', verQuartosMapa: 'Voir les chambres sur le plan', cancelarReservaBtn: 'Annuler la réservation', pontosGanhos: 'Vous avez gagné {n} points du Club Imperial.', passaporte: 'Passeport', consumosLabel: 'Consommations', niveis: 'Niveaux', seuNivel: 'Votre niveau', adicionarCartao: 'Ajouter une carte', salvarCartao: 'Enregistrer la carte',
   inicio: 'Accueil', quartos: 'Chambres', galeria: 'Galerie', planos: 'Forfaits',
   entrar: 'Se connecter', minhaConta: 'Mon compte', sair: 'Se déconnecter',
   reservarAgora: 'Réserver', buscarQuartos: 'Rechercher des chambres',
@@ -2207,6 +2211,7 @@ const fr: Dict = {
 };
 
 const de: Dict = {
+  tentarDeNovo: 'Erneut versuchen', maisEscolhido: 'Am beliebtesten', confirmarAtivacao: 'Aktivierung bestätigen', diariaLabel: 'Preis pro Nacht', verQuartosMapa: 'Zimmer auf dem Plan sehen', cancelarReservaBtn: 'Buchung stornieren', pontosGanhos: 'Sie haben {n} Punkte im Clube Imperial erhalten.', passaporte: 'Reisepass', consumosLabel: 'Verzehr', niveis: 'Stufen', seuNivel: 'Ihre Stufe', adicionarCartao: 'Karte hinzufügen', salvarCartao: 'Karte speichern',
   inicio: 'Start', quartos: 'Zimmer', galeria: 'Galerie', planos: 'Tarife',
   entrar: 'Anmelden', minhaConta: 'Mein Konto', sair: 'Abmelden',
   reservarAgora: 'Jetzt buchen', buscarQuartos: 'Zimmer suchen',

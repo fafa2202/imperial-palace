@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BRL, buscarReserva, cancelarReserva, chegadasHoje, checkinOnline, checkoutDigital, consultarDisponibilidade, cpfValido, criarReserva, ehHospede, getClube, getExtrato, getInfo, getOcupacao,
-  guardarSessao, liberarChave, listarFrigobar, loginDemo, mapaQuartos, minhasReservas, painelAdmin, papeisEquipe, pedirNoQuarto, proximaLivre, quartosLivres, saidasHoje, trocarPlano,
+  chavePodeExibir, guardarSessao, liberarChave, listarFrigobar, loginDemo, mapaQuartos, minhasReservas, painelAdmin, papeisEquipe, parseNumeroBR, pedirNoQuarto, precoNoites, proximaLivre, quartosLivres, saidasHoje, trocarPlano,
   type PapelEquipe, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
 import { EXPERIENCIAS, FRIGOBAR_FALLBACK, GALERIA, PLANOS } from './data';
@@ -197,7 +197,17 @@ function extrairPessoas(texto: string, soNumero = false): number | null {
 
 function ehSim(texto: string): boolean {
   const n = norm(texto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-  return ['sim', 'yes', 'si', 'oui', 'ja', 'claro', 'pode', 'ok', 'certo', 'perfeito', 'isso', 'confirmo', 'confirmar', 'fechado', 'beleza', 'quero'].some((p) => n === p || n.startsWith(`${p} `));
+  return ['sim', 'yes', 'si', 'oui', 'ja', 'confirmo', 'confirmar'].some((p) => n === p || n.startsWith(`${p} `));
+}
+
+/** Confirmação explícita para ação sensível (cancelar, check-out, plano,
+ *  pedido, login de cargo, travar reserva): "ok", "quero", "pode" e
+ *  "beleza" NÃO confirmam — só "sim" seco, "confirmo/confirmar" ou o
+ *  botão "Sim, pode confirmar" (que contém "confirmar"). */
+function ehConfirmacaoExplicita(texto: string): boolean {
+  const n = norm(texto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (['sim', 'yes', 'si', 'oui', 'ja'].includes(n)) return true;
+  return /\b(confirmo|confirmar|confirm|confirma|confirmo sim|sim confirmo)\b/.test(n);
 }
 
 function ehNao(texto: string): boolean {
@@ -281,7 +291,7 @@ async function listarPapeis(): Promise<PapelEquipe[]> {
     try {
       cachePapeis = (await papeisEquipe()).papeis;
     } catch {
-      cachePapeis = [];
+      return []; // falha não fica em cache: próxima tentativa consulta de novo
     }
   }
   return cachePapeis;
@@ -383,7 +393,7 @@ async function pontosPrevistos(total: number, sessao: Sessao | null): Promise<nu
   if (!sessao) return Math.round(total);
   try {
     const c = await getClube();
-    const mult = parseFloat(c.multiplicador.replace(/[^\d,.\-]/g, '').replace(',', '.')) || 1;
+    const mult = parseNumeroBR(c.multiplicador) || 1;
     return Math.round(total * mult);
   } catch {
     return Math.round(total);
@@ -454,6 +464,7 @@ async function construirResposta(
       case 'quartos': {
         const datas = extrairDatas(pergunta);
         if (datas.checkin && datas.checkout) {
+          if (datas.checkin < hojeISO()) return { texto: t(langResp, 'iaResDatasPassado') };
           if (datas.checkout <= datas.checkin) return { texto: t(langResp, 'iaResDatasInvalidas') };
           const livres = await quartosLivres(datas.checkin, datas.checkout);
           if (livres.length === 0) {
@@ -497,6 +508,7 @@ async function construirResposta(
       }
       case 'precos': {
         const mapa = await mapaQuartos();
+        if (mapa.length === 0) return { texto: t(langResp, 'iaErro') };
         const n = ` ${norm(pergunta)} `;
         if (/\bbarato\b/.test(n) || n.includes(' mais em conta ') || n.includes(' cheapest ') || n.includes(' mais barato ') || n.includes(' moins cher ') || n.includes(' billigst ') || n.includes(' gunstigst ') || n.includes(' mas barato ')) {
           const q = [...mapa].sort((a, b) => a.diaria - b.diaria)[0];
@@ -568,8 +580,9 @@ async function construirResposta(
       case 'checkin': {
         let texto = t(langResp, 'iaRespCheckin');
         if (hospede) {
-          const reservas = await minhasReservas().catch(() => []);
-          const comChave = reservas.find((r) => !/cancel/i.test(r.status) && r.chaveLiberada);
+          const reservas = await minhasReservas().catch(() => null);
+        if (!reservas) return { texto: t(lang, 'iaErro') };
+          const comChave = reservas.find((r) => chavePodeExibir(r));
           if (comChave) {
             texto += `\n${t(langResp, 'iaRespCheckinChave')
               .replace('{quarto}', String(comChave.quartoNumero))
@@ -593,7 +606,7 @@ async function construirResposta(
       case 'cancelar':
         return { texto: t(langResp, 'iaRespCancelar'), acao: 'estadia' };
       case 'cafe': {
-        const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
+        const itens = await listarFrigobar();
         const item = itens.find((i) => /caf/i.test(i.item));
         return {
           texto: t(langResp, 'iaRespCafe').replace('{preco}', BRL(item ? item.preco : 45)),
@@ -601,7 +614,7 @@ async function construirResposta(
         };
       }
       case 'spa': {
-        const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
+        const itens = await listarFrigobar();
         const item = itens.find((i) => /spa|massagem/i.test(i.item));
         return { texto: t(langResp, 'iaRespSpa').replace('{preco}', BRL(item ? item.preco : 180)) };
       }
@@ -742,15 +755,18 @@ async function construirResposta(
         const linhas = [...porSetor.entries()]
           .map(([setor, cargos]) => `${setor} (${cargos.length}): ${cargos.join(', ')}`)
           .join('\n');
+        // Sem login de equipe a lista não vem: responde o total/setores
+        // conhecidos, sem inventar a lista de cargos.
         return {
           texto: t(langResp, 'iaRespEquipe')
             .replace('{n}', String(total))
-            .replace('{setores}', String(porSetor.size))
-            .replace('{lista}', linhas),
+            .replace('{setores}', String(porSetor.size || 8))
+            .replace('{lista}', linhas)
+            .trim(),
         };
       }
       case 'servicos': {
-        const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
+        const itens = await listarFrigobar();
         const lista = itens.map((i) => `${i.item} ${BRL(i.preco)}`).join(' · ');
         return {
           texto: t(langResp, 'iaRespServicos').replace('{itens}', lista),
@@ -823,7 +839,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
 
   /** Depois de saber quantas pessoas: capacidade, nome, documento. */
   async function aposPessoas(f: FluxoReserva): Promise<RespostaIA> {
-    const mapa = await mapaQuartos().catch(() => [] as QuartoMapa[]);
+    const mapa = await mapaQuartos().catch(() => null as QuartoMapa[] | null);
+        if (!mapa) return { texto: t(lang, 'iaErro') };
     const q = mapa.find((x) => x.numero === f.quarto);
     if (q && (f.pessoas ?? 0) > q.capacidade) {
       const nf = { ...f, etapa: 'capacidade' as const };
@@ -857,7 +874,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
     if (datas.checkin) f.checkin = datas.checkin;
     if (datas.checkout) f.checkout = datas.checkout;
     if (quarto != null) {
-      const mapa = await mapaQuartos().catch(() => [] as QuartoMapa[]);
+      const mapa = await mapaQuartos().catch(() => null as QuartoMapa[] | null);
+        if (!mapa) return { texto: t(lang, 'iaErro') };
       if (!mapa.some((q) => q.numero === quarto)) {
         f.quarto = null;
         f.etapa = 'quarto';
@@ -930,7 +948,13 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       return { texto: t(lang, 'iaResQuartoNaoExiste').replace('{quarto}', String(f.quarto)) };
     }
     const noites = noitesEntreIa(f.checkin, f.checkout);
-    const totalDiarias = q.diaria * noites;
+    // Preço por noite da API (fim de semana/temporada) + desconto do
+    // plano: o resumo tem que bater com o total cobrado.
+    const precos = await precoNoites(f.quarto as number, f.checkin, f.checkout);
+    const bruto = precos.reduce((acc, x) => acc + x.valor, 0);
+    const planoAtual = PLANOS.find((x) => x.id === sessao?.plano?.toUpperCase());
+    const descontoPct = planoAtual ? parseNumeroBR(planoAtual.desconto) : 0;
+    const totalDiarias = Math.round(bruto * (1 - descontoPct / 100) * 100) / 100;
     const taxa = Math.round(totalDiarias * 0.1 * 100) / 100;
     const total = totalDiarias + taxa;
     const pontos = await pontosPrevistos(total, sessao);
@@ -948,7 +972,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         .replace(/\{noites\}/g, String(noites))
         .replace('{nome}', f.nome)
         .replace(/\{pessoas\}/g, String(f.pessoas))
-        .replace('{diaria}', BRL(q.diaria))
+        .replace('{diaria}', BRL(noites > 0 ? totalDiarias / noites : q.diaria))
         .replace('{totalDiarias}', BRL(totalDiarias))
         .replace('{taxa}', BRL(taxa))
         .replace('{total}', BRL(total))
@@ -971,7 +995,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       case 'quarto': {
         const quarto = extrairQuarto(pergunta);
         if (quarto == null) return { texto: t(lang, 'iaResSemQuarto') };
-        const mapa = await mapaQuartos().catch(() => [] as QuartoMapa[]);
+        const mapa = await mapaQuartos().catch(() => null as QuartoMapa[] | null);
+        if (!mapa) return { texto: t(lang, 'iaErro') };
         if (!mapa.some((q) => q.numero === quarto)) {
           return { texto: t(lang, 'iaResQuartoNaoExiste').replace('{quarto}', String(quarto)) };
         }
@@ -1030,7 +1055,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       case 'troca': {
         const quartoDito = extrairQuarto(pergunta);
         if (quartoDito != null && quartoDito !== f.quarto) {
-          const mapa = await mapaQuartos().catch(() => [] as QuartoMapa[]);
+          const mapa = await mapaQuartos().catch(() => null as QuartoMapa[] | null);
+        if (!mapa) return { texto: t(lang, 'iaErro') };
           if (mapa.some((q) => q.numero === quartoDito)) {
             const nf = { ...f, quarto: quartoDito, etapa: 'pessoas' as const };
             if (nf.pessoas != null) return aposPessoas(nf);
@@ -1055,7 +1081,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       }
       case 'capacidade': {
         if (ehSim(pergunta) || /pode ser|para /.test(norm(pergunta))) {
-          const mapa = await mapaQuartos().catch(() => [] as QuartoMapa[]);
+          const mapa = await mapaQuartos().catch(() => null as QuartoMapa[] | null);
+        if (!mapa) return { texto: t(lang, 'iaErro') };
           const q = mapa.find((x) => x.numero === f.quarto);
           return aposPessoas({ ...f, pessoas: q ? q.capacidade : f.pessoas });
         }
@@ -1083,7 +1110,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         return montarResumo(nf);
       }
       case 'confirmar': {
-        if (ehSim(pergunta)) {
+        if (ehConfirmacaoExplicita(pergunta)) {
           const nf = { ...f, etapa: 'pagamento' as const };
           setFluxo(nf);
           return { texto: t(lang, 'iaResPergPagamento'), opcoes: [t(lang, 'iaResCartao'), t(lang, 'iaResPix')] };
@@ -1134,8 +1161,13 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       }
       case 'aguardandoPagamento': {
         if (!f.reserva) { setFluxo(null); return { texto: t(lang, 'iaNaoEntendi') }; }
-        const atual = await buscarReserva(f.reserva.id).catch(() => null);
-        if (!atual || /cancel/i.test(atual.status)) {
+        let atual: Reserva;
+        try {
+          atual = await buscarReserva(f.reserva.id);
+        } catch {
+          return { texto: t(lang, 'iaErro') };
+        }
+        if (/cancel/i.test(atual.status)) {
           setFluxo(null);
           return { texto: t(lang, 'iaResReservaCancelada') };
         }
@@ -1308,7 +1340,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       }
       case 'fazerCheckin': {
         if (!hospede) return { texto: t(lang, 'iaRespEstadiaVisitante'), acao: 'login' };
-        const reservas = await minhasReservas().catch(() => []);
+        const reservas = await minhasReservas().catch(() => null);
+        if (!reservas) return { texto: t(lang, 'iaErro') };
         const cands = reservasAtivas(reservas)
           .filter((r) => /pag/i.test(r.status) && !r.checkinFeito && r.checkout >= hojeISO())
           .sort((a, b) => (a.checkin < b.checkin ? -1 : 1));
@@ -1324,7 +1357,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       }
       case 'fazerCheckout': {
         if (!hospede) return { texto: t(lang, 'iaRespEstadiaVisitante'), acao: 'login' };
-        const reservas = await minhasReservas().catch(() => []);
+        const reservas = await minhasReservas().catch(() => null);
+        if (!reservas) return { texto: t(lang, 'iaErro') };
         const cands = reservasAtivas(reservas)
           .filter((r) => /pag/i.test(r.status) && r.checkin <= hojeISO() && r.checkout >= hojeISO())
           .sort((a, b) => (a.checkout < b.checkout ? -1 : 1));
@@ -1348,7 +1382,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       }
       case 'cancelar': {
         if (!hospede) return { texto: t(lang, 'iaRespCancelar'), acao: 'login' };
-        const reservas = await minhasReservas().catch(() => []);
+        const reservas = await minhasReservas().catch(() => null);
+        if (!reservas) return { texto: t(lang, 'iaErro') };
         const ativas = reservasAtivas(reservas);
         if (ativas.length === 0) return { texto: t(lang, 'iaAcaoCancelSemReserva') };
         if (ativas.length === 1) {
@@ -1384,7 +1419,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       }
       case 'pedirQuarto': {
         if (!hospede) return { texto: t(lang, 'iaRespEstadiaVisitante'), acao: 'login' };
-        const reservas = await minhasReservas().catch(() => []);
+        const reservas = await minhasReservas().catch(() => null);
+        if (!reservas) return { texto: t(lang, 'iaErro') };
         // Estadia atual primeiro; depois uma estadia paga com check-in online já
         // feito (chegada futura) e, por último, uma próxima reserva paga.
         const pagaComCheckin = reservasAtivas(reservas)
@@ -1392,7 +1428,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
           .sort((a, b) => (a.checkin < b.checkin ? -1 : 1))[0];
         const ativa = estadiaParaCheckout(reservas) ?? pagaComCheckin ?? proximaParaCheckin(reservas);
         if (!ativa) return { texto: t(lang, 'iaAcaoPedidoSemReserva') };
-        const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
+        const itens = await listarFrigobar().catch(() => null);
+        if (!itens) return { texto: t(lang, 'iaErro') };
         const item = detectarItemMenu(pergunta, itens);
         if (!item) {
           const a: FluxoAcao = { tipo: 'pedido', etapa: 'item', reserva: ativa };
@@ -1483,7 +1520,14 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
           };
         }
         // etapa 'confirmar'
-        if (ehSim(pergunta) && a.papel) {
+        if (ehConfirmacaoExplicita(pergunta) && a.papel) {
+          const info = await getInfo().catch(() => null);
+          if (!info?.demonstracao) {
+            const usuario = a.papel.usuario;
+            setAcao(null);
+            onAbrirLogin(usuario, 'login');
+            return { texto: t(lang, 'iaAcaoLoginAberto').replace('{email}', usuario) };
+          }
           try {
             const s = await loginDemo(a.papel.usuario);
             guardarSessao(s);
@@ -1535,7 +1579,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
           };
         }
         // etapa 'confirmar'
-        if (ehSim(pergunta) && a.reserva && a.documento && a.documentoTipo) {
+        if (ehConfirmacaoExplicita(pergunta) && a.reserva && a.documento && a.documentoTipo) {
           try {
             const r = await checkinOnline(a.reserva.id, {
               nomeCompleto: a.reserva.hospedeNome,
@@ -1553,7 +1597,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
             let chave = '';
             try {
               const l = await liberarChave(a.reserva.id);
-              chave = l.chaveDigital;
+              chave = chavePodeExibir(l) ? l.chaveDigital : '';
             } catch {
               chave = '';
             }
@@ -1593,7 +1637,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
           };
         }
         // etapa 'confirmar'
-        if (ehSim(pergunta) && a.reserva) {
+        if (ehConfirmacaoExplicita(pergunta) && a.reserva) {
           try {
             const ex = await getExtrato(a.reserva.id).catch(() => null);
             const saldo = ex?.saldoRestante ?? a.reserva.saldoRestante;
@@ -1663,7 +1707,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
           };
         }
         // etapa 'confirmar'
-        if (ehSim(pergunta) && a.reserva) {
+        if (ehConfirmacaoExplicita(pergunta) && a.reserva) {
           try {
             await cancelarReserva(a.reserva.id);
             const quarto = a.reserva.quartoNumero;
@@ -1695,7 +1739,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
           return iniciarTrocaPlano(plano);
         }
         // etapa 'confirmar'
-        if (ehSim(pergunta) && a.plano && sessao) {
+        if (ehConfirmacaoExplicita(pergunta) && a.plano && sessao) {
           try {
             const r = await trocarPlano(a.plano);
             onLogin({ ...sessao, plano: r.plano || a.plano });
@@ -1717,7 +1761,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       }
       case 'pedido': {
         if (a.etapa === 'item') {
-          const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
+          const itens = await listarFrigobar().catch(() => null);
+        if (!itens) return { texto: t(lang, 'iaErro') };
           const item = detectarItemMenu(pergunta, itens);
           if (!item) return { texto: t(lang, 'iaAcaoPedidoPergItem').replace('{itens}', listaItensMenu(itens)) };
           const qtd = extrairQuantidade(pergunta) ?? 1;
@@ -1736,7 +1781,8 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         if (a.reserva && a.item) {
           const qtd = extrairQuantidade(pergunta);
           if (qtd != null && !ehSim(pergunta)) {
-            const itens = await listarFrigobar().catch(() => FRIGOBAR_FALLBACK);
+            const itens = await listarFrigobar().catch(() => null);
+        if (!itens) return { texto: t(lang, 'iaErro') };
             const precoUnit = itens.find((i) => i.item === a.item)?.preco ?? 0;
             const na = { ...a, quantidade: qtd, preco: precoUnit * qtd };
             setAcao(na);
@@ -1748,7 +1794,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
               opcoes: [t(lang, 'iaResSim'), t(lang, 'iaResNao')],
             };
           }
-          if (ehSim(pergunta)) {
+          if (ehConfirmacaoExplicita(pergunta)) {
             try {
               await pedirNoQuarto(a.reserva.id, a.item, a.quantidade ?? 1);
               const r = a.reserva;
@@ -1868,7 +1914,9 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
     const acaoAtiva = acaoRef.current != null;
     const intencao = acaoAtiva || fluxoAtivo ? '' : detectarIntencao(pergunta, FRIGOBAR_FALLBACK);
     const acaoIntencao = ['login', 'criarConta', 'fazerCheckin', 'fazerCheckout', 'cancelar', 'trocarPlano', 'pedirQuarto', 'idioma'].includes(intencao);
-    const [resp] = await Promise.all([
+    let resp: RespostaIA;
+    try {
+      [resp] = await Promise.all([
       fluxoAtivo
         ? processarFluxo(pergunta)
         : acaoAtiva
@@ -1879,7 +1927,10 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
               ? iniciarFluxo(pergunta)
               : construirResposta(lang, sessao, pergunta),
       new Promise((r) => setTimeout(r, 650)),
-    ]);
+      ]);
+    } catch {
+      resp = { texto: t(lang, 'iaErro') };
+    }
     // Botão "Cancelar" visível em todas as etapas da reserva (menos
     // aguardando pagamento, com a reserva já travada).
     let opcoes = resp.opcoes;

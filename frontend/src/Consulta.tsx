@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  BRL, alterarDatasConsulta, cancelarConsulta, consultarReserva, previsaoCancelamentoConsulta,
+  BRL, CHAVE_MASCARADA, alterarDatasConsulta, cancelarConsulta, chavePodeExibir, consultarReserva, hojeMais, lerSessao, previsaoCancelamentoConsulta,
   type PrevisaoCancelamento, type Reserva,
 } from './api';
 import { Modal, Campo } from './components';
@@ -34,6 +34,10 @@ export function ConsultarReservaModal({
   const [alterando, setAlterando] = useState(false);
   const [novaCi, setNovaCi] = useState('');
   const [novaCo, setNovaCo] = useState('');
+  /** E-mail/código da consulta que deu certo: cancelar/alterar usam ESTES,
+   *  mesmo se a pessoa editar os campos depois. */
+  const [consultaFeita, setConsultaFeita] = useState<{ codigo: string; email: string } | null>(null);
+  const [ocupado, setOcupado] = useState(false);
 
   const statusLabel: Record<string, string> = {
     TRAVADA: 'Travada (aguardando pagamento)', AGUARDANDO_PIX: 'Aguardando PIX',
@@ -51,9 +55,12 @@ export function ConsultarReservaModal({
       setErro(t(lang, 'reservaNaoEncontrada'));
       return;
     }
+    if (carregando) return;
     setCarregando(true);
     try {
       const r = await consultarReserva(codigo.trim(), email.trim());
+      setConsultaFeita({ codigo: codigo.trim(), email: email.trim() });
+      setPrevia(null);
       setReserva(r);
       setNovaCi(r.checkin);
       setNovaCo(r.checkout);
@@ -65,19 +72,30 @@ export function ConsultarReservaModal({
     }
   }
 
+  // Cancelar/alterar exigem o dono logado: deslogado, pede login pelo
+  // fluxo existente (mesmo do botão Pagar), sem mudar o layout.
+  function exigirLogin(): boolean {
+    if (lerSessao()) return false;
+    notify('Entre na sua conta para cancelar ou alterar a reserva.');
+    onAbrirLogin();
+    return true;
+  }
+
   async function pedirCancelar() {
-    if (!reserva) return;
+    if (!reserva || ocupado || exigirLogin()) return;
+    setOcupado(true);
     try {
-      setPrevia(await previsaoCancelamentoConsulta(reserva.id, email.trim()));
+      setPrevia(await previsaoCancelamentoConsulta(consultaFeita?.codigo ?? reserva.id, consultaFeita?.email ?? ''));
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui calcular a multa do cancelamento.');
-    }
+    } finally { setOcupado(false); }
   }
 
   async function confirmarCancelar() {
-    if (!reserva) return;
+    if (!reserva || ocupado || exigirLogin()) return;
+    setOcupado(true);
     try {
-      const r = await cancelarConsulta(reserva.id, email.trim());
+      const r = await cancelarConsulta(consultaFeita?.codigo ?? reserva.id, consultaFeita?.email ?? '');
       setReserva(r);
       setPrevia(null);
       notify(r.multaCancelamento > 0
@@ -85,21 +103,25 @@ export function ConsultarReservaModal({
         : 'Reserva cancelada — o quarto ficou livre na hora.');
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui cancelar a reserva.');
-    }
+    } finally { setOcupado(false); }
   }
 
   async function mudarDatas(aceitarTrocaPara?: number | null) {
-    if (!reserva) return;
+    if (!reserva || ocupado || exigirLogin()) return;
     setErro('');
     setMsg('');
+    if (!novaCi || novaCi < hojeMais(0)) { setErro('O novo check-in não pode ser no passado.'); return; }
+    if (!novaCo || novaCo <= novaCi) { setErro('O check-out precisa ser depois do check-in.'); return; }
+    if (!aceitarTrocaPara && !window.confirm(`Mudar a reserva do quarto ${reserva.quartoNumero} para ${dataBR(novaCi)} → ${dataBR(novaCo)}?`)) return;
+    setOcupado(true);
     try {
-      const res = await alterarDatasConsulta(reserva.id, email.trim(), novaCi, novaCo, aceitarTrocaPara ?? null);
+      const res = await alterarDatasConsulta(consultaFeita?.codigo ?? reserva.id, consultaFeita?.email ?? '', novaCi, novaCo, aceitarTrocaPara ?? null);
       if (res.conflito) {
         const aceitar = res.quartoSugerido
           ? window.confirm(`${res.mensagem} ${t(lang, 'aceitarTrocaQuarto').replace('{n}', String(res.quartoSugerido))}`)
           : false;
         if (aceitar && res.quartoSugerido) {
-          const r2 = await alterarDatasConsulta(reserva.id, email.trim(), novaCi, novaCo, res.quartoSugerido);
+          const r2 = await alterarDatasConsulta(consultaFeita?.codigo ?? reserva.id, consultaFeita?.email ?? '', novaCi, novaCo, res.quartoSugerido);
           setReserva(r2.reserva);
           setMsg(r2.mensagem);
           setAlterando(false);
@@ -113,7 +135,7 @@ export function ConsultarReservaModal({
       setAlterando(false);
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui alterar as datas.');
-    }
+    } finally { setOcupado(false); }
   }
 
   return (
@@ -144,7 +166,7 @@ export function ConsultarReservaModal({
             <span className={`badge ${reserva.status === 'PAGA' ? 'pago' : reserva.status === 'CANCELADA' ? 'devendo' : 'aguardando'}`}>
               {statusLabel[reserva.status] ?? reserva.status}
             </span>{' '}
-            {reserva.chaveDigital ? <span className="badge info">Chave {reserva.chaveDigital}</span> : null}{' '}
+            {reserva.chaveDigital ? <span className="badge info">Chave {chavePodeExibir(reserva) ? reserva.chaveDigital : CHAVE_MASCARADA}</span> : null}{' '}
             {reserva.checkinFeito ? <span className="badge pago">Check-in feito</span> : null}
           </p>
           {(reserva.adicionais ?? []).length > 0 && (
@@ -189,7 +211,7 @@ export function ConsultarReservaModal({
                 >
                   {t(lang, 'alterarDatas')}
                 </button>
-                <button className="btn btn-outline btn-sm" onClick={() => void pedirCancelar()}>
+                <button className="btn btn-outline btn-sm" disabled={ocupado} onClick={() => void pedirCancelar()}>
                   {t(lang, 'cancelar')} reserva
                 </button>
               </>
@@ -217,7 +239,7 @@ export function ConsultarReservaModal({
                 <br />
                 {t(lang, 'valorLiquido')}: <strong>{BRL(previa.valorLiquido)}</strong>
               </p>
-              <button className="btn btn-gold btn-sm" onClick={() => void confirmarCancelar()}>
+              <button className="btn btn-gold btn-sm" disabled={ocupado} onClick={() => void confirmarCancelar()}>
                 {t(lang, 'confirmar')}
               </button>{' '}
               <button className="btn btn-outline btn-sm" onClick={() => setPrevia(null)}>
@@ -237,17 +259,17 @@ export function ConsultarReservaModal({
                 <Campo label={t(lang, 'checkin')}>
                   <span className="data-br">
                     <span>{dataBR(novaCi) || 'dd/mm/aaaa'}</span>
-                    <input type="date" lang="pt-BR" value={novaCi} onChange={(e) => setNovaCi(e.target.value)} />
+                    <input type="date" lang="pt-BR" value={novaCi} min={hojeMais(0)} onChange={(e) => setNovaCi(e.target.value)} />
                   </span>
                 </Campo>
                 <Campo label={t(lang, 'checkout')}>
                   <span className="data-br">
                     <span>{dataBR(novaCo) || 'dd/mm/aaaa'}</span>
-                    <input type="date" lang="pt-BR" value={novaCo} onChange={(e) => setNovaCo(e.target.value)} />
+                    <input type="date" lang="pt-BR" value={novaCo} min={hojeMais(1)} onChange={(e) => setNovaCo(e.target.value)} />
                   </span>
                 </Campo>
               </div>
-              <button className="btn btn-gold btn-sm" onClick={() => void mudarDatas()}>
+              <button className="btn btn-gold btn-sm" disabled={ocupado} onClick={() => void mudarDatas()}>
                 {t(lang, 'aplicarNovasDatas')}
               </button>{' '}
               <button className="btn btn-outline btn-sm" onClick={() => setAlterando(false)}>

@@ -21,6 +21,8 @@ export interface Sessao {
   plano?: string | null;
   pontos?: number;
   demonstracao?: boolean;
+  /** Expiração local da sessão (epoch ms) — sessão vencida não é restaurada. */
+  expiraEm?: number;
 }
 
 export interface Quarto {
@@ -313,23 +315,104 @@ export function aplicarAcessibilidade(config: Partial<ConfigConta> | null | unde
 }
 
 const SESSAO_KEY = 'imperial-sessao';
+/** Disparado quando a API responde 401 fora do login: o App faz logout limpo. */
+export const SESSAO_EXPIRADA_EVENTO = 'imperial-sessao-expirada';
+const SESSAO_DURACAO_MS = 12 * 60 * 60 * 1000;
+
+function sessaoValida(v: unknown): v is Sessao {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return typeof o.token === 'string' && o.token.length > 0
+    && typeof o.usuario === 'string' && o.usuario.length > 0
+    && typeof o.nome === 'string' && typeof o.cargo === 'string';
+}
 
 export function lerSessao(): Sessao | null {
   try {
     const raw = localStorage.getItem(SESSAO_KEY);
-    return raw ? (JSON.parse(raw) as Sessao) : null;
+    if (!raw) return null;
+    const dados: unknown = JSON.parse(raw);
+    // Sessão corrompida (formato antigo, edição manual, JSON quebrado)
+    // nunca pode derrubar a tela: limpa e segue como visitante.
+    if (!sessaoValida(dados)) { localStorage.removeItem(SESSAO_KEY); return null; }
+    if (typeof dados.expiraEm === 'number' && dados.expiraEm <= Date.now()) {
+      localStorage.removeItem(SESSAO_KEY);
+      return null;
+    }
+    return dados;
   } catch {
+    try { localStorage.removeItem(SESSAO_KEY); } catch { /* sem storage */ }
     return null;
   }
 }
 
 export function guardarSessao(s: Sessao | null) {
-  if (s) localStorage.setItem(SESSAO_KEY, JSON.stringify(s));
-  else localStorage.removeItem(SESSAO_KEY);
+  try {
+    if (!s) { localStorage.removeItem(SESSAO_KEY); return; }
+    const comExpiracao: Sessao = { ...s, expiraEm: s.expiraEm && s.expiraEm > Date.now() ? s.expiraEm : Date.now() + SESSAO_DURACAO_MS };
+    try {
+      localStorage.setItem(SESSAO_KEY, JSON.stringify(comExpiracao));
+    } catch {
+      // Foto de perfil grande pode estourar a cota: guarda sem a foto
+      // em vez de perder a sessão inteira no próximo carregamento.
+      localStorage.setItem(SESSAO_KEY, JSON.stringify({ ...comExpiracao, foto: '' }));
+    }
+  } catch { /* navegador sem localStorage: sessão só nesta página */ }
+}
+
+/** Idioma do visitante persiste no navegador (validado contra a lista). */
+const IDIOMA_KEY = 'imperial-idioma';
+export function lerIdiomaSalvo(validos: string[]): string | null {
+  try {
+    const v = localStorage.getItem(IDIOMA_KEY);
+    return v && validos.includes(v) ? v : null;
+  } catch { return null; }
+}
+export function guardarIdiomaSalvo(idioma: string) {
+  try { localStorage.setItem(IDIOMA_KEY, idioma); } catch { /* sem storage */ }
 }
 
 export function ehHospede(s: Sessao | null): boolean {
   return !!s && (s.cargo === 'Hóspede' || s.cargo === 'Cliente' || s.cargo === 'CLIENTE');
+}
+
+/** Erro da API com status HTTP (0 = rede/timeout) e corpo, quando houver. */
+export type ErroApi = Error & { status?: number; dados?: unknown };
+
+function mensagemAmigavel(dados: unknown, status: number): string {
+  if (dados && typeof dados === 'object') {
+    const o = dados as Record<string, unknown>;
+    for (const chave of ['erro', 'mensagem', 'message', 'detail', 'title']) {
+      const v = o[chave];
+      if (typeof v === 'string' && v.trim() && !/<[a-z][\s\S]*>/i.test(v)) return v.trim().slice(0, 300);
+    }
+  }
+  if (status === 401) return 'Sua sessão expirou. Entre novamente.';
+  if (status === 403) return 'Você não tem permissão para esta ação.';
+  if (status === 404) return 'Não encontrei o que você procura.';
+  if (status === 409) return 'Isso mudou agora há pouco. Atualize e tente de novo.';
+  if (status >= 500) return 'O servidor teve um problema. Tente de novo em instantes.';
+  return `Não consegui concluir (erro ${status}). Tente de novo.`;
+}
+
+/** Normaliza arrays que o servidor pode mandar null/ausentes — tela nunca quebra por isso. */
+function normalizarResposta(dados: unknown): unknown {
+  if (Array.isArray(dados)) { dados.forEach((d) => normalizarResposta(d)); return dados; }
+  if (!dados || typeof dados !== 'object') return dados;
+  const foto = (dados as Record<string, unknown>).foto;
+  if (typeof foto === 'string' && foto.startsWith('/') && !foto.startsWith('//')) {
+    // Foto vinda da API como /media/... precisa do BASE_URL em subpasta.
+    (dados as Record<string, unknown>).foto = `${import.meta.env.BASE_URL}${foto.slice(1)}`;
+  }
+  const o = dados as Record<string, unknown>;
+  for (const chave of ['consumos', 'adicionais', 'precosNoite', 'notificacoes', 'reservas', 'alertas', 'temporadas', 'papeis', 'limpezasPendentes', 'manutencoes', 'mensagens']) {
+    if (chave in o && !Array.isArray(o[chave])) o[chave] = [];
+  }
+  if ('config' in o && (!o.config || typeof o.config !== 'object')) o.config = { ...CONFIG_PADRAO };
+  if ('clube' in o && (!o.clube || typeof o.clube !== 'object')) {
+    o.clube = { nome: '', nivel: '', multiplicador: '1', pontos: 0, pontosVitalicios: 0, pontosParaProximoNivel: 0, aniversarioEsteMes: false, dataNascimento: '' };
+  }
+  return o;
 }
 
 export async function api<T>(path: string, opts: RequestInit = {}, token?: string | null): Promise<T> {
@@ -337,22 +420,56 @@ export async function api<T>(path: string, opts: RequestInit = {}, token?: strin
   if (opts.headers) Object.assign(headers, opts.headers as Record<string, string>);
   const t = token ?? lerSessao()?.token;
   if (t) headers['X-Auth-Token'] = t;
-  const r = await fetch(path, { ...opts, headers });
-  const texto = await r.text();
+  // Timeout: nenhuma chamada pode deixar a tela "carregando" para sempre.
+  const controle = new AbortController();
+  const timer = window.setTimeout(() => controle.abort(), 20000);
+  const sinalExterno = opts.signal;
+  if (sinalExterno) {
+    if (sinalExterno.aborted) controle.abort();
+    else sinalExterno.addEventListener('abort', () => controle.abort(), { once: true });
+  }
+  let r: Response;
+  try {
+    // BASE_URL: em subpasta (/hotel/), /api vira /hotel/api.
+    const url = path.startsWith('/') ? `${import.meta.env.BASE_URL}${path.slice(1)}` : path;
+    r = await fetch(url, { ...opts, headers, signal: controle.signal });
+  } catch (e) {
+    const abortado = e instanceof DOMException && e.name === 'AbortError';
+    const err = new Error(abortado && !sinalExterno?.aborted
+      ? 'A conexão demorou demais. Verifique sua internet e tente de novo.'
+      : 'Não consegui falar com o servidor. Verifique sua conexão e tente de novo.') as ErroApi;
+    err.status = 0;
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
+  const texto = await r.text().catch(() => '');
   let dados: unknown = {};
   try {
     dados = texto ? JSON.parse(texto) : {};
   } catch {
-    dados = { erro: texto };
+    dados = {};
   }
   if (!r.ok) {
-    const msg = (dados as { erro?: string }).erro || `Erro ${r.status}`;
-    const err = new Error(msg) as Error & { status?: number; dados?: unknown };
+    // 401 fora do login/cadastro = sessão expirada: limpa a sessão local
+    // (só se for a mesma) e avisa o App para fechar overlays e avisar.
+    const ehAuth = path.startsWith('/api/auth/');
+    if (r.status === 401 && !ehAuth && t && lerSessao()?.token === t) {
+      guardarSessao(null);
+      window.dispatchEvent(new Event(SESSAO_EXPIRADA_EVENTO));
+    }
+    const err = new Error(mensagemAmigavel(dados, r.status)) as ErroApi;
     err.status = r.status;
     err.dados = dados;
     throw err;
   }
-  return dados as T;
+  return normalizarResposta(dados) as T;
+}
+
+/** Endpoint de lista: null/objeto inesperado vira lista vazia, nunca quebra a tela. */
+async function apiLista<T>(path: string, opts: RequestInit = {}): Promise<T[]> {
+  const dados = await api<unknown>(path, opts);
+  return Array.isArray(dados) ? (dados as T[]) : [];
 }
 
 // ---- auth ----
@@ -395,8 +512,8 @@ export const trocarSenha = (senhaAtual: string, senhaNova: string, confirmacao: 
 export const salvarConfig = (config: Partial<ConfigConta>) =>
   api<{ status: string; config: ConfigConta }>('/api/conta/config', { method: 'POST', body: JSON.stringify({ config }) });
 export const exportarDados = () => api<Record<string, unknown>>('/api/conta/exportar');
-export const excluirConta = () =>
-  api<{ status: string; mensagem: string }>('/api/conta', { method: 'DELETE', body: JSON.stringify({ confirmar: true }) });
+export const excluirConta = (senha: string) =>
+  api<{ status: string; mensagem: string }>('/api/conta', { method: 'DELETE', body: JSON.stringify({ confirmar: true, senha }) });
 export const trocarPlano = (plano: string) =>
   api<{ plano: string; desconto: string; mensalidade: number; mensagem: string }>('/api/conta/plano', {
     method: 'POST',
@@ -415,7 +532,7 @@ export const marcarNotificacoesLidas = () =>
   api('/api/notificacoes/lidas', { method: 'POST', body: '{}' });
 
 // ---- cartões ----
-export const listarCartoes = () => api<CartaoSalvo[]>('/api/cartoes');
+export const listarCartoes = () => apiLista<CartaoSalvo>('/api/cartoes');
 export const salvarCartao = (numeroCartao: string, nomeTitular: string, validade: string) =>
   api<CartaoSalvo>('/api/cartoes', { method: 'POST', body: JSON.stringify({ numeroCartao, nomeTitular, validade }) });
 export const removerCartao = (id: number) => api(`/api/cartoes/${id}`, { method: 'DELETE' });
@@ -451,24 +568,39 @@ export interface QuartoLivre {
   diaria: number;
 }
 export const quartosLivres = (checkin: string, checkout: string) =>
-  api<QuartoLivre[]>(`/api/quartos/livres?checkin=${checkin}&checkout=${checkout}`);
+  apiLista<QuartoLivre>(`/api/quartos/livres?checkin=${checkin}&checkout=${checkout}`);
 
 export interface PapelEquipe {
   usuario: string;
   cargo: string;
   setor: string;
 }
-export const papeisEquipe = () =>
-  api<{ total: number; papeis: PapelEquipe[] }>('/api/equipe/papeis');
+// /equipe/papeis exige login de equipe: deslogado (ou hóspede) NÃO chama
+// a API — devolve o cache da sessão ou o total conhecido, em silêncio.
+let cachePapeisEquipe: { total: number; papeis: PapelEquipe[] } | null = null;
+export const papeisEquipe = async (): Promise<{ total: number; papeis: PapelEquipe[] }> => {
+  const sessao = lerSessao();
+  if (!sessao || ehHospede(sessao)) return cachePapeisEquipe ?? { total: 32, papeis: [] };
+  try {
+    cachePapeisEquipe = await api<{ total: number; papeis: PapelEquipe[] }>('/api/equipe/papeis');
+    return cachePapeisEquipe;
+  } catch {
+    return cachePapeisEquipe ?? { total: 32, papeis: [] };
+  }
+};
 
 // ---- quartos / mapa / frigobar / info ----
-export const listarQuartos = () => api<Quarto[]>('/api/quartos');
-export const mapaQuartos = () => api<QuartoMapa[]>('/api/quartos/mapa');
-export const listarFrigobar = () => api<{ item: string; preco: number }[]>('/api/frigobar');
-export const getInfo = () =>
-  api<{ hotel: string; pagamento: string; demonstracao: boolean; aviso: string; travaMinutos: number; pixMinutos: number }>(
-    '/api/info',
-  );
+export const listarQuartos = () => apiLista<Quarto>('/api/quartos');
+export const mapaQuartos = () => apiLista<QuartoMapa>('/api/quartos/mapa');
+export const listarFrigobar = () => apiLista<{ item: string; preco: number }>('/api/frigobar');
+export interface InfoHotel { hotel: string; pagamento: string; demonstracao: boolean; aviso: string; travaMinutos: number; pixMinutos: number }
+let infoCache: { em: number; promessa: Promise<InfoHotel> } | null = null;
+export const getInfo = (): Promise<InfoHotel> => {
+  if (infoCache && Date.now() - infoCache.em < 60000) return infoCache.promessa;
+  const promessa = api<InfoHotel>('/api/info').catch((e) => { infoCache = null; throw e; });
+  infoCache = { em: Date.now(), promessa };
+  return promessa;
+};
 
 // ---- presença: sessões reais com o site aberto (sem login) ----
 export interface Presenca {
@@ -518,7 +650,7 @@ export const previsaoCancelamentoConsulta = (codigo: string, email: string) =>
 /** Marca uma reserva como No-Show (só a Recepção). */
 export const marcarNoShow = (id: string) =>
   api<Reserva>(`/api/reservas/${id}/no-show`, { method: 'POST', body: '{}' });
-export const minhasReservas = () => api<Reserva[]>('/api/minhas-reservas');
+export const minhasReservas = () => apiLista<Reserva>('/api/minhas-reservas');
 
 // ---- consulta pública por código + e-mail (história 3a, sem login) ----
 export const consultarReserva = (codigo: string, email: string) =>
@@ -626,7 +758,7 @@ export const ficarMaisDias = (id: string, dias: number, aceitarTrocaPara?: numbe
 // ---- precificação por noite e cupons (lote 2, história 3) ----
 /** Preço de cada noite de uma estadia (público — a revisão mostra antes de fechar). */
 export const precoNoites = (quartoNumero: number, checkin: string, checkout: string) =>
-  api<PrecoNoite[]>(`/api/reservas/preco-noites?quarto=${quartoNumero}&checkin=${checkin}&checkout=${checkout}`);
+  apiLista<PrecoNoite>(`/api/reservas/preco-noites?quarto=${quartoNumero}&checkin=${checkin}&checkout=${checkout}`);
 export interface ValidacaoCupom {
   valido: boolean;
   codigo: string;
@@ -649,7 +781,7 @@ export interface RealocacaoOpcao {
   diariaEfetiva: number;
 }
 export const realocacaoOpcoes = (id: string) =>
-  api<RealocacaoOpcao[]>(`/api/reservas/${id}/realocacao-opcoes`);
+  apiLista<RealocacaoOpcao>(`/api/reservas/${id}/realocacao-opcoes`);
 export const realocarReserva = (id: string, novoQuarto: number, isentarDiferenca?: boolean, motivo?: string | null) =>
   api<Reserva>(`/api/reservas/${id}/realocar`, {
     method: 'POST',
@@ -687,7 +819,7 @@ export interface Cupom {
   ativo: boolean;
   usos?: number;
 }
-export const listarCupons = () => api<Cupom[]>('/api/admin/cupons');
+export const listarCupons = () => apiLista<Cupom>('/api/admin/cupons');
 export const criarCupom = (c: Cupom) =>
   api<Cupom>('/api/admin/cupons', { method: 'POST', body: JSON.stringify(c) });
 export const atualizarCupom = (id: number, c: Cupom) =>
@@ -782,7 +914,7 @@ export const encerrarManutencao = (numero: number) =>
   api<{ quarto: number; emManutencao: boolean; emLimpeza: boolean }>(
     `/api/equipe/manutencao/${numero}/encerrar`, { method: 'POST', body: '{}' },
   );
-export const listarManutencoes = () => api<Manutencao[]>('/api/equipe/manutencoes');
+export const listarManutencoes = () => apiLista<Manutencao>('/api/equipe/manutencoes');
 
 // ---- painel gerencial (história 3): só Gerente Geral e Proprietário ----
 export type PeriodoKpi = 'hoje' | '7dias' | 'mes';
@@ -811,7 +943,7 @@ export interface Auditoria {
   valorNovo: string;
   detalhes: string;
 }
-export const listarAuditoria = () => api<Auditoria[]>('/api/admin/auditoria');
+export const listarAuditoria = () => apiLista<Auditoria>('/api/admin/auditoria');
 export interface PoliticaCancelamento {
   janelaGratuitaHoras: number;
   modoMulta: string;
@@ -823,8 +955,8 @@ export const salvarPoliticaCancelamento = (janelaGratuitaHoras: number, modoMult
     method: 'PUT',
     body: JSON.stringify({ janelaGratuitaHoras, modoMulta, percentualMulta }),
   });
-export const chegadasHoje = () => api<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }[]>('/api/equipe/chegadas-hoje');
-export const saidasHoje = () => api<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }[]>('/api/equipe/saidas-hoje');
+export const chegadasHoje = () => apiLista<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }>('/api/equipe/chegadas-hoje');
+export const saidasHoje = () => apiLista<{ reservaId: string; hospede: string; quarto: number; checkin: string; checkout: string; status: string; checkinFeito: boolean; checkoutFeito: boolean; documento: string; telefone: string; horaChegada: string }>('/api/equipe/saidas-hoje');
 export const meuPainel = () => api<Record<string, unknown>>('/api/meu-painel');
 export const painelAdmin = () => api<Record<string, unknown>>('/api/admin/painel');
 export interface UsuarioAdmin {
@@ -837,7 +969,7 @@ export interface UsuarioAdmin {
   pontos: number;
   dataNascimento: string;
 }
-export const listarUsuarios = () => api<UsuarioAdmin[]>('/api/admin/usuarios');
+export const listarUsuarios = () => apiLista<UsuarioAdmin>('/api/admin/usuarios');
 export const salvarPainelAdmin = (conteudoJson: string) =>
   api('/api/admin/painel', { method: 'PUT', body: JSON.stringify({ conteudoJson }) });
 export const criarQuarto = (q: Partial<Quarto>) =>
@@ -865,14 +997,67 @@ export function comprovanteQrTexto(r: Reserva): string {
     `HOSPEDE:${r.hospedeNome}`,
     `CHECKIN:${r.checkin}`,
     `CHECKOUT:${r.checkout}`,
-    `TOTAL:${r.totalGeral}`,
-    `CHAVE:${r.chaveDigital || ''}`,
+    `TOTAL:${numeroSeguro(r.totalGeral)}`,
+    // Sem a chave digital em texto puro: quem escaneia o QR não pode
+    // abrir a porta — a recepção confere pelo código da reserva.
   ].join('|');
 }
 
 // ---- util ----
+export function numeroSeguro(v: number | string | null | undefined): number {
+  const n = typeof v === 'string' ? parseNumeroBR(v) : Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** Parse pt-BR tolerante: "1.234,56", "1234.56", "R$ 49,90" → número; lixo → NaN. */
+export function parseNumeroBR(v: string | number | null | undefined): number {
+  if (typeof v === 'number') return v;
+  if (!v) return NaN;
+  let s = String(v).trim().replace(/R\$/gi, '').replace(/\s/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 export const BRL = (v: number | string | null | undefined) =>
-  Number(v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  numeroSeguro(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+/**
+ * A chave digital só pode aparecer depois de pagamento + check-in +
+ * liberação das 11h (o servidor marca chaveLiberada). Antes disso a
+ * tela mostra máscara — nunca o código de verdade.
+ */
+export function chavePodeExibir(r: { chaveDigital?: string; chaveLiberada?: boolean; checkinFeito?: boolean; status?: string } | null | undefined): boolean {
+  if (!r?.chaveDigital || r.chaveLiberada !== true) return false;
+  if (r.checkinFeito === false) return false;
+  if (r.status && ['CANCELADA', 'NO_SHOW', 'TRAVADA', 'AGUARDANDO_PIX', 'CHECKIN_BLOQUEADO'].includes(r.status)) return false;
+  return true;
+}
+export const CHAVE_MASCARADA = '••••••';
+
+/** Foto de upload: só imagem comum, até 5 MB (mesma regra em todo o site). */
+export function erroFotoArquivo(f: File): string | null {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) return 'Envie uma foto JPG, PNG ou WebP.';
+  if (f.size > 5 * 1024 * 1024) return 'A foto passou de 5 MB — escolha uma menor.';
+  if (f.size === 0) return 'O arquivo está vazio.';
+  return null;
+}
+
+/** Telefone BR plausível: 10–11 dígitos (com DDD), aceita formatação. */
+export function telefoneValido(tel: string): boolean {
+  const d = (tel ?? '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+  return d.length === 10 || d.length === 11;
+}
+
+/** Validade de cartão "MM/AA" (aceita só dígitos) ainda não vencida. */
+export function validadeCartaoValida(v: string): boolean {
+  const d = (v ?? '').replace(/\D/g, '');
+  if (d.length !== 4) return false;
+  const mes = +d.slice(0, 2);
+  if (mes < 1 || mes > 12) return false;
+  return new Date(2000 + +d.slice(2), mes, 0, 23, 59, 59).getTime() >= Date.now();
+}
 
 export function hojeMais(dias: number): string {
   // Data LOCAL (não UTC): toISOString() devolvia a data de UTC, então à noite
@@ -960,14 +1145,14 @@ export interface StoryChat {
   meu: boolean;
 }
 
-export const listarConversasChat = () => api<ConversaChatResumo[]>('/api/chat/conversas');
+export const listarConversasChat = () => apiLista<ConversaChatResumo>('/api/chat/conversas');
 export const abrirConversaChat = (canal: CanalChat) => api<ConversaChatDetalhe>(`/api/chat/conversas/${canal}`);
 export const enviarMensagemChat = (canal: CanalChat, texto: string, foto: string) =>
   api<MensagemChat>(`/api/chat/conversas/${canal}/mensagens`, { method: 'POST', body: JSON.stringify({ texto, foto }) });
 export const marcarChatLido = (conversaId: string) =>
   api<{ lidas: number }>(`/api/chat/conversas/${conversaId}/ler`, { method: 'POST', body: '{}' });
 export const meuCanalChat = () => api<{ canal: string }>('/api/chat/meu-canal');
-export const listarConversasEquipe = () => api<ConversaChatResumo[]>('/api/chat/equipe/conversas');
+export const listarConversasEquipe = () => apiLista<ConversaChatResumo>('/api/chat/equipe/conversas');
 export const abrirConversaEquipe = (conversaId: string) =>
   api<ConversaChatDetalhe>(`/api/chat/equipe/conversas/${conversaId}`);
 export const enviarMensagemEquipe = (conversaId: string, texto: string, foto: string) =>
@@ -976,7 +1161,7 @@ export const marcarChatLidoEquipe = (conversaId: string) =>
   api<{ lidas: number }>(`/api/chat/equipe/conversas/${conversaId}/ler`, { method: 'POST', body: '{}' });
 export const removerMensagemChat = (mensagemId: number) =>
   api(`/api/chat/mensagens/${mensagemId}`, { method: 'DELETE' });
-export const listarStories = () => api<StoryChat[]>('/api/chat/stories');
+export const listarStories = () => apiLista<StoryChat>('/api/chat/stories');
 export const postarStory = (foto: string, legenda: string) =>
   api<StoryChat>('/api/chat/stories', { method: 'POST', body: JSON.stringify({ foto, legenda }) });
 export const removerStory = (storyId: string) =>

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  BRL, alterarDatas, cancelarReserva, ficarMaisDias, getClube, getConta, getExtrato, listarCartoes,
-  listarFrigobar, minhasReservas, pedirNoQuarto, previsaoCancelamento, removerCartao, removerConsumo, salvarCartao,
-  salvarPreferencias, trocarPlano,
+  BRL, CHAVE_MASCARADA, alterarDatas, cancelarReserva, chavePodeExibir, ficarMaisDias, getClube, getConta, getExtrato, hojeMais, listarCartoes,
+  listarFrigobar, luhnValido, minhasReservas, numeroSeguro, pedirNoQuarto, previsaoCancelamento, removerCartao, removerConsumo, salvarCartao,
+  salvarPreferencias, trocarPlano, validadeCartaoValida,
   type CartaoSalvo, type Clube, type Conta, type Extrato, type PrevisaoCancelamento, type Reserva, type Sessao,
 } from './api';
 import { ComprovanteQr, PagamentoModal } from './Booking';
@@ -120,8 +120,13 @@ export function StayModal({
           </button>
         ))}
       </div>
-      {carregando && <p className="muted">{t(lang, 'carregando')}</p>}
-      {erro && <p className="msg erro">{erro}</p>}
+      {carregando && <p className="muted" role="status">{t(lang, 'carregando')}</p>}
+      {erro && !carregando && (
+        <p className="msg erro" role="alert">
+          {erro}{' '}
+          <button type="button" className="link-btn" onClick={recarregar}>{t(lang, 'tentarDeNovo')}</button>
+        </p>
+      )}
 
       {aba === 'reservas' && (
         <ReservasTab
@@ -140,7 +145,7 @@ export function StayModal({
       )}
       {aba === 'cartoes' && <CartoesTab lang={lang} sessao={sessao} notify={notify} />}
       {aba === 'prefs' && <PrefsTab lang={lang} notify={notify} />}
-      {aba === 'plano' && <PlanoTab lang={lang} notify={notify} />}
+      {aba === 'plano' && <PlanoTab lang={lang} sessao={sessao} notify={notify} onSessaoAtualizada={onSessaoAtualizada} />}
       {aba === 'config' && (
         <Configuracoes
           lang={lang} sessao={sessao}
@@ -150,7 +155,9 @@ export function StayModal({
           notify={notify}
         />
       )}
-      {aba !== 'reservas' && aba !== 'config' && !reserva && !carregando && (
+      {/* Clube, Cartões, Preferências e Plano não dependem de reserva:
+          nada de "sem reserva" nessas abas. */}
+      {(aba === 'extrato' || aba === 'pedir') && !reserva && !carregando && !erro && (
         <p className="muted">{t(lang, 'semReserva')}</p>
       )}
       {pagamentoReserva && (
@@ -158,7 +165,7 @@ export function StayModal({
           lang={lang} sessao={sessao} reserva={pagamentoReserva}
           onFechar={() => setPagamentoReserva(null)}
           notify={notify}
-          onPago={() => { setPagamentoReserva(null); notify('Pagamento aprovado — chave digital liberada!'); recarregar(); }}
+          onPago={() => { setPagamentoReserva(null); notify('Pagamento aprovado! A chave é liberada às 11h, após o check-in.'); recarregar(); }}
           onCancelar={() => setPagamentoReserva(null)}
           onAbrirLogin={onAbrirLogin}
         />
@@ -198,6 +205,8 @@ function ReservasTab({
   /** Cancelamento em dois passos: mostra a multa e o líquido antes de confirmar. */
   const [cancelandoId, setCancelandoId] = useState<string | null>(null);
   const [previa, setPrevia] = useState<PrevisaoCancelamento | null>(null);
+  /** Ação de dinheiro em andamento (estender/cancelar/datas): trava duplo clique. */
+  const [ocupado, setOcupado] = useState<string | null>(null);
   if (reservas.length === 0) return <p className="muted">{t(lang, 'semReserva')}</p>;
   const statusBadge = (s: string) =>
     s === 'PAGA' ? 'pago' : s === 'CHECKIN_BLOQUEADO' ? 'devendo' : s === 'CANCELADA' ? 'devendo' : s === 'NO_SHOW' ? 'devendo' : 'aguardando';
@@ -207,6 +216,9 @@ function ReservasTab({
     NO_SHOW: 'No-Show',
   };
   async function maisDias(r: Reserva) {
+    if (ocupado) return;
+    if (!window.confirm(`Ficar mais 2 dias no quarto ${r.quartoNumero}? O valor das diárias extras entra no extrato da reserva.`)) return;
+    setOcupado(`mais-${r.id}`);
     setMsg('');
     try {
       const res = await ficarMaisDias(r.id, 2);
@@ -226,9 +238,14 @@ function ReservasTab({
       onRecarregar();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Não consegui estender a estadia.');
-    }
+    } finally { setOcupado(null); }
   }
   async function mudarDatas(r: Reserva, aceitarTrocaPara?: number | null) {
+    if (ocupado) return;
+    if (!novaCi || novaCi < hojeMais(0)) { setMsg('O novo check-in não pode ser no passado.'); return; }
+    if (!novaCo || novaCo <= novaCi) { setMsg('O check-out precisa ser depois do check-in.'); return; }
+    if (!aceitarTrocaPara && !window.confirm(`Mudar a reserva do quarto ${r.quartoNumero} para ${dataBR(novaCi)} → ${dataBR(novaCo)}? Se o valor mudar, a diferença aparece no extrato.`)) return;
+    setOcupado(`datas-${r.id}`);
     setMsg('');
     try {
       const res = await alterarDatas(r.id, novaCi, novaCo, aceitarTrocaPara ?? null);
@@ -251,10 +268,12 @@ function ReservasTab({
       onRecarregar();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Não consegui alterar as datas.');
-    }
+    } finally { setOcupado(null); }
   }
   /** Passo 1 do cancelamento: busca a prévia (multa + líquido) e mostra antes de confirmar. */
   async function pedirCancelar(r: Reserva) {
+    if (ocupado) return;
+    setOcupado(`previa-${r.id}`);
     setMsg('');
     try {
       const p = await previsaoCancelamento(r.id);
@@ -262,10 +281,12 @@ function ReservasTab({
       setCancelandoId(r.id);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Não consegui calcular a multa do cancelamento.');
-    }
+    } finally { setOcupado(null); }
   }
   /** Passo 2: confirma o cancelamento com a multa já mostrada na tela. */
   async function confirmarCancelar(r: Reserva) {
+    if (ocupado) return;
+    setOcupado(`cancelar-${r.id}`);
     try {
       const c = await cancelarReserva(r.id);
       notify(c.multaCancelamento > 0
@@ -276,7 +297,7 @@ function ReservasTab({
       onRecarregar();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Não consegui cancelar a reserva.');
-    }
+    } finally { setOcupado(null); }
   }
   return (
     <div>
@@ -290,7 +311,7 @@ function ReservasTab({
               </p>
               <p>
                 <span className={`badge ${statusBadge(r.status)}`}>{statusLabel[r.status] ?? r.status}</span>{' '}
-                {r.chaveDigital ? <span className="badge info">Chave {r.chaveDigital}</span> : null}{' '}
+                {r.chaveDigital ? <span className="badge info">Chave {chavePodeExibir(r) ? r.chaveDigital : CHAVE_MASCARADA}</span> : null}{' '}
                 {r.checkinFeito ? <span className="badge pago">Check-in feito</span> : null}
               </p>
               {(r.adicionais ?? []).length > 0 && (
@@ -357,7 +378,7 @@ function ReservasTab({
                 </button>
               )}
               {r.status === 'PAGA' && (
-                <button className="btn btn-outline btn-sm" onClick={() => maisDias(r)}>
+                <button className="btn btn-outline btn-sm" disabled={!!ocupado} onClick={() => maisDias(r)}>
                   {t(lang, 'ficarMaisDias')} (+2)
                 </button>
               )}
@@ -380,12 +401,12 @@ function ReservasTab({
                 </button>
               )}
               {(r.status === 'TRAVADA' || r.status === 'AGUARDANDO_PIX') && (
-                <button className="btn btn-outline btn-sm" onClick={() => void pedirCancelar(r)}>
+                <button className="btn btn-outline btn-sm" disabled={!!ocupado} onClick={() => void pedirCancelar(r)}>
                   {t(lang, 'cancelar')} reserva
                 </button>
               )}
               {r.status === 'PAGA' && !r.checkinFeito && (
-                <button className="btn btn-outline btn-sm" onClick={() => void pedirCancelar(r)}>
+                <button className="btn btn-outline btn-sm" disabled={!!ocupado} onClick={() => void pedirCancelar(r)}>
                   {t(lang, 'cancelar')} reserva
                 </button>
               )}
@@ -405,7 +426,7 @@ function ReservasTab({
                 <br />
                 {t(lang, 'valorLiquido')}: <strong>{BRL(previa.valorLiquido)}</strong>
               </p>
-              <button className="btn btn-gold btn-sm" onClick={() => void confirmarCancelar(r)}>
+              <button className="btn btn-gold btn-sm" disabled={!!ocupado} onClick={() => void confirmarCancelar(r)}>
                 {t(lang, 'confirmar')}
               </button>{' '}
               <button className="btn btn-outline btn-sm" onClick={() => { setCancelandoId(null); setPrevia(null); }}>
@@ -430,17 +451,17 @@ function ReservasTab({
                 <Campo label={t(lang, 'checkin')}>
                   <span className="data-br">
                     <span>{dataBR(novaCi) || 'dd/mm/aaaa'}</span>
-                    <input type="date" lang="pt-BR" value={novaCi} onChange={(e) => setNovaCi(e.target.value)} />
+                    <input type="date" lang="pt-BR" value={novaCi} min={hojeMais(0)} onChange={(e) => setNovaCi(e.target.value)} />
                   </span>
                 </Campo>
                 <Campo label={t(lang, 'checkout')}>
                   <span className="data-br">
                     <span>{dataBR(novaCo) || 'dd/mm/aaaa'}</span>
-                    <input type="date" lang="pt-BR" value={novaCo} onChange={(e) => setNovaCo(e.target.value)} />
+                    <input type="date" lang="pt-BR" value={novaCo} min={hojeMais(1)} onChange={(e) => setNovaCo(e.target.value)} />
                   </span>
                 </Campo>
               </div>
-              <button className="btn btn-gold btn-sm" onClick={() => void mudarDatas(r)}>
+              <button className="btn btn-gold btn-sm" disabled={!!ocupado} onClick={() => void mudarDatas(r)}>
                 {t(lang, 'aplicarNovasDatas')}
               </button>{' '}
               <button className="btn btn-outline btn-sm" onClick={() => setAlterandoId(null)}>
@@ -468,12 +489,25 @@ function ExtratoTab({
 }) {
   const [extrato, setExtrato] = useState<Extrato | null>(null);
   const [erro, setErro] = useState('');
-  const carregar = () => {
-    getExtrato(reserva.id).then(setExtrato).catch((e) => setErro(e instanceof Error ? e.message : ''));
-  };
-  useEffect(carregar, [reserva.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [ocupadoItem, setOcupadoItem] = useState<string | null>(null);
+  const [tentativa, setTentativa] = useState(0);
+  const pedidoRef = useRef(0);
+  const carregar = () => setTentativa((v) => v + 1);
+  useEffect(() => {
+    // Trocar de reserva rápido: limpa o extrato anterior e ignora
+    // resposta atrasada da reserva velha.
+    const meuPedido = ++pedidoRef.current;
+    setExtrato(null);
+    setErro('');
+    getExtrato(reserva.id)
+      .then((ex) => { if (pedidoRef.current === meuPedido) setExtrato(ex); })
+      .catch((e) => { if (pedidoRef.current === meuPedido) setErro(e instanceof Error ? e.message : 'Não consegui carregar o extrato.'); });
+  }, [reserva.id, tentativa]);
 
+  const podeAjustar = reserva.status === 'PAGA';
   async function maisUm(item: string) {
+    if (ocupadoItem || !podeAjustar) return;
+    setOcupadoItem(item);
     try {
       await pedirNoQuarto(reserva.id, item, 1);
       notify(`${item}: +1 unidade no extrato.`);
@@ -481,10 +515,12 @@ function ExtratoTab({
       onRecarregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui lançar o consumo.');
-    }
+    } finally { setOcupadoItem(null); }
   }
 
   async function menosUm(item: string) {
+    if (ocupadoItem || !podeAjustar) return;
+    setOcupadoItem(item);
     try {
       await removerConsumo(reserva.id, item);
       notify(`${item}: −1 unidade no extrato.`);
@@ -492,10 +528,17 @@ function ExtratoTab({
       onRecarregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui ajustar o consumo.');
-    }
+    } finally { setOcupadoItem(null); }
   }
 
-  if (!extrato) return <p className="muted">{t(lang, 'carregando')}</p>;
+  if (!extrato) {
+    return erro ? (
+      <div role="alert">
+        <p className="msg erro">Não consegui carregar o extrato: {erro}</p>
+        <button type="button" className="btn btn-gold" onClick={carregar}>{t(lang, 'tentarDeNovo')}</button>
+      </div>
+    ) : <p className="muted" role="status">{t(lang, 'carregando')}</p>;
+  }
   return (
     <div>
       <Campo label={t(lang, 'reservas')}>
@@ -509,7 +552,7 @@ function ExtratoTab({
       </Campo>
       <p>
         <strong>{extrato.hospede}</strong> · Quarto {extrato.quarto} ·{' '}
-        {extrato.chaveLiberada && extrato.chaveDigital ? `Chave digital: ${extrato.chaveDigital}` : 'Chave liberada às 11h'}
+        {chavePodeExibir({ ...extrato, checkinFeito: reserva.checkinFeito, status: reserva.status }) ? `Chave digital: ${extrato.chaveDigital}` : `Chave digital: ${CHAVE_MASCARADA} — liberada às 11h, após o check-in`}
       </p>
       {(extrato.adicionais ?? []).length > 0 && (
         <div style={{ marginTop: '.6rem' }}>
@@ -527,8 +570,8 @@ function ExtratoTab({
         </div>
       )}
       <div style={{ marginTop: '.6rem' }}>
-        {extrato.consumos.length === 0 && (extrato.adicionais ?? []).length === 0 && <p className="muted">Nenhum consumo ainda.</p>}
-        {extrato.consumos.map((c, i) => (
+        {(extrato.consumos ?? []).length === 0 && (extrato.adicionais ?? []).length === 0 && <p className="muted">Nenhum consumo ainda.</p>}
+        {(extrato.consumos ?? []).map((c, i) => (
           <div className="extrato-linha" key={i}>
             <div className="desc">
               {c.descricao}
@@ -539,11 +582,11 @@ function ExtratoTab({
               </small>
             </div>
             <span className="qty">
-              <button type="button" title="Tirar 1 unidade" onClick={() => menosUm(c.descricao)}>
+              <button type="button" title="Tirar 1 unidade" aria-label={`Tirar 1 unidade de ${c.descricao}`} disabled={!!ocupadoItem || !podeAjustar} onClick={() => menosUm(c.descricao)}>
                 −
               </button>
               <b>{c.quantidade}</b>
-              <button type="button" title="Pedir mais 1 unidade" onClick={() => maisUm(c.descricao)}>
+              <button type="button" title="Pedir mais 1 unidade" aria-label={`Pedir mais 1 unidade de ${c.descricao}`} disabled={!!ocupadoItem || !podeAjustar} onClick={() => maisUm(c.descricao)}>
                 +
               </button>
             </span>
@@ -582,10 +625,19 @@ function ExtratoTab({
 function ClubeTab({ lang }: { lang: Lang }) {
   const [clube, setClube] = useState<Clube | null>(null);
   const [erro, setErro] = useState('');
+  const [tentativa, setTentativa] = useState(0);
   useEffect(() => {
-    getClube().then(setClube).catch((e) => setErro(e instanceof Error ? e.message : ''));
-  }, []);
-  if (erro) return <p className="msg erro">{erro}</p>;
+    let vivo = true;
+    setErro('');
+    getClube().then((c) => { if (vivo) setClube(c); }).catch((e) => { if (vivo) setErro(e instanceof Error ? e.message : 'Não consegui carregar o clube.'); });
+    return () => { vivo = false; };
+  }, [tentativa]);
+  if (erro && !clube) return (
+    <div role="alert">
+      <p className="msg erro">{erro}</p>
+      <button type="button" className="btn btn-gold" onClick={() => setTentativa((v) => v + 1)}>{t(lang, 'tentarDeNovo')}</button>
+    </div>
+  );
   if (!clube) return <p className="muted">{t(lang, 'carregando')}</p>;
   const proximo = NIVEIS.find((n) => n.min > clube.pontosVitalicios);
   const base = NIVEIS.filter((n) => n.min <= clube.pontosVitalicios).pop() ?? NIVEIS[0];
@@ -601,7 +653,7 @@ function ClubeTab({ lang }: { lang: Lang }) {
         </div>
         <h3>{clube.nome}</h3>
         <div className="pontos">
-          {clube.pontos.toLocaleString('pt-BR')} {t(lang, 'pontos')}
+          {numeroSeguro(clube.pontos).toLocaleString('pt-BR')} {t(lang, 'pontos')}
         </div>
         <div className="barra-progresso">
           <i style={{ width: `${progresso}%` }} />
@@ -612,7 +664,7 @@ function ClubeTab({ lang }: { lang: Lang }) {
             : 'Você chegou ao nível máximo — Diamante.'}
         </small>
         <p style={{ marginTop: '.4rem', fontSize: '.88rem', fontWeight: 600 }}>
-          Multiplicador ×{(Number(clube.multiplicador) || 1).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}
+          Multiplicador ×{(numeroSeguro(clube.multiplicador) || 1).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}
           {clube.aniversarioEsteMes ? ' · Pontos em dobro no mês do aniversário!' : ''}
         </p>
       </div>
@@ -655,7 +707,11 @@ function PedirTab({
     listarFrigobar().then((l) => l.length > 0 && setItens(l)).catch(() => undefined);
   }, []);
   const qty = (item: string) => qtd[item] ?? 1;
-  async function pedir(item: string) {
+  const [pedindo, setPedindo] = useState<string | null>(null);
+  async function pedir(item: string, preco: number) {
+    if (pedindo || reserva.status !== 'PAGA') return;
+    if (!window.confirm(`Pedir ${qty(item)}× ${item} por ${BRL(preco * qty(item))}? O valor entra no extrato da reserva.`)) return;
+    setPedindo(item);
     setErro('');
     try {
       await pedirNoQuarto(reserva.id, item, qty(item));
@@ -663,7 +719,7 @@ function PedirTab({
       onRecarregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui fazer o pedido.');
-    }
+    } finally { setPedindo(null); }
   }
   return (
     <div>
@@ -677,7 +733,13 @@ function PedirTab({
         </select>
       </Campo>
       {reserva.status !== 'PAGA' && (
-        <p className="msg erro">Faça o pagamento da reserva antes de pedir no quarto.</p>
+        <p className="msg erro" role="alert">
+          {reserva.status === 'CANCELADA' || reserva.status === 'NO_SHOW'
+            ? 'Esta reserva foi cancelada — não dá para pedir no quarto por ela. Escolha outra reserva.'
+            : reserva.status === 'CONCLUIDA'
+              ? 'Esta estadia já terminou — pedidos só durante a estadia.'
+              : 'Faça o pagamento da reserva antes de pedir no quarto.'}
+        </p>
       )}
       {itens.map((it) => (
         <div className="extrato-linha" key={it.item}>
@@ -691,7 +753,7 @@ function PedirTab({
             <button type="button" onClick={() => setQtd((q) => ({ ...q, [it.item]: Math.min(20, qty(it.item) + 1) }))}>+</button>
           </span>
           <span className="total-linha">{BRL(it.preco * qty(it.item))}</span>
-          <button className="btn btn-gold btn-sm" disabled={reserva.status !== 'PAGA'} onClick={() => pedir(it.item)}>
+          <button className="btn btn-gold btn-sm" disabled={reserva.status !== 'PAGA' || !!pedindo} onClick={() => pedir(it.item, it.preco)}>
             Pedir
           </button>
         </div>
@@ -708,11 +770,17 @@ export function CartoesTab({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   const [titular, setTitular] = useState(sessao.nome);
   const [validade, setValidade] = useState('');
   const [erro, setErro] = useState('');
-  const carregar = () => listarCartoes().then(setCartoes).catch(() => undefined);
+  const [ocupado, setOcupado] = useState(false);
+  const carregar = () => listarCartoes().then(setCartoes).catch((e) => setErro(e instanceof Error ? e.message : 'Não consegui carregar os cartões.'));
   useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   async function adicionar(e: React.FormEvent) {
     e.preventDefault();
+    if (ocupado) return;
     setErro('');
+    if (!luhnValido(num.replace(/\D/g, ''))) { setErro(t(lang, 'erroCartaoNumero')); return; }
+    if (titular.trim().length < 3) { setErro(t(lang, 'erroCartaoTitular')); return; }
+    if (!validadeCartaoValida(validade)) { setErro(t(lang, 'erroCartaoValidade')); return; }
+    setOcupado(true);
     try {
       await salvarCartao(num.replace(/\D/g, ''), titular.trim(), validade.trim());
       setNum(''); setValidade('');
@@ -720,7 +788,7 @@ export function CartoesTab({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       carregar();
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui salvar o cartão.');
-    }
+    } finally { setOcupado(false); }
   }
   return (
     <div>
@@ -733,7 +801,14 @@ export function CartoesTab({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
           </div>
           <button
             className="btn btn-outline btn-sm"
-            onClick={async () => { await removerCartao(c.id); notify('Cartão removido.'); carregar(); }}
+            disabled={ocupado}
+            onClick={async () => {
+              if (ocupado || !window.confirm(`Remover o cartão ${c.bandeira} •••• ${c.ultimos4}?`)) return;
+              setOcupado(true);
+              try { await removerCartao(c.id); notify('Cartão removido.'); carregar(); }
+              catch (err) { setErro(err instanceof Error ? err.message : 'Não consegui remover o cartão.'); }
+              finally { setOcupado(false); }
+            }}
           >
             {t(lang, 'remover')}
           </button>
@@ -753,10 +828,10 @@ export function CartoesTab({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
             <input value={titular} onChange={(e) => setTitular(e.target.value)} required />
           </Campo>
           <Campo label="Validade (MM/AA)">
-            <input value={validade} onChange={(e) => setValidade(e.target.value)} placeholder="12/28" maxLength={5} required />
+            <input value={validade} onChange={(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 4); setValidade(d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d); }} placeholder="12/28" inputMode="numeric" autoComplete="cc-exp" maxLength={5} required />
           </Campo>
         </div>
-        <button className="btn btn-gold" type="submit">Salvar cartão</button>
+        <button className="btn btn-gold" type="submit" disabled={ocupado}>Salvar cartão</button>
         <p className="muted" style={{ marginTop: '.5rem' }}>
           Demonstração: nunca guardamos o número completo nem o CVV.
         </p>
@@ -794,6 +869,7 @@ function PrefsTab({ lang, notify }: { lang: Lang; notify: (m: string) => void })
       notify(t(lang, 'prefsSalvas'));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui salvar.');
+      throw e; // o assistente não avança de etapa se salvar falhou
     }
   }
   /** Etapa 8 "Salvar": só confirma na tela se o servidor aceitou. */
@@ -806,9 +882,15 @@ function PrefsTab({ lang, notify }: { lang: Lang; notify: (m: string) => void })
       notify(t(lang, 'prefsSalvas'));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui salvar.');
+      throw e;
     }
   }
-  if (!conta || !initial) return <p className="muted">{erro || t(lang, 'carregando')}</p>;
+  if (!conta || !initial) return erro ? (
+    <div role="alert">
+      <p className="msg erro">{erro}</p>
+      <button type="button" className="btn btn-gold" onClick={carregar}>{t(lang, 'tentarDeNovo')}</button>
+    </div>
+  ) : <p className="muted" role="status">{t(lang, 'carregando')}</p>;
   if (concluido) {
     return (
       <div className="card" style={{ textAlign: 'center', padding: '2rem 1.4rem' }}>
@@ -848,21 +930,28 @@ function PrefsTab({ lang, notify }: { lang: Lang; notify: (m: string) => void })
 }
 
 // ---------------- Plano ----------------
-function PlanoTab({ lang, notify }: { lang: Lang; notify: (m: string) => void }) {
-  const [atual, setAtual] = useState<string | null>(null);
+function PlanoTab({ lang, sessao, notify, onSessaoAtualizada }: { lang: Lang; sessao: Sessao; notify: (m: string) => void; onSessaoAtualizada?: (s: Sessao) => void }) {
+  const [atual, setAtual] = useState<string | null>(sessao.plano ?? null);
   const [msg, setMsg] = useState('');
+  const [ocupado, setOcupado] = useState(false);
   useEffect(() => {
-    getConta().then((c) => setAtual(c.plano ?? null)).catch(() => undefined);
+    getConta().then((c) => setAtual(c.plano ?? null)).catch((e) => setMsg(e instanceof Error ? e.message : 'Não consegui confirmar seu plano atual.'));
   }, []);
-  async function ativar(id: string) {
+  async function ativar(p: (typeof PLANOS)[number]) {
+    if (ocupado || atual === p.id) return;
+    if (!window.confirm(`Ativar o plano ${p.nome} (${p.mensalidade === 0 ? 'grátis' : `${BRL(p.mensalidade)}/mês`}, ${p.desconto} nas diárias)?`)) return;
+    setOcupado(true);
     try {
-      const r = await trocarPlano(id);
-      setAtual(r.plano || null);
+      const r = await trocarPlano(p.id);
+      const novoPlano = r.plano || p.id;
+      setAtual(novoPlano);
+      // Persiste na sessão: o desconto do plano vale já na próxima reserva.
+      onSessaoAtualizada?.({ ...sessao, plano: novoPlano });
       setMsg(r.mensagem);
       notify(r.mensagem);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Não consegui trocar o plano.');
-    }
+    } finally { setOcupado(false); }
   }
   return (
     <div>
@@ -885,8 +974,8 @@ function PlanoTab({ lang, notify }: { lang: Lang; notify: (m: string) => void })
             </ul>
             <button
               className={`btn btn-block ${atual === p.id ? 'btn-dark' : 'btn-gold'}`}
-              disabled={atual === p.id}
-              onClick={() => ativar(p.id)}
+              disabled={atual === p.id || ocupado}
+              onClick={() => ativar(p)}
             >
               {atual === p.id ? t(lang, 'planoAtivo') : t(lang, 'ativarPlano')}
             </button>

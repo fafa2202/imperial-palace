@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   BRL, aplicarDesconto, atualizarCupom, atualizarQuarto, chegadasHoje, checkinRecepcao, checkoutRecepcao, concluirLimpeza,
-  criarCupom, criarQuarto, encerrarManutencao, getKpis, getNotificacoes, getOcupacao, getPoliticaCancelamento, getPrecificacao,
-  hojeMais, iniciarManutencao, lancarConsumo, listarAuditoria, listarCupons, listarQuartos, listarUsuarios, marcarNoShow,
+  criarCupom, criarQuarto, encerrarManutencao, getExtrato, getKpis, getNotificacoes, getOcupacao, getPoliticaCancelamento, getPrecificacao,
+  hojeMais, iniciarManutencao, lancarConsumo, listarAuditoria, listarCupons, listarQuartos, listarUsuarios, marcarNoShow, numeroSeguro, parseNumeroBR,
   meuCanalChat, meuPainel, painelAdmin, painelEquipe, quitarSaldo, realocarReserva, realocacaoOpcoes, removerCupom, removerQuarto,
   saidasHoje, salvarPainelAdmin, salvarPoliticaCancelamento, salvarPrecificacao,
   type Auditoria, type Cupom, type Kpis, type LimpezaPendente, type Manutencao, type Ocupacao, type PainelEquipeLinha,
@@ -118,6 +118,37 @@ function TabelaScroll({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
+/** Dinheiro editável pt-BR: digita "1.234,56", confirma no blur/Enter;
+ *  valor inválido volta ao anterior sem salvar nada. */
+function CampoDinheiro({ valor, rotulo, classe, onConfirmar }: {
+  valor: number; rotulo: string; classe?: string;
+  onConfirmar: (n: number) => void;
+}) {
+  const [texto, setTexto] = useState(BRL(valor));
+  const focado = useRef(false);
+  useEffect(() => { if (!focado.current) setTexto(BRL(valor)); }, [valor]);
+  const confirmar = () => {
+    focado.current = false;
+    const n = parseNumeroBR(texto);
+    if (!Number.isFinite(n) || n < 0) { setTexto(BRL(valor)); return; }
+    const arredondado = Math.round(n * 100) / 100;
+    setTexto(BRL(arredondado));
+    if (arredondado !== valor) onConfirmar(arredondado);
+  };
+  return (
+    <input
+      className={classe}
+      value={texto}
+      inputMode="decimal"
+      aria-label={rotulo}
+      onFocus={() => { focado.current = true; setTexto(valor.toLocaleString('pt-BR', { minimumFractionDigits: 2 })); }}
+      onChange={(e) => setTexto(e.target.value)}
+      onBlur={confirmar}
+      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+    />
+  );
+}
+
 /** Alerta da equipe como a API devolve (api.ts não declara quando/reservaId). */
 interface AlertaEquipe { para: string; mensagem: string; quando?: string; reservaId?: string }
 /** Deduplica alertas pela mensagem limpa (mantém o primeiro, mais recente). */
@@ -229,19 +260,24 @@ export function AdminPanel({
     ...(podeVerGerencial ? [{ id: 'gerencial', label: t(lang, 'gerencial') } as const] : []),
   ];
 
-  const indicadores = (doc?.indicadores ?? {}) as Record<string, string>;
-  const alertasDocBrutos = (doc?.alertas ?? []) as string[];
+  const indicadores = (doc?.indicadores && typeof doc.indicadores === 'object' && !Array.isArray(doc.indicadores)
+    ? doc.indicadores : {}) as Record<string, string>;
+  const alertasDocBrutos = (Array.isArray(doc?.alertas) ? doc.alertas : []) as string[];
   // Alertas do documento sem duplicar os alertas reais da equipe.
   const alertasDoc = [...new Set(alertasDocBrutos.map(limparPrefixoAlerta))]
     .filter((a) => a && !alertasEquipe.some(
       (e) => normCargo(limparPrefixoAlerta(e.mensagem)) === normCargo(a)));
-  const equipeDoc = (doc?.equipe ?? []) as { nome: string; cargo: string; status: string }[];
+  const equipeDoc = (Array.isArray(doc?.equipe) ? doc.equipe : []) as { nome: string; cargo: string; status: string }[];
   // Sem fallback fixo: se o servidor não devolver os números (cargo sem
   // acesso ao financeiro), mostra "—" em vez de inventar R$ 326.400.
-  const financeiroMensal = ((doc?.financeiroMensal ?? painel?.financeiroMensal ?? []) as { mes: string; receita: number; lucro: number }[]);
-  const receita = Number(doc?.receita ?? painel?.receita ?? 0);
-  const despesas = Number(doc?.despesas ?? painel?.despesas ?? 0);
-  const lucro = Number(doc?.lucro ?? painel?.lucro ?? receita - despesas);
+  const financeiroMensalBruto = (Array.isArray(doc?.financeiroMensal) ? doc.financeiroMensal
+    : Array.isArray(painel?.financeiroMensal) ? painel.financeiroMensal : []) as { mes: string; receita: number; lucro: number }[];
+  const financeiroMensal = financeiroMensalBruto.map((f) => ({
+    mes: String(f?.mes ?? ''), receita: numeroSeguro(f?.receita), lucro: numeroSeguro(f?.lucro),
+  }));
+  const receita = numeroSeguro((doc?.receita ?? painel?.receita) as number);
+  const despesas = numeroSeguro((doc?.despesas ?? painel?.despesas) as number);
+  const lucro = numeroSeguro((doc?.lucro ?? painel?.lucro ?? receita - despesas) as number);
 
   // Ocupação real do banco (GET /api/ocupacao). Não é editável: o
   // indicador "Ocupação" do documento do painel não é mais usado aqui.
@@ -314,23 +350,20 @@ export function AdminPanel({
   const dataHoje = new Date().toLocaleDateString(LOCALE_POR_LANG[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   // Salva a Receita editada no cartão (mesmo padrão da aba Financeiro).
-  const salvarReceita = (valorBruto: string) => {
+  const salvarReceita = (receitaNum: number) => {
     if (!doc) return;
-    const raw = valorBruto.replace(/[^\d,]/g, '');
-    if (!raw) return;
-    const n = Number(raw.replace(',', '.'));
-    if (Number.isNaN(n)) return;
-    const receitaNum = Math.round(n * 100) / 100;
-    salvarDoc({ ...doc, receita: receitaNum, lucro: receitaNum - (doc.despesas as number) });
+    salvarDoc({ ...doc, receita: receitaNum, lucro: receitaNum - despesas });
   };
 
   async function salvarDoc(novo: Record<string, unknown>) {
+    const anterior = doc;
     setDoc(novo);
     try {
       await salvarPainelAdmin(JSON.stringify(novo));
       notify('Painel salvo no banco.');
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Não consegui salvar o painel.');
+      setDoc(anterior); // rollback: a tela volta ao valor que está no banco
+      setErro(`${e instanceof Error ? e.message : 'Não consegui salvar o painel.'} O valor anterior foi restaurado.`);
     }
   }
 
@@ -459,18 +492,7 @@ export function AdminPanel({
                   <span className={classeVariacao(variacaoReceita)}>{fmtVariacao(variacaoReceita)}</span>
                   <small>Receita total</small>
                   {lideranca ? (
-                    <input
-                      className="sr-valor-input"
-                      value={BRL(receita)}
-                      onChange={(e) => {
-                        const raw = e.target.value.replace(/[^\d,]/g, '');
-                        if (!raw) return;
-                        const n = Number(raw.replace(',', '.'));
-                        if (!Number.isNaN(n)) setDoc({ ...doc, receita: Math.round(n * 100) / 100 });
-                      }}
-                      onBlur={(e) => salvarReceita(e.target.value)}
-                      aria-label="Receita total"
-                    />
+                    <CampoDinheiro classe="sr-valor-input" valor={receita} rotulo="Receita total" onConfirmar={salvarReceita} />
                   ) : (
                     <b className="sr-valor">{BRL(receita)}</b>
                   )}
@@ -561,7 +583,7 @@ export function AdminPanel({
                       <span><i style={{ background: '#0b3d2e' }} /> Lucro</span>
                     </p>
                     {(() => {
-                      const teto = Math.max(1, ...financeiroMensal.map((f) => Math.max(f.receita, f.lucro)));
+                      const teto = Math.max(1, ...financeiroMensal.map((f) => Math.max(f.receita, f.lucro, Math.abs(f.lucro))));
                       return (
                     <div className="sr-grafico">
                       <div className="sr-eixo-y" aria-hidden="true">
@@ -682,29 +704,11 @@ export function AdminPanel({
             <div className="indicadores kpis-3">
               <div className="indicador">
                 <small>{t(lang, 'receita')}</small>
-                <input
-                  value={BRL(receita)}
-                  onChange={(e) => {
-                    const raw = e.target.value.replace(/[^\d,]/g, '');
-                    if (!raw) return;
-                    const n = Number(raw.replace(',', '.'));
-                    if (!Number.isNaN(n)) setDoc({ ...doc, receita: Math.round(n * 100) / 100 });
-                  }}
-                  onBlur={() => doc && salvarDoc({ ...doc, lucro: (doc.receita as number) - (doc.despesas as number) })}
-                />
+                <CampoDinheiro valor={receita} rotulo={t(lang, 'receita')} onConfirmar={salvarReceita} />
               </div>
               <div className="indicador">
                 <small>{t(lang, 'despesas')}</small>
-                <input
-                  value={BRL(despesas)}
-                  onChange={(e) => {
-                    const raw = e.target.value.replace(/[^\d,]/g, '');
-                    if (!raw) return;
-                    const n = Number(raw.replace(',', '.'));
-                    if (!Number.isNaN(n)) setDoc({ ...doc, despesas: Math.round(n * 100) / 100 });
-                  }}
-                  onBlur={() => doc && salvarDoc({ ...doc, lucro: (doc.receita as number) - (doc.despesas as number) })}
-                />
+                <CampoDinheiro valor={despesas} rotulo={t(lang, 'despesas')} onConfirmar={(n) => doc && salvarDoc({ ...doc, despesas: n, lucro: receita - n })} />
               </div>
               <div className="indicador">
                 <small>{t(lang, 'lucro')}</small>
@@ -747,7 +751,7 @@ export function AdminPanel({
                 <h3>Receita e lucro por mês</h3>
                 <div className="barra-grafico">
                   {financeiroMensal.map((f) => {
-                    const max = Math.max(...financeiroMensal.map((x) => x.receita));
+                    const max = Math.max(1, ...financeiroMensal.map((x) => Math.max(x.receita, Math.abs(x.lucro))));
                     return (
                       <div className="col" key={f.mes}>
                         <span style={{ fontSize: '.8rem', fontWeight: 700 }}>{BRL(f.receita)}</span>
@@ -812,8 +816,8 @@ function PainelOperacional({
   limpezasInformadas: boolean;
   onConcluirLimpeza: (numero: number) => void;
 }) {
-  const tarefas = (painel?.tarefas ?? []) as { titulo: string; detalhe?: string; status?: string }[];
-  const alertas = [...new Set(((painel?.alertas ?? []) as string[]).map(limparPrefixoAlerta))].filter(Boolean);
+  const tarefas = (Array.isArray(painel?.tarefas) ? painel.tarefas : []) as { titulo: string; detalhe?: string; status?: string }[];
+  const alertas = [...new Set(((Array.isArray(painel?.alertas) ? painel.alertas : []) as string[]).map(limparPrefixoAlerta))].filter(Boolean);
   const podeLimpar = normCargo(sessao.setor) === 'governanca';
   const ehSpa = normCargo(sessao.setor) === 'spa e massagem';
   // Detalhe de tarefa sem ISO cru nem separadores vazios ("· ·"):
@@ -896,10 +900,14 @@ function DescontoDiaria({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; 
   const carregar = () => listarQuartos().then(setQuartos).catch(() => undefined);
   useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const quarto = quartos.find((q) => q.numero === numero);
+  const [ocupado, setOcupado] = useState(false);
   async function aplicar(e: React.FormEvent) {
     e.preventDefault();
+    if (ocupado) return;
     setErro('');
     setOk('');
+    if (!quartos.some((q) => q.numero === numero)) { setErro('Escolha um quarto válido.'); return; }
+    setOcupado(true);
     try {
       const r = await aplicarDesconto(numero, pct);
       setOk(`Desconto de ${r.descontoPercentual}% aplicado no quarto ${numero} — diária ${BRL(r.diariaEfetiva ?? r.diaria)}.`);
@@ -907,7 +915,7 @@ function DescontoDiaria({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; 
       carregar();
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui aplicar o desconto.');
-    }
+    } finally { setOcupado(false); }
   }
   return (
     <div className="card" style={{ marginTop: '1rem' }}>
@@ -932,7 +940,7 @@ function DescontoDiaria({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; 
           <label>Desconto (%)</label>
           <input type="number" min={0} max={max} value={pct} onChange={(e) => setPct(Math.max(0, Math.min(max, +e.target.value || 0)))} />
         </div>
-        <button className="btn btn-gold btn-sm" type="submit" style={{ alignSelf: 'end' }}>{t(lang, 'aplicarDesconto')}</button>
+        <button className="btn btn-gold btn-sm" type="submit" disabled={ocupado} style={{ alignSelf: 'end' }}>{t(lang, 'aplicarDesconto')}</button>
       </form>
       {quarto && quarto.descontoPercentual ? (
         <p className="muted" style={{ marginTop: '.5rem' }}>
@@ -961,9 +969,12 @@ function PoliticaCancelamentoForm({ lang, sessao, notify }: { lang: Lang; sessao
       .then((p) => { setJanela(p.janelaGratuitaHoras); setModo(p.modoMulta); setPercentual(p.percentualMulta); setCarregou(true); })
       .catch(() => setErro('Não consegui carregar a política de cancelamento.'));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [ocupado, setOcupado] = useState(false);
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
+    if (ocupado) return;
     setErro(''); setOk('');
+    setOcupado(true);
     try {
       const p = await salvarPoliticaCancelamento(janela, modo, percentual);
       setJanela(p.janelaGratuitaHoras); setModo(p.modoMulta); setPercentual(p.percentualMulta);
@@ -971,7 +982,7 @@ function PoliticaCancelamentoForm({ lang, sessao, notify }: { lang: Lang; sessao
       notify(t(lang, 'politicaSalva'));
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui salvar a política.');
-    }
+    } finally { setOcupado(false); }
   }
   return (
     <div className="card" style={{ marginTop: '1rem' }}>
@@ -1018,12 +1029,17 @@ function GerencialTab({ lang, sessao }: { lang: Lang; sessao: Sessao }) {
   const [erro, setErro] = useState('');
   /** Precificação e cupons: só o Gerente Geral (o Proprietário vê os KPIs e a auditoria). */
   const ehGG = sessao.cargo === 'Gerente Geral';
+  const [tentativa, setTentativa] = useState(0);
+  const [erroAuditoria, setErroAuditoria] = useState('');
   useEffect(() => {
-    getKpis(periodo).then(setKpis).catch((e) => setErro(e instanceof Error ? e.message : 'Não consegui carregar os KPIs.'));
-  }, [periodo]);
+    let vivo = true;
+    setErro('');
+    getKpis(periodo).then((k) => { if (vivo) setKpis(k); }).catch((e) => { if (vivo) setErro(e instanceof Error ? e.message : 'Não consegui carregar os KPIs.'); });
+    return () => { vivo = false; };
+  }, [periodo, tentativa]);
   useEffect(() => {
-    listarAuditoria().then(setAuditoria).catch(() => undefined);
-  }, []);
+    listarAuditoria().then(setAuditoria).catch((e) => setErroAuditoria(e instanceof Error ? e.message : 'Não consegui carregar a auditoria.'));
+  }, [tentativa]);
   const periodos: { id: PeriodoKpi; label: string }[] = [
     { id: 'hoje', label: t(lang, 'periodoHoje') },
     { id: '7dias', label: t(lang, 'periodo7dias') },
@@ -1038,7 +1054,13 @@ function GerencialTab({ lang, sessao }: { lang: Lang; sessao: Sessao }) {
           </button>
         ))}
       </div>
-      {erro && <p className="msg erro">{erro}</p>}
+      {erro && (
+        <p className="msg erro" role="alert">
+          {erro}{' '}
+          <button type="button" className="link-btn" onClick={() => setTentativa((v) => v + 1)}>Tentar de novo</button>
+        </p>
+      )}
+      {!kpis && !erro && <p className="muted" role="status">{t(lang, 'carregando')}</p>}
       {kpis && (
         <div className="indicadores kpis-3">
           <div className="indicador">
@@ -1085,7 +1107,13 @@ function GerencialTab({ lang, sessao }: { lang: Lang; sessao: Sessao }) {
         </section>
       )}
       <h3 style={{ marginTop: '1.6rem' }}>{t(lang, 'auditoria')}</h3>
-      {auditoria.length === 0 ? (
+      {erroAuditoria && (
+        <p className="msg erro" role="alert">
+          {erroAuditoria}{' '}
+          <button type="button" className="link-btn" onClick={() => setTentativa((v) => v + 1)}>Tentar de novo</button>
+        </p>
+      )}
+      {!erroAuditoria && auditoria.length === 0 ? (
         <p className="muted">{t(lang, 'auditoriaVazia')}</p>
       ) : (
         <TabelaScroll>
@@ -1119,28 +1147,56 @@ function PrecificacaoForm({ lang }: { lang: Lang }) {
   const [temps, setTemps] = useState<Temporada[]>([]);
   const [erro, setErro] = useState('');
   const [msg, setMsg] = useState('');
+  const [tentativa, setTentativa] = useState(0);
+  const [ocupado, setOcupado] = useState(false);
   useEffect(() => {
+    let vivo = true;
+    setErro('');
     getPrecificacao().then((p) => {
+      if (!vivo) return;
       setPrec(p);
       setAtivo(p.fimSemanaAtivo);
-      setMult(String(p.multiplicadorFimSemana));
+      setMult(String(p.multiplicadorFimSemana).replace('.', ','));
       setTemps(p.temporadas ?? []);
-    }).catch((e) => setErro(e instanceof Error ? e.message : ''));
-  }, []);
+    }).catch((e) => { if (vivo) setErro(e instanceof Error ? e.message : 'Não consegui carregar a precificação.'); });
+    return () => { vivo = false; };
+  }, [tentativa]);
   async function salvar() {
+    if (ocupado) return;
     setErro(''); setMsg('');
+    const multNum = parseNumeroBR(mult);
+    if (!Number.isFinite(multNum) || multNum < 1 || multNum > 3) { setErro('O multiplicador de fim de semana precisa ficar entre 1 e 3 (ex.: 1,20).'); return; }
+    for (const tp of temps) {
+      if (!tp.nome.trim()) { setErro('Toda temporada precisa de um nome.'); return; }
+      if (!tp.inicio || !tp.fim || tp.fim < tp.inicio) { setErro(`Temporada "${tp.nome}": o fim precisa ser depois do início.`); return; }
+      if (!(tp.multiplicador >= 1 && tp.multiplicador <= 3)) { setErro(`Temporada "${tp.nome}": multiplicador entre 1 e 3.`); return; }
+    }
+    for (let i = 0; i < temps.length; i++) {
+      for (let j = i + 1; j < temps.length; j++) {
+        if (temps[i].inicio <= temps[j].fim && temps[j].inicio <= temps[i].fim) {
+          setErro(`As temporadas "${temps[i].nome}" e "${temps[j].nome}" se sobrepõem — ajuste as datas.`);
+          return;
+        }
+      }
+    }
+    setOcupado(true);
     try {
-      const p = await salvarPrecificacao(ativo, Number(mult) || 1.2, temps);
+      const p = await salvarPrecificacao(ativo, multNum, temps);
       setPrec(p);
       setMsg(t(lang, 'precificacaoSalva'));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui salvar a precificação.');
-    }
+    } finally { setOcupado(false); }
   }
   function mudarTemp(i: number, campo: keyof Temporada, valor: string | number) {
     setTemps((ts) => ts.map((tp, j) => (j === i ? { ...tp, [campo]: valor } : tp)));
   }
-  if (!prec) return <p className="muted">{t(lang, 'carregando')}</p>;
+  if (!prec) return erro ? (
+    <div role="alert">
+      <p className="msg erro">{erro}</p>
+      <button type="button" className="btn btn-gold btn-sm" onClick={() => setTentativa((v) => v + 1)}>Tentar de novo</button>
+    </div>
+  ) : <p className="muted" role="status">{t(lang, 'carregando')}</p>;
   return (
     <div style={{ marginTop: '1.6rem' }}>
       <h3>{t(lang, 'precificacao')}</h3>
@@ -1153,13 +1209,13 @@ function PrecificacaoForm({ lang }: { lang: Lang }) {
         </label>
         <div className="campo">
           <label>{t(lang, 'multiplicadorFimSemana')}</label>
-          <input type="number" min={1} max={3} step={0.05} value={mult} onChange={(e) => setMult(e.target.value)} />
+          <input inputMode="decimal" value={mult} onChange={(e) => setMult(e.target.value)} placeholder="1,20" aria-label={t(lang, 'multiplicadorFimSemana')} />
         </div>
       </div>
       <h4 style={{ marginTop: '1rem' }}>{t(lang, 'temporadas')}</h4>
       {temps.length === 0 && <p className="muted">{t(lang, 'nenhumaTemporada')}</p>}
       {temps.map((tp, i) => (
-        <div className="campo-row" key={i}>
+        <div className="campo-row" key={tp.id ?? `nova-${i}`}>
           <div className="campo">
             <label>{t(lang, 'nomeTemporada')}</label>
             <input value={tp.nome} onChange={(e) => mudarTemp(i, 'nome', e.target.value)} />
@@ -1174,7 +1230,7 @@ function PrecificacaoForm({ lang }: { lang: Lang }) {
           </div>
           <div className="campo">
             <label>{t(lang, 'multiplicador')}</label>
-            <input type="number" min={1} max={3} step={0.05} value={tp.multiplicador} onChange={(e) => mudarTemp(i, 'multiplicador', Number(e.target.value) || 1)} />
+            <input type="number" min={1} max={3} step={0.05} value={tp.multiplicador} onChange={(e) => mudarTemp(i, 'multiplicador', parseNumeroBR(e.target.value))} />
           </div>
           <button className="btn btn-outline btn-sm" style={{ alignSelf: 'end' }} onClick={() => setTemps((ts) => ts.filter((_, j) => j !== i))}>
             {t(lang, 'remover')}
@@ -1185,7 +1241,7 @@ function PrecificacaoForm({ lang }: { lang: Lang }) {
         <button className="btn btn-outline btn-sm" onClick={() => setTemps((ts) => [...ts, { nome: '', inicio: hojeMais(0), fim: hojeMais(7), multiplicador: 1.5 }])}>
           + {t(lang, 'adicionarTemporada')}
         </button>
-        <button className="btn btn-gold btn-sm" onClick={() => void salvar()}>{t(lang, 'salvarPrecificacao')}</button>
+        <button className="btn btn-gold btn-sm" disabled={ocupado} onClick={() => void salvar()}>{t(lang, 'salvarPrecificacao')}</button>
       </div>
     </div>
   );
@@ -1205,20 +1261,32 @@ function CuponsForm({ lang }: { lang: Lang }) {
   const [msg, setMsg] = useState('');
   const carregar = () => listarCupons().then(setCupons).catch((e) => setErro(e instanceof Error ? e.message : ''));
   useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [ocupado, setOcupado] = useState(false);
   async function criar() {
+    if (ocupado) return;
     setErro(''); setMsg('');
+    const valorNum = parseNumeroBR(valor);
+    const minimoNum = parseNumeroBR(minimo);
+    const limiteNum = limite.trim() ? Number(limite) : null;
+    if (!/^[A-Z0-9_-]{3,30}$/.test(codigo.trim().toUpperCase())) { setErro('Código do cupom: 3 a 30 letras/números, sem espaço.'); return; }
+    if (!Number.isFinite(valorNum) || valorNum <= 0) { setErro('O valor do cupom precisa ser maior que zero.'); return; }
+    if (tipo === 'PERCENTUAL' && valorNum > 100) { setErro('Cupom percentual não pode passar de 100%.'); return; }
+    if (!ini || !fim || fim < ini) { setErro('A validade do cupom precisa terminar depois de começar.'); return; }
+    if (limiteNum !== null && (!Number.isInteger(limiteNum) || limiteNum < 1)) { setErro('O limite de usos precisa ser 1 ou mais (ou vazio para ilimitado).'); return; }
+    if (!Number.isFinite(minimoNum) || minimoNum < 0) { setErro('O valor mínimo não pode ser negativo.'); return; }
+    setOcupado(true);
     try {
       await criarCupom({
-        codigo: codigo.trim().toUpperCase(), tipo, valor: Number(valor) || 0,
+        codigo: codigo.trim().toUpperCase(), tipo, valor: valorNum,
         validadeInicio: ini, validadeFim: fim,
-        limiteUsos: limite ? Number(limite) : null, valorMinimo: Number(minimo) || 0, ativo: true,
+        limiteUsos: limiteNum, valorMinimo: minimoNum, ativo: true,
       });
       setMsg(t(lang, 'cupomCriado'));
       setCodigo(''); setValor('10'); setLimite(''); setMinimo('0');
       carregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui criar o cupom.');
-    }
+    } finally { setOcupado(false); }
   }
   async function alternar(c: Cupom) {
     setErro('');
@@ -1285,11 +1353,11 @@ function CuponsForm({ lang }: { lang: Lang }) {
         </div>
         <div className="campo">
           <label>{t(lang, 'valor')}</label>
-          <input type="number" min={0} value={valor} onChange={(e) => setValor(e.target.value)} />
+          <input inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} aria-label={t(lang, 'valor')} />
         </div>
         <div className="campo">
           <label>{t(lang, 'valorMinimo')}</label>
-          <input type="number" min={0} value={minimo} onChange={(e) => setMinimo(e.target.value)} />
+          <input inputMode="decimal" value={minimo} onChange={(e) => setMinimo(e.target.value)} aria-label={t(lang, 'valorMinimo')} />
         </div>
       </div>
       <div className="campo-row">
@@ -1305,7 +1373,7 @@ function CuponsForm({ lang }: { lang: Lang }) {
           <label>{t(lang, 'limiteUsos')}</label>
           <input type="number" min={0} value={limite} onChange={(e) => setLimite(e.target.value)} placeholder="Ilimitado" />
         </div>
-        <button className="btn btn-gold btn-sm" style={{ alignSelf: 'end' }} onClick={() => void criar()} disabled={!codigo.trim()}>
+        <button className="btn btn-gold btn-sm" style={{ alignSelf: 'end' }} onClick={() => void criar()} disabled={!codigo.trim() || ocupado}>
           {t(lang, 'criarCupom')}
         </button>
       </div>
@@ -1569,6 +1637,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   const [realocarLinha, setRealocarLinha] = useState<PainelEquipeLinha | null>(null);
   /** Check-out bloqueado por saldo: guarda a reserva para o "Pagar agora". */
   const [saldoBloqueado, setSaldoBloqueado] = useState<{ id: string; mensagem: string } | null>(null);
+  const [ocupado, setOcupado] = useState<string | null>(null);
 
   const carregar = () => {
     painelEquipe().then((p) => {
@@ -1599,6 +1668,9 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   const label = (r: PainelEquipeLinha) => STATUS_ROTULO[r.status] ?? r.status;
 
   async function fazerCheckin(id: string) {
+    if (ocupado) return;
+    if (!window.confirm('Confirmar o check-in desta reserva na recepção?')) return;
+    setOcupado(id);
     setErro(''); setMsg('');
     try {
       const r = await checkinRecepcao(id);
@@ -1613,29 +1685,42 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       chegadasHoje().then(setChegadas).catch(() => undefined);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui fazer o check-in.');
-    }
+    } finally { setOcupado(null); }
   }
   async function fazerCheckout(id: string) {
+    if (ocupado) return;
+    if (!window.confirm('Confirmar o check-out? O quarto entra em limpeza.')) return;
+    setOcupado(id);
     setErro(''); setMsg(''); setSaldoBloqueado(null);
     try {
+      // Saldo conferido no extrato (dado), nunca por texto do erro.
+      const extrato = await getExtrato(id).catch(() => null);
+      if (extrato && extrato.saldoRestante > 0) {
+        setSaldoBloqueado({ id, mensagem: `Saldo pendente de ${BRL(extrato.saldoRestante)} — quite antes do check-out.` });
+        return;
+      }
       await checkoutRecepcao(id);
       setMsg('Check-out feito — o quarto entrou em limpeza.');
       notify('Check-out feito — o quarto entrou em limpeza.');
       carregar();
       saidasHoje().then(setSaidas).catch(() => undefined);
     } catch (e) {
-      const mensagem = e instanceof Error ? e.message : 'Não consegui fazer o check-out.';
-      setErro(mensagem);
-      // Saldo pendente: o check-out só conclui com o saldo zerado — oferece
-      // o "Pagar agora" (PIX) e conclui em seguida (lote 2, história 1).
-      if (mensagem.toLowerCase().includes('saldo')) setSaldoBloqueado({ id, mensagem });
-    }
+      setErro(e instanceof Error ? e.message : 'Não consegui fazer o check-out.');
+    } finally { setOcupado(null); }
   }
   /** Quita o saldo (PIX) e conclui o check-out que estava bloqueado. */
   async function pagarSaldoEConcluir(id: string) {
+    if (ocupado) return;
+    if (!window.confirm('Gerar/quitar o saldo por PIX e concluir o check-out? Só conclui se o pagamento confirmar.')) return;
+    setOcupado(id);
     setErro(''); setMsg('');
     try {
-      await quitarSaldo(id, 'PIX');
+      const r = await quitarSaldo(id, 'PIX');
+      // PIX real pendente NÃO é pagamento: não conclui o check-out.
+      if (r.saldoRestante > 0 || r.pixCopiaCola) {
+        setErro('PIX gerado e aguardando pagamento — o check-out NÃO foi concluído. Peça ao hóspede para pagar e confirme de novo quando o saldo zerar.');
+        return;
+      }
       await checkoutRecepcao(id);
       setMsg('Saldo quitado e check-out feito — o quarto entrou em limpeza.');
       notify('Saldo quitado e check-out feito.');
@@ -1644,9 +1729,11 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       saidasHoje().then(setSaidas).catch(() => undefined);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui quitar o saldo.');
-    }
+    } finally { setOcupado(null); }
   }
   async function concluir(id: number) {
+    if (ocupado) return;
+    setOcupado(`limpeza-${id}`);
     setErro(''); setMsg('');
     try {
       await concluirLimpeza(id);
@@ -1655,7 +1742,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       carregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui marcar a limpeza.');
-    }
+    } finally { setOcupado(null); }
   }
 
   /** Quem pode mexer em manutenção: Governança, Recepção e a direção. */
@@ -1677,6 +1764,11 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   const hoje = hojeMais(0);
 
   async function iniciarManutencaoQuarto() {
+    if (ocupado) return;
+    if (!quartoManutencao) { setErro('Informe o número do quarto.'); return; }
+    if (!motivoManutencao.trim()) { setErro('Informe o motivo da manutenção.'); return; }
+    if (!window.confirm(`Colocar o quarto ${quartoManutencao} em manutenção? Ele sai de venda.`)) return;
+    setOcupado('manutencao');
     setErro(''); setMsg('');
     try {
       await iniciarManutencao(quartoManutencao, motivoManutencao);
@@ -1686,9 +1778,12 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       carregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui colocar o quarto em manutenção.');
-    }
+    } finally { setOcupado(null); }
   }
   async function encerrarManutencaoQuarto(numero: number) {
+    if (ocupado) return;
+    if (!window.confirm(`Encerrar a manutenção do quarto ${numero}? Ele vai para limpeza.`)) return;
+    setOcupado(`manut-${numero}`);
     setErro(''); setMsg('');
     try {
       await encerrarManutencao(numero);
@@ -1697,11 +1792,13 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       carregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui encerrar a manutenção.');
-    }
+    } finally { setOcupado(null); }
   }
   async function fazerNoShow(id: string) {
+    if (ocupado) return;
     setErro(''); setMsg('');
     if (!window.confirm(t(lang, 'noShowConfirmar'))) return;
+    setOcupado(id);
     try {
       const r = await marcarNoShow(id);
       setMsg(`No-Show registrado — multa de ${BRL(r.multaCancelamento)}, quarto livre.`);
@@ -1710,7 +1807,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       chegadasHoje().then(setChegadas).catch(() => undefined);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui marcar o No-Show.');
-    }
+    } finally { setOcupado(null); }
   }
 
   return (
@@ -1721,7 +1818,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
       {saldoBloqueado && (
         <div className="msg erro" style={{ display: 'flex', gap: '.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <span>{saldoBloqueado.mensagem}</span>
-          <button className="btn btn-gold btn-sm" onClick={() => void pagarSaldoEConcluir(saldoBloqueado.id)}>
+          <button className="btn btn-gold btn-sm" disabled={!!ocupado} onClick={() => void pagarSaldoEConcluir(saldoBloqueado.id)}>
             {t(lang, 'pagarAgora')}
           </button>
         </div>
@@ -1732,8 +1829,8 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
         </thead>
         <tbody>
           {linhas.map((r) => (
-            <>
-              <tr key={r.reservaId}>
+            <Fragment key={r.reservaId}>
+              <tr>
                 <td><span className="hospede-cel">{r.foto ? <img className="foto-mini" src={r.foto} alt="" /> : null}{r.hospede}</span></td>
                 <td>{r.quarto}</td>
                 <td>{fmtDataBR(r.checkin)} → {fmtDataBR(r.checkout)}</td>
@@ -1756,7 +1853,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                     {r.status === 'PAGA' && !r.checkinFeito
                       && !(r as PainelEquipeLinha & { checkinRecepcaoFeito?: boolean }).checkinRecepcaoFeito
                       && r.checkin < hoje && podeNoShow && (
-                      <button className="btn btn-outline btn-sm" onClick={() => void fazerNoShow(r.reservaId)}>
+                      <button className="btn btn-outline btn-sm" disabled={!!ocupado} onClick={() => void fazerNoShow(r.reservaId)}>
                         {t(lang, 'noShow')}
                       </button>
                     )}
@@ -1775,13 +1872,13 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                 )}
               </tr>
               {expandido === r.reservaId && r.preferencias && (
-                <tr key={`${r.reservaId}-prefs`}>
+                <tr>
                   <td colSpan={(mostrarTotal ? 6 : 5) + (mostrarAcoes ? 1 : 0)}>
                     <PrefsResumo prefs={r.preferencias} lang={lang} />
                   </td>
                 </tr>
               )}
-            </>
+            </Fragment>
           ))}
           {linhas.length === 0 && <tr><td colSpan={6 + (mostrarAcoes ? 1 : 0)} className="muted">Nenhuma reserva.</td></tr>}
         </tbody>
@@ -1804,7 +1901,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                   <td>{fmtDataHoraBR(l.desde) || '—'}</td>
                   <td>
                     {setorNorm === 'governanca' && (
-                      <button className="btn btn-gold btn-sm" onClick={() => concluir(l.quarto)}>
+                      <button className="btn btn-gold btn-sm" disabled={!!ocupado} onClick={() => concluir(l.quarto)}>
                         {t(lang, 'limpezaConcluida')}
                       </button>
                     )}
@@ -1835,7 +1932,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                     <td>{m.por || ''}</td>
                     <td>
                       {podeManutencao && (
-                        <button className="btn btn-gold btn-sm" onClick={() => void encerrarManutencaoQuarto(m.quarto)}>
+                        <button className="btn btn-gold btn-sm" disabled={!!ocupado} onClick={() => void encerrarManutencaoQuarto(m.quarto)}>
                           {t(lang, 'encerrarManutencao')}
                         </button>
                       )}
@@ -1877,7 +1974,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                     <td>Quarto {c.quarto}</td>
                     <td>{c.horaChegada ? `Chegada prevista ${c.horaChegada}` : ''}</td>
                     <td>{c.checkinFeito || c.checkinRecepcaoFeito ? <span className="badge pago">Check-in feito</span> : (
-                      <button className="btn btn-gold btn-sm" onClick={() => fazerCheckin(c.reservaId)}>Check-in</button>
+                      <button className="btn btn-gold btn-sm" disabled={!!ocupado} onClick={() => fazerCheckin(c.reservaId)}>Check-in</button>
                     )}</td>
                   </tr>
                 ))}
@@ -1895,7 +1992,7 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
                     <td><strong>{c.hospede}</strong></td>
                     <td>Quarto {c.quarto}</td>
                     <td>{c.checkoutFeito ? <span className="badge pago">Check-out feito</span> : (
-                      <button className="btn btn-gold btn-sm" onClick={() => fazerCheckout(c.reservaId)}>Check-out</button>
+                      <button className="btn btn-gold btn-sm" disabled={!!ocupado} onClick={() => fazerCheckout(c.reservaId)}>Check-out</button>
                     )}</td>
                   </tr>
                 ))}
@@ -1951,7 +2048,7 @@ function ConsumoModal({ lang, sessao, linha, onFechar, onFeito }: {
   const [carregando, setCarregando] = useState(false);
   async function salvar() {
     setErro('');
-    const v = Number(valor);
+    const v = parseNumeroBR(valor);
     if (!descricao.trim() || !(v > 0)) { setErro(t(lang, 'consumoInvalido')); return; }
     setCarregando(true);
     try {
@@ -1974,7 +2071,7 @@ function ConsumoModal({ lang, sessao, linha, onFechar, onFeito }: {
         <div className="campo-row">
           <div className="campo">
             <label>{t(lang, 'valor')}</label>
-            <input type="number" min={0} step={0.01} value={valor} onChange={(e) => setValor(e.target.value)} placeholder="0,00" />
+            <input inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} placeholder="0,00" aria-label={t(lang, 'valor')} />
           </div>
           <div className="campo">
             <label>{t(lang, 'setor')}</label>
@@ -2013,8 +2110,11 @@ function RealocarModal({ lang, sessao, linha, onFechar, onFeito }: {
       .catch((e) => setErro(e instanceof Error ? e.message : ''));
   }, [linha.reservaId]);
   async function confirmar() {
+    if (carregando) return;
     setErro('');
     if (!novoQuarto) return;
+    if (isentar && !motivo.trim()) { setErro('Para isentar a diferença, informe o motivo.'); return; }
+    if (!window.confirm(`Realocar ${linha.hospede} do quarto ${linha.quarto} para o ${novoQuarto}${isentar ? ', isentando a diferença' : ''}?`)) return;
     setCarregando(true);
     try {
       const r = await realocarReserva(linha.reservaId, novoQuarto, isentar, isentar ? motivo : null);
@@ -2060,7 +2160,7 @@ function RealocarModal({ lang, sessao, linha, onFechar, onFeito }: {
               </>
             )}
             <div className="linha">
-              <button className="btn btn-gold" onClick={() => void confirmar()} disabled={carregando}>{t(lang, 'confirmarRealocacao')}</button>
+              <button className="btn btn-gold" onClick={() => void confirmar()} disabled={carregando || (isentar && !motivo.trim())}>{t(lang, 'confirmarRealocacao')}</button>
               <button className="btn btn-outline" onClick={onFechar}>{t(lang, 'cancelar')}</button>
             </div>
           </>
@@ -2081,21 +2181,38 @@ function GestaoQuartos({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; n
   const carregar = () => listarQuartos().then(setQuartos).catch(() => undefined);
   useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [ocupado, setOcupado] = useState(false);
+  const validarQuarto = (q: Partial<Quarto>): string | null => {
+    if (!q.numero || !Number.isInteger(q.numero) || q.numero < 100 || q.numero > 9999) return 'Número do quarto inválido (ex.: 402).';
+    if (!q.tipo?.trim() || !q.nome?.trim()) return 'Informe tipo e nome do quarto.';
+    if (!q.capacidade || q.capacidade < 1 || q.capacidade > 20) return 'Capacidade precisa ficar entre 1 e 20 hóspedes.';
+    if (!q.metragemM2 || q.metragemM2 <= 0) return 'Metragem precisa ser maior que zero.';
+    if (!q.diaria || !(q.diaria > 0)) return 'A diária precisa ser maior que zero.';
+    return null;
+  };
   async function salvarNovo(e: React.FormEvent) {
     e.preventDefault();
+    if (ocupado) return;
     setErro('');
+    const problema = validarQuarto(novo);
+    if (problema) { setErro(problema); return; }
+    if (quartos.some((q) => q.numero === novo.numero)) { setErro(`Já existe o quarto ${novo.numero}.`); return; }
+    setOcupado(true);
     try {
       await criarQuarto(novo);
       notify(`Quarto ${novo.numero} adicionado.`);
       carregar();
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui adicionar o quarto.');
-    }
+    } finally { setOcupado(false); }
   }
   async function salvarEdicao(e: React.FormEvent) {
     e.preventDefault();
-    if (!editando) return;
+    if (!editando || ocupado) return;
     setErro('');
+    const problema = validarQuarto(editando);
+    if (problema) { setErro(problema); return; }
+    setOcupado(true);
     try {
       await atualizarQuarto(editando.numero, editando);
       notify(`Quarto ${editando.numero} atualizado.`);
@@ -2103,7 +2220,7 @@ function GestaoQuartos({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; n
       carregar();
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui salvar o quarto.');
-    }
+    } finally { setOcupado(false); }
   }
 
   return (
@@ -2160,7 +2277,7 @@ function GestaoQuartos({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; n
               <div className="campo"><label>Diária (R$)</label><input type="number" value={novo.diaria} onChange={(e) => setNovo({ ...novo, diaria: +e.target.value })} /></div>
               <div className="campo"><label>Foto (URL)</label><input value={novo.foto} onChange={(e) => setNovo({ ...novo, foto: e.target.value })} placeholder="https://…" /></div>
             </div>
-            <button className="btn btn-gold btn-sm" type="submit">{t(lang, 'adicionarQuarto')}</button>
+            <button className="btn btn-gold btn-sm" type="submit" disabled={ocupado}>{t(lang, 'adicionarQuarto')}</button>
             {erro && <p className="msg erro">{erro}</p>}
           </form>
         ) : (
@@ -2188,7 +2305,7 @@ function GestaoQuartos({ lang, sessao, notify }: { lang: Lang; sessao: Sessao; n
             </div>
           </div>
           <div className="linha">
-            <button className="btn btn-gold btn-sm" type="submit">{t(lang, 'salvar')}</button>
+            <button className="btn btn-gold btn-sm" type="submit" disabled={ocupado}>{t(lang, 'salvar')}</button>
             <button className="btn btn-outline btn-sm" type="button" onClick={() => setEditando(null)}>{t(lang, 'cancelar')}</button>
           </div>
         </form>

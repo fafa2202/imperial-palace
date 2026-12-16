@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { api, cadastroCliente, guardarSessao, login, loginHospedeDemo, salvarPreferencias, type Sessao } from './api';
+import { useEffect, useState } from 'react';
+import { api, cadastroCliente, getInfo, guardarSessao, login, loginHospedeDemo, salvarPreferencias, type Sessao } from './api';
 import { Modal, Campo, PREFS_COMPLETAS_VAZIAS } from './components';
 import type { Lang } from './i18n';
 import { t } from './i18n';
@@ -59,10 +59,15 @@ export function AuthModal({
   const [carregando, setCarregando] = useState(false);
   // Preferências perguntadas logo após criar a conta.
   const [mostrarPrefs, setMostrarPrefs] = useState(false);
+  // Botão demo e nota da senha de demonstração só aparecem com a API
+  // confirmando que o ambiente é demonstração.
+  const [demonstracao, setDemonstracao] = useState(false);
+  useEffect(() => { getInfo().then((i) => setDemonstracao(i.demonstracao === true)).catch(() => setDemonstracao(false)); }, []);
   const [sessaoNova, setSessaoNova] = useState<Sessao | null>(null);
 
   async function entrar(e?: React.FormEvent) {
     e?.preventDefault();
+    if (carregando) return;
     setErro('');
     setCarregando(true);
     try {
@@ -79,6 +84,7 @@ export function AuthModal({
   }
 
   async function entrarComoHospede() {
+    if (carregando || !demonstracao) return;
     setErro('');
     setCarregando(true);
     try {
@@ -96,7 +102,10 @@ export function AuthModal({
 
   async function cadastrar(e?: React.FormEvent) {
     e?.preventDefault();
+    if (carregando) return;
     setErro('');
+    if (nome.trim().length < 2) { setErro('Informe o seu nome.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setErro('Informe um e-mail válido.'); return; }
     if (cadSenha.length < 6) {
       setErro('A senha precisa de no mínimo 6 caracteres.');
       return;
@@ -105,6 +114,13 @@ export function AuthModal({
     if (nascimentoIso === '') {
       setErro('Data de nascimento inválida — use dd/mm/aaaa (ex.: 15/03/1990).');
       return;
+    }
+    if (nascimentoIso) {
+      const nasc = new Date(`${nascimentoIso}T12:00:00`);
+      const hoje = new Date();
+      let idade = hoje.getFullYear() - nasc.getFullYear();
+      if (hoje.getMonth() < nasc.getMonth() || (hoje.getMonth() === nasc.getMonth() && hoje.getDate() < nasc.getDate())) idade -= 1;
+      if (idade < 18) { setErro('É preciso ter 18 anos ou mais para criar a conta e reservar.'); return; }
     }
     setCarregando(true);
     try {
@@ -124,7 +140,7 @@ export function AuthModal({
     setErro('');
     setMsgEsqueci('');
     const alvo = emailEsqueci.trim();
-    if (!alvo) { setErro('Informe o e-mail da sua conta.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alvo)) { setErro('Informe o e-mail da sua conta.'); return; }
     setCarregando(true);
     try {
       // Resposta sempre genérica (não revela se o e-mail existe); o
@@ -145,12 +161,9 @@ export function AuthModal({
       <PrefsModal
         lang={lang}
         onSalvar={async (json) => {
-          // Preferências salvas na conta (o cadastro já criou a sessão).
-          try {
-            await salvarPreferencias(json, dataBrParaIso(nascimento) || null);
-          } catch {
-            /* preferências são opcionais: não bloqueiam a entrada */
-          }
+          // Se salvar falhar, o assistente fica na etapa com o erro
+          // (dá para repetir ou pular) — nada de avançar fingindo que salvou.
+          await salvarPreferencias(json, dataBrParaIso(nascimento) || null);
           onLogin(sessaoNova);
           notify('Conta criada — bem-vindo(a) ao Imperial Palace!');
           onFechar();
@@ -225,15 +238,17 @@ export function AuthModal({
           <button className="btn btn-gold btn-block" type="submit" disabled={carregando}>
             {t(lang, 'entrar')}
           </button>
-          <button
-            className="btn btn-outline btn-block"
-            type="button"
-            disabled={carregando}
-            onClick={entrarComoHospede}
-            style={{ marginTop: '.65rem' }}
-          >
-            {t(lang, 'entrarHospede')}
-          </button>
+          {demonstracao && (
+            <button
+              className="btn btn-outline btn-block"
+              type="button"
+              disabled={carregando}
+              onClick={entrarComoHospede}
+              style={{ marginTop: '.65rem' }}
+            >
+              {t(lang, 'entrarHospede')}
+            </button>
+          )}
           <p style={{ marginTop: '.8rem' }}>
             {t(lang, 'naoTemConta')}{' '}
             <a href="#" onClick={(e) => { e.preventDefault(); setModo('cadastro'); setErro(''); }}>
@@ -247,10 +262,12 @@ export function AuthModal({
               </a>
             </p>
           )}
-          <p className="muted" style={{ marginTop: '.5rem' }}>
-            Demonstração — equipe: use o cargo (ex.: camareira@imperialpalace.com ou só
-            «camareira») com a senha imperial123.
-          </p>
+          {demonstracao && (
+            <p className="muted" style={{ marginTop: '.5rem' }}>
+              Demonstração — equipe: use o cargo (ex.: camareira@imperialpalace.com ou só
+              «camareira») com a senha imperial123.
+            </p>
+          )}
           {erro && <p className="msg erro">{erro}</p>}
         </form>
       ) : (
@@ -310,13 +327,7 @@ export function PrefsModal({
       lang={lang}
       initial={PREFS_COMPLETAS_VAZIAS}
       modo="modal"
-      onSalvarEtapa={async (json) => {
-        try {
-          await salvarPreferencias(json, null);
-        } catch {
-          /* preferências são opcionais: não bloqueiam a entrada */
-        }
-      }}
+      onSalvarEtapa={async (json) => { await salvarPreferencias(json, null); }}
       onConcluir={async (json) => onSalvar(json)}
       onPularTudo={onPular}
     />
