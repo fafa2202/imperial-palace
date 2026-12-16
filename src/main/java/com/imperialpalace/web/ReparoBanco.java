@@ -72,7 +72,17 @@ public class ReparoBanco implements CommandLineRunner {
                 LOG.warn("ReparoBanco: coluna {}.{} não aplicada ({}).", c[0], c[1], e.getMessage());
             }
         }
-        // Linhas antigas com version NULL: a trava otimista espera número.
+        normalizarVersoes(jdbc);
+    }
+
+    /**
+     * Linhas antigas com version NULL: a trava otimista espera número —
+     * atualizar uma linha assim pelo Hibernate quebra (NPE no incremento
+     * da versão). Chamado também na inicialização dos services, ANTES do
+     * seed/migração (o CommandLineRunner roda tarde demais para isso).
+     */
+    public static void normalizarVersoes(JdbcTemplate jdbc) {
+        if (jdbc == null) return;
         for (String tabela : new String[]{"reservas", "contas", "quartos", "cupons", "cartoes_salvos"}) {
             try {
                 jdbc.execute("UPDATE " + tabela + " SET version = 0 WHERE version IS NULL");

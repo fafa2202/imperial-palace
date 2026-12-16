@@ -322,8 +322,11 @@ class FolioRealocacaoPrecificacaoTest {
         Reserva familia = pagar(criar(403, DIA.plusDays(5), DIA.plusDays(7), 5));
         List<Map<String, Object>> opcoes = hotel.realocacaoOpcoes(familia.getId(),
                 "Recepcionista", "Recepção e Reservas");
-        // Só os Família (cap. 5) servem: 303 e 503 (o 403 é o atual).
-        assertEquals(2, opcoes.size());
+        // Só os Família (cap. 5) servem: são 13 no inventário, menos o
+        // 403 atual = 12 opções (inclui 303 e 503; apoio 101/102 fora).
+        assertEquals(12, opcoes.size());
+        assertTrue(opcoes.stream().noneMatch(o -> (int) o.get("numero") == 403));
+        assertTrue(opcoes.stream().noneMatch(o -> (int) o.get("numero") <= 102));
         assertTrue(opcoes.stream().anyMatch(o -> (int) o.get("numero") == 303));
         assertTrue(opcoes.stream().anyMatch(o -> (int) o.get("numero") == 503));
         assertTrue(opcoes.stream().allMatch(o -> (int) o.get("capacidade") >= 5));

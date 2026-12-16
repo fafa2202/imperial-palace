@@ -160,7 +160,7 @@ export function BookingModal({
     if (!sessao) { setErro(t(lang, 'loginParaReservar')); onAbrirLogin?.(); return; }
     if (!nome.trim()) { setErro('Informe o seu nome.'); return; }
     if (!ci || ci < hojeMais(0)) { setErro('O check-in não pode ser no passado.'); return; }
-    if (!co || co <= ci) { setErro('O check-out precisa ser depois do check-in.'); return; }
+    if (!co || co <= ci) { setErro('O check-out precisa ser depois do check-in (mínimo de 1 diária).'); return; }
     if (pontosUsar > pontosDisp) { setErro(`Você tem ${pontosDisp.toLocaleString('pt-BR')} pontos — ajuste a quantidade.`); return; }
     if (quartoIndisponivel) { setErro('Este quarto não está livre nessas datas. Escolha outro quarto ou outras datas no mapa.'); return; }
     if (!precoConfirmado) { setErro('Ainda estou confirmando o preço das noites com o servidor — aguarde ou toque em tentar de novo.'); return; }
@@ -212,7 +212,7 @@ export function BookingModal({
         </p>
         {reserva.chaveDigital ? (
           <div className="chave" style={{ marginTop: '1rem' }}>
-            <p>CHAVE DIGITAL — liberada às 11h no dia da chegada</p>
+            <p>CHAVE DIGITAL — liberada às 14h no dia da chegada</p>
             <b>{chavePodeExibir(reserva) ? reserva.chaveDigital : CHAVE_MASCARADA}</b>
             <p>Apresente este código na porta do quarto {reserva.quartoNumero}.</p>
           </div>
@@ -1144,7 +1144,7 @@ export function CheckinModal({
         <p>{ok.msg}</p>
         {ok.pontos > 0 && <p style={{ marginTop: '.5rem' }}>Você ganhou <strong>{ok.pontos} pontos</strong> do Clube Imperial.</p>}
         <p className="muted" style={{ marginTop: '.5rem' }}>
-          A chave digital é liberada às 11h no dia da chegada.
+          A chave digital é liberada às 14h no dia da chegada.
         </p>
         <button className="btn btn-dark btn-block" style={{ marginTop: '1rem' }} onClick={onFechar}>
           {t(lang, 'fechar')}
@@ -1448,6 +1448,7 @@ export function CheckoutModal({
 
   return (
     <Modal onFechar={onFechar} titulo={t(lang, 'checkoutDigital')} grande>
+      <p className="muted" style={{ marginBottom: '.7rem' }}>{t(lang, 'checkoutTravaNota')}</p>
       {!extrato ? (
         erroExtrato ? (
           <div role="alert">

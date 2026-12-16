@@ -46,6 +46,8 @@ export interface Quarto {
   /** O quarto está em manutenção (história 2): fora de venda. */
   emManutencao?: boolean;
   manutencaoMotivo?: string;
+  /** Quarto de apoio fora da venda (101/102): não aparece para o hóspede. */
+  vendavel?: boolean;
 }
 
 export interface QuartoMapa extends Quarto {
@@ -1025,7 +1027,7 @@ export const BRL = (v: number | string | null | undefined) =>
 
 /**
  * A chave digital só pode aparecer depois de pagamento + check-in +
- * liberação das 11h (o servidor marca chaveLiberada). Antes disso a
+ * liberação das 14h (check-in) (o servidor marca chaveLiberada). Antes disso a
  * tela mostra máscara — nunca o código de verdade.
  */
 export function chavePodeExibir(r: { chaveDigital?: string; chaveLiberada?: boolean; checkinFeito?: boolean; status?: string } | null | undefined): boolean {

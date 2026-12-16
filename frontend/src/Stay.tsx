@@ -165,7 +165,7 @@ export function StayModal({
           lang={lang} sessao={sessao} reserva={pagamentoReserva}
           onFechar={() => setPagamentoReserva(null)}
           notify={notify}
-          onPago={() => { setPagamentoReserva(null); notify('Pagamento aprovado! A chave é liberada às 11h, após o check-in.'); recarregar(); }}
+          onPago={() => { setPagamentoReserva(null); notify('Pagamento aprovado! A chave é liberada às 14h, após o check-in.'); recarregar(); }}
           onCancelar={() => setPagamentoReserva(null)}
           onAbrirLogin={onAbrirLogin}
         />
@@ -424,6 +424,11 @@ function ReservasTab({
                   ? t(lang, 'cancelamentoGratuito')
                   : <>{t(lang, 'multaCancelamento')}: <strong>{BRL(previa.multa)}</strong></>}
                 <br />
+                <small className="muted">
+                  {t(lang, previa.gratuita ? 'cancelarJanelaGratuita' : 'cancelarJanelaMulta')
+                    .replace('{h}', String(previa.janelaHoras ?? 48))}
+                </small>
+                <br />
                 {t(lang, 'valorLiquido')}: <strong>{BRL(previa.valorLiquido)}</strong>
               </p>
               <button className="btn btn-gold btn-sm" disabled={!!ocupado} onClick={() => void confirmarCancelar(r)}>
@@ -552,7 +557,7 @@ function ExtratoTab({
       </Campo>
       <p>
         <strong>{extrato.hospede}</strong> · Quarto {extrato.quarto} ·{' '}
-        {chavePodeExibir({ ...extrato, checkinFeito: reserva.checkinFeito, status: reserva.status }) ? `Chave digital: ${extrato.chaveDigital}` : `Chave digital: ${CHAVE_MASCARADA} — liberada às 11h, após o check-in`}
+        {chavePodeExibir({ ...extrato, checkinFeito: reserva.checkinFeito, status: reserva.status }) ? `Chave digital: ${extrato.chaveDigital}` : `Chave digital: ${CHAVE_MASCARADA} — liberada às 14h, após o check-in`}
       </p>
       {(extrato.adicionais ?? []).length > 0 && (
         <div style={{ marginTop: '.6rem' }}>

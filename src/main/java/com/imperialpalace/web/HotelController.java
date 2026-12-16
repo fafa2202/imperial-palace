@@ -537,6 +537,7 @@ public class HotelController {
             m.put("diariaBase", q.getDiaria());
             m.put("descontoPercentual", q.getDescontoPercentual());
             m.put("foto", q.getFoto());
+            m.put("vendavel", q.isVendavel());
             m.put("emLimpeza", q.isEmLimpeza());
             m.put("emManutencao", q.isEmManutencao());
             return m;
@@ -559,21 +560,31 @@ public class HotelController {
 
     @GetMapping("/info")
     public Map<String, Object> info() {
-        return Map.of(
-                "hotel", "Imperial Palace",
-                "pagamento", pagamento.nome(),
-                "demonstracao", "DEMO".equals(pagamento.nome()),
-                "aviso", "DEMO".equals(pagamento.nome())
-                        ? "Pagamento de DEMONSTRAÇÃO — nenhum valor será cobrado e nenhum dado de cartão é guardado."
-                        : "ASAAS".equals(pagamento.nome())
-                        ? "Pagamento real via Asaas (PIX + cartão). A confirmação do PIX é por polling, até o site ter endereço público para o webhook."
-                        : "Pagamento real via Mercado Pago.",
-                "travaMinutos", 15,
-                "pixMinutos", 30,
-                "planos", List.of(
-                        Map.of("plano", "ESSENCIAL", "desconto", "10%", "mensalidade", 0),
-                        Map.of("plano", "PLUS", "desconto", "20%", "mensalidade", 49),
-                        Map.of("plano", "PREMIUM", "desconto", "30%", "mensalidade", 99)));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("hotel", "Imperial Palace");
+        out.put("pagamento", pagamento.nome());
+        out.put("demonstracao", "DEMO".equals(pagamento.nome()));
+        out.put("aviso", "DEMO".equals(pagamento.nome())
+                ? "Pagamento de DEMONSTRAÇÃO — nenhum valor será cobrado e nenhum dado de cartão é guardado."
+                : "ASAAS".equals(pagamento.nome())
+                ? "Pagamento real via Asaas (PIX + cartão). A confirmação do PIX é por polling, até o site ter endereço público para o webhook."
+                : "Pagamento real via Mercado Pago.");
+        out.put("travaMinutos", 15);
+        out.put("pixMinutos", 30);
+        // Regras oficiais da casa (o front mostra sem hardcode):
+        out.put("horaCheckin", "14:00");
+        out.put("horaCheckout", "12:00");
+        out.put("toleranciaCheckoutMinutos", 10);
+        out.put("minimoDiarias", HotelService.MIN_NOITES);
+        out.put("cancelamentoGratuitoHoras", hotel.politicaCancelamento().getJanelaGratuitaHoras());
+        Map<String, Object> ocupacao = hotel.ocupacao();
+        out.put("totalQuartos", ocupacao.get("totalQuartos"));
+        out.put("quartosVendaveis", ocupacao.get("quartosVendaveis"));
+        out.put("planos", List.of(
+                Map.of("plano", "ESSENCIAL", "desconto", "10%", "mensalidade", 0),
+                Map.of("plano", "PLUS", "desconto", "20%", "mensalidade", 49),
+                Map.of("plano", "PREMIUM", "desconto", "30%", "mensalidade", 99)));
+        return out;
     }
 
     // ---- reservas ----
@@ -689,7 +700,7 @@ public class HotelController {
         return ResponseEntity.ok(hotel.quartosLivres(checkin, checkout));
     }
 
-    /** Papéis da equipe (32 cargos) — só com login de equipe. */
+    /** Papéis da equipe (34 cargos) — só com login de equipe. */
     @GetMapping("/equipe/papeis")
     public Map<String, Object> papeisEquipe(
             @RequestHeader(value = "X-Auth-Token", required = false) String token) {

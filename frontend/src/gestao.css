@@ -1,0 +1,293 @@
+/* ============================================================
+   Gestão Imperial Palace (§64) — azul-marinho + bege, igual às
+   referências. TUDO escopado em .admin.gst: o site do hóspede
+   (verde-escuro/dourado) não muda. Modo escuro da gestão:
+   .admin.gst.gst-escuro troca só as variáveis daqui.
+   ============================================================ */
+.admin.gst{
+  --gst-navy:#0a2e44; --gst-navy2:#072334; --gst-hero:#0d3550;
+  --gst-ativo:#5f7488; --gst-ativo-ink:#ffffff;
+  --gst-bg:#efe9dc; --gst-card:#faf6ec; --gst-card2:#f4edda;
+  --gst-ink:#17303f; --gst-mut:#6d7c84; --gst-line:#e0d5bd;
+  --gst-laranja:#f0a22e; --gst-laranja2:#e8930c;
+  --gst-azul:#1d6fd1; --gst-azul-claro:#7fb3e8;
+  --gst-verde:#166534; --gst-verde-bg:#14532d;
+  --gst-vermelho:#b3402e; --gst-ambar:#b45309;
+  --gst-pill:#fbf8f1; --gst-input:#fffdf7;
+  --gst-shadow:0 6px 20px rgba(10,46,68,.10);
+  background:var(--gst-bg); padding:0; gap:0; color:var(--gst-ink);
+  font-family:'Poppins',system-ui,sans-serif;
+}
+.admin.gst.gst-escuro{
+  --gst-navy:#071e2e; --gst-navy2:#051623; --gst-hero:#0d3550;
+  --gst-ativo:#49657c;
+  --gst-bg:#0c1c28; --gst-card:#122a3a; --gst-card2:#0f2434;
+  --gst-ink:#e8eef2; --gst-mut:#9db2c0; --gst-line:#1e3d52;
+  --gst-pill:#122a3a; --gst-input:#0f2434;
+  --gst-shadow:0 6px 20px rgba(0,0,0,.35);
+}
+.admin.gst h2,.admin.gst h3,.admin.gst h4{font-family:'Poppins',system-ui,sans-serif;color:var(--gst-ink)}
+.admin.gst .muted{color:var(--gst-mut)}
+.admin.gst a{color:var(--gst-azul)}
+
+/* ---------- barra lateral azul-marinho ---------- */
+.admin.gst .admin-menu{
+  width:276px;min-width:276px;background:linear-gradient(180deg,var(--gst-navy),var(--gst-navy2));
+  color:#dbe7ef;border-radius:0;box-shadow:none;padding:1.1rem .8rem .9rem;
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.gst-logo{padding:.1rem .55rem .9rem;border-bottom:1px solid rgba(255,255,255,.14);flex-shrink:0}
+.gst-logo b{display:block;font-family:'Playfair Display',serif;font-size:1.28rem;font-weight:600;color:#fff;letter-spacing:.01em;line-height:1.15}
+.gst-logo span{display:block;font-size:.62rem;letter-spacing:.34em;color:#a9c3d4;text-transform:uppercase;margin-top:.2rem}
+.gst-menu-lista{flex:1;overflow-y:auto;overflow-x:hidden;padding:.65rem 0 .4rem;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.35) transparent}
+.gst-menu-lista::-webkit-scrollbar{width:5px}
+.gst-menu-lista::-webkit-scrollbar-thumb{background:rgba(255,255,255,.3);border-radius:99px}
+.admin.gst .admin-menu button{
+  display:flex;align-items:center;gap:.65rem;width:100%;text-align:left;background:none;border:none;
+  color:#c9d9e4;padding:.58rem .7rem;border-radius:12px;cursor:pointer;font-size:.92rem;font-weight:500;
+  white-space:normal;line-height:1.25;
+}
+.admin.gst .admin-menu button svg{flex-shrink:0;opacity:.92}
+.admin.gst .admin-menu button:hover{background:rgba(255,255,255,.08);color:#fff}
+.admin.gst .admin-menu button.ativo{background:var(--gst-ativo);color:var(--gst-ativo-ink);font-weight:600;box-shadow:none}
+.admin.gst .admin-menu button.ativo:hover{background:var(--gst-ativo)}
+.gst-menu-label{flex:1;min-width:0}
+.gst-menu-badge{background:var(--gst-laranja);color:#2a1a02;border-radius:999px;font-size:.7rem;font-weight:700;padding:.08rem .5rem;flex-shrink:0}
+.gst-menu-rodape{flex-shrink:0;padding-top:.7rem;border-top:1px solid rgba(255,255,255,.14)}
+.gst-diretas{position:relative;border-radius:14px;overflow:hidden;margin-bottom:.75rem;min-height:118px;display:flex;flex-direction:column;justify-content:flex-end}
+.gst-diretas img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.gst-diretas::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,35,52,.05),rgba(7,35,52,.88) 78%)}
+.gst-diretas-conteudo{position:relative;z-index:1;padding:.65rem .75rem}
+.gst-diretas b{display:block;color:#fff;font-size:.95rem;line-height:1.2}
+.gst-diretas small{display:block;color:#d7e5ee;font-size:.74rem;line-height:1.35;margin:.15rem 0 .5rem}
+.admin.gst .admin-menu button.gst-btn-laranja{display:flex;justify-content:center;width:100%;border:none;cursor:pointer;border-radius:999px;padding:.55rem 1rem;
+  background:linear-gradient(180deg,var(--gst-laranja),var(--gst-laranja2));color:#2a1a02;font-weight:700;font-size:.88rem;text-align:center}
+.admin.gst .admin-menu button.gst-btn-laranja:hover{background:linear-gradient(180deg,var(--gst-laranja),var(--gst-laranja2));color:#2a1a02;filter:brightness(1.07)}
+.gst-btn-laranja:hover{filter:brightness(1.06)}
+.gst-usuario{padding:.1rem .55rem .55rem;line-height:1.25}
+.gst-usuario b{display:block;color:#fff;font-size:.94rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gst-usuario small{color:#a9c3d4;font-size:.8rem}
+.gst-rodape-botoes{display:flex;gap:.5rem}
+.gst-rodape-botoes button{flex:1;justify-content:center;border:1px solid rgba(255,255,255,.35)!important;
+  border-radius:999px!important;padding:.5rem .4rem!important;font-size:.82rem!important;color:#e6f0f6!important;white-space:nowrap}
+.gst-rodape-botoes button:hover{background:rgba(255,255,255,.12)!important}
+
+/* ---------- conteúdo bege + topo ---------- */
+.admin.gst .admin-conteudo{flex:1;overflow-y:auto;padding:1rem 1.4rem 2rem;min-width:0;background:transparent}
+.admin.gst .admin-topo{display:flex;gap:.6rem;align-items:center;margin-bottom:1rem;background:transparent;
+  border-radius:0;padding:0;box-shadow:none;position:relative}
+.admin.gst .admin-busca{flex:1;display:flex;align-items:center;gap:.55rem;background:var(--gst-pill);
+  border:1px solid var(--gst-line);border-radius:999px;padding:.55rem 1rem;color:var(--gst-mut);min-width:0;box-shadow:var(--gst-shadow)}
+.admin.gst .admin-busca input{flex:1;min-width:0;border:none;outline:none;font-size:.95rem;background:transparent;color:var(--gst-ink)}
+.admin.gst .admin-busca input::placeholder{color:var(--gst-mut)}
+.gst-pill{display:inline-flex;align-items:center;gap:.4rem;background:var(--gst-pill);border:1px solid var(--gst-line);
+  color:var(--gst-ink);border-radius:999px;padding:.55rem .95rem;font-size:.9rem;font-weight:600;cursor:pointer;
+  box-shadow:var(--gst-shadow);white-space:nowrap;flex-shrink:0}
+.gst-pill:hover{border-color:var(--gst-ativo)}
+.gst-pill select{border:none;background:transparent;font:inherit;color:inherit;cursor:pointer;outline:none}
+.gst-sino{position:relative;width:42px;height:42px;border-radius:50%;background:var(--gst-pill);
+  border:1px solid var(--gst-line);color:var(--gst-ink);cursor:pointer;display:flex;align-items:center;
+  justify-content:center;flex-shrink:0;box-shadow:var(--gst-shadow)}
+.gst-sino .bolinha{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:999px;
+  background:var(--gst-vermelho);color:#fff;font-size:.68rem;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.admin.gst .admin-avatar{width:42px;height:42px;border-radius:50%;background:linear-gradient(180deg,var(--gst-laranja),var(--gst-laranja2));
+  color:#2a1a02;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:.9rem;object-fit:cover}
+.gst-busca-resultados{position:absolute;top:calc(100% + 6px);left:0;right:0;max-width:560px;z-index:40;
+  background:var(--gst-card);border:1px solid var(--gst-line);border-radius:16px;box-shadow:0 18px 40px rgba(10,46,68,.22);
+  padding:.45rem;max-height:340px;overflow-y:auto}
+.gst-busca-resultados button{display:flex;width:100%;align-items:center;gap:.6rem;text-align:left;background:none;border:none;
+  padding:.55rem .65rem;border-radius:10px;cursor:pointer;color:var(--gst-ink);font-size:.9rem}
+.gst-busca-resultados button:hover{background:var(--gst-card2)}
+.gst-busca-resultados small{color:var(--gst-mut)}
+.gst-busca-tipo{margin-left:auto;font-size:.7rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--gst-azul);flex-shrink:0}
+.gst-cabecalho{margin:.2rem 0 1rem}
+.gst-cabecalho h2{font-size:1.75rem;font-weight:700;margin:0;letter-spacing:-.01em}
+.gst-cabecalho p{color:var(--gst-mut);margin-top:.2rem;font-size:.95rem}
+
+/* ---------- Resumo do dia ---------- */
+.gst-hero{background:linear-gradient(135deg,var(--gst-hero),var(--gst-navy2));border-radius:20px;
+  padding:1.35rem 1.5rem 1.5rem;color:#fff;box-shadow:var(--gst-shadow);margin-bottom:1rem}
+.gst-hero-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}
+.gst-hero-data{font-size:.74rem;letter-spacing:.22em;text-transform:uppercase;color:#b9d2e2;font-weight:600;line-height:1.6}
+.gst-btn-atualizar{display:inline-flex;align-items:center;gap:.45rem;background:transparent;color:#fff;
+  border:1.5px solid rgba(255,255,255,.55);border-radius:999px;padding:.5rem 1.1rem;font-weight:600;font-size:.9rem;cursor:pointer;flex-shrink:0}
+.gst-btn-atualizar:hover{background:rgba(255,255,255,.12)}
+.gst-hero-frase{font-size:clamp(1.45rem,2.6vw,2.05rem);font-weight:700;line-height:1.28;margin:.7rem 0 1rem;max-width:760px}
+.gst-hero-pill{display:inline-flex;align-items:center;gap:.5rem;background:var(--gst-verde-bg);color:#d9f2e2;
+  border-radius:999px;padding:.5rem 1rem;font-size:.9rem;font-weight:600;line-height:1.35}
+.gst-hero-pill.critico{background:#7c2d12;color:#ffe4d1}
+.gst-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-bottom:1rem}
+.gst-card-num{background:var(--gst-card);border:1px solid var(--gst-line);border-radius:18px;
+  padding:1rem 1.15rem;box-shadow:var(--gst-shadow);text-align:left;cursor:pointer;color:var(--gst-ink);
+  display:flex;flex-direction:column;gap:.15rem;font-family:inherit;transition:transform .12s,border-color .12s}
+button.gst-card-num:hover{transform:translateY(-2px);border-color:var(--gst-ativo)}
+.gst-card-num .rotulo{display:flex;justify-content:space-between;align-items:center;gap:.5rem;
+  font-size:.74rem;letter-spacing:.14em;text-transform:uppercase;color:var(--gst-mut);font-weight:700}
+.gst-card-num .valor{font-size:2.1rem;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.gst-card-num .sub{color:var(--gst-mut);font-size:.88rem;line-height:1.4}
+.gst-grade2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.gst-grade3{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem}
+.gst-painel{background:var(--gst-card);border:1px solid var(--gst-line);border-radius:18px;
+  padding:1.05rem 1.2rem;box-shadow:var(--gst-shadow);min-width:0}
+.gst-painel>h3{margin:0 0 .35rem;font-size:1.02rem;font-weight:700}
+.gst-painel .sub{color:var(--gst-mut);font-size:.86rem;margin-bottom:.7rem}
+.gst-linha-item{display:flex;align-items:center;gap:.6rem;padding:.5rem 0;border-top:1px solid var(--gst-line);font-size:.92rem;flex-wrap:wrap}
+.gst-linha-item:first-of-type{border-top:none}
+.gst-linha-item .cresce{flex:1;min-width:0}
+.gst-selo{display:inline-block;border-radius:999px;padding:.14rem .6rem;font-size:.74rem;font-weight:700;white-space:nowrap}
+.gst-selo.verde{background:#dcf2e3;color:#14532d}
+.gst-selo.ambar{background:#fdeeda;color:#92400e}
+.gst-selo.vermelho{background:#fbe3de;color:#8c2b1d}
+.gst-selo.azul{background:#dcebfd;color:#1e4f8a}
+.gst-selo.cinza{background:var(--gst-card2);color:var(--gst-mut)}
+.admin.gst.gst-escuro .gst-selo.verde{background:#14532d;color:#d9f2e2}
+.admin.gst.gst-escuro .gst-selo.ambar{background:#7c4a12;color:#ffe4d1}
+.admin.gst.gst-escuro .gst-selo.vermelho{background:#7c2d12;color:#ffe4d1}
+.admin.gst.gst-escuro .gst-selo.azul{background:#1e3d5c;color:#cfe5fb}
+
+/* ---------- gráficos ---------- */
+.gst-donuts{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-bottom:1rem}
+.gst-donut{text-align:center;cursor:pointer}
+.gst-donut svg{width:150px;max-width:100%;height:auto;margin:.3rem auto}
+.gst-legenda{display:flex;flex-direction:column;gap:.25rem;text-align:left;font-size:.88rem}
+.gst-legenda .item{display:flex;align-items:center;gap:.5rem}
+.gst-legenda .ponto{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.gst-legenda b{margin-left:auto;font-variant-numeric:tabular-nums}
+.gst-grafico{width:100%;height:auto;display:block}
+.gst-barras{display:flex;align-items:flex-end;gap:6px;height:190px;padding-top:.6rem}
+.gst-barra-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:.35rem;min-width:0;height:100%;justify-content:flex-end}
+.gst-barra{width:100%;max-width:34px;background:var(--gst-hero);border-radius:6px 6px 0 0;min-height:3px}
+.gst-barra.clara{background:var(--gst-azul-claro)}
+.gst-barra-col small{color:var(--gst-mut);font-size:.68rem;white-space:nowrap;transform:rotate(-38deg);transform-origin:top center;height:26px}
+
+/* ---------- quartos em blocos / mapa ---------- */
+.gst-andar{margin-bottom:1rem}
+.gst-andar>h4{font-size:.82rem;letter-spacing:.16em;text-transform:uppercase;color:var(--gst-mut);margin-bottom:.5rem}
+.gst-blocos{display:flex;flex-wrap:wrap;gap:.45rem}
+.gst-bloco{width:58px;height:52px;border-radius:12px;border:1px solid var(--gst-line);cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
+  font-family:inherit;background:var(--gst-card);color:var(--gst-ink)}
+.gst-bloco b{font-size:.95rem;line-height:1.1}
+.gst-bloco small{font-size:.6rem;text-transform:uppercase;letter-spacing:.05em;opacity:.85}
+.gst-bloco.livre{background:#dcf2e3;border-color:#a7d8b8;color:#14532d}
+.gst-bloco.ocupado{background:var(--gst-hero);border-color:var(--gst-hero);color:#fff}
+.gst-bloco.limpeza{background:#fdeeda;border-color:#f2cf9e;color:#92400e}
+.gst-bloco.manutencao{background:#fbe3de;border-color:#efb8ac;color:#8c2b1d}
+.gst-bloco.sel{outline:3px solid var(--gst-laranja);outline-offset:1px}
+.admin.gst.gst-escuro .gst-bloco.livre{background:#14532d;color:#d9f2e2;border-color:#1e6b40}
+.admin.gst.gst-escuro .gst-bloco.limpeza{background:#7c4a12;color:#ffe4d1;border-color:#9a5f1a}
+.admin.gst.gst-escuro .gst-bloco.manutencao{background:#7c2d12;color:#ffe4d1;border-color:#9a3d1c}
+.gst-legenda-mapa{display:flex;gap:1rem;flex-wrap:wrap;font-size:.84rem;color:var(--gst-mut);margin:.4rem 0 .8rem}
+.gst-legenda-mapa i{display:inline-block;width:12px;height:12px;border-radius:4px;margin-right:.35rem;vertical-align:-1px}
+.gst-mapa-grade{overflow-x:auto;border:1px solid var(--gst-line);border-radius:14px;background:var(--gst-card)}
+.gst-mapa-grade table{border-collapse:collapse;font-size:.78rem;min-width:100%}
+.gst-mapa-grade th,.gst-mapa-grade td{border-bottom:1px solid var(--gst-line);padding:.32rem .4rem;text-align:center;white-space:nowrap}
+.gst-mapa-grade th{color:var(--gst-mut);font-weight:600;background:var(--gst-card2)}
+.gst-mapa-grade td.q{text-align:left;font-weight:700;position:sticky;left:0;background:var(--gst-card)}
+.gst-celula{display:inline-block;width:22px;height:18px;border-radius:5px;vertical-align:middle}
+.gst-celula.ocupado{background:var(--gst-hero)}
+.gst-celula.livre{background:#cdeeda}
+.gst-celula.limpeza{background:#f6c97b}
+.gst-celula.manutencao{background:#ef9a8a}
+.admin.gst.gst-escuro .gst-celula.livre{background:#1e4d33}
+
+/* ---------- componentes reaproveitados dentro da gestão ---------- */
+.admin.gst .card{background:var(--gst-card);border:1px solid var(--gst-line);border-radius:18px;
+  padding:1.05rem 1.2rem;box-shadow:var(--gst-shadow);color:var(--gst-ink)}
+.admin.gst .btn-gold{background:linear-gradient(180deg,var(--gst-laranja),var(--gst-laranja2));color:#2a1a02;
+  box-shadow:0 6px 16px rgba(232,147,12,.30);font-weight:700}
+.admin.gst .btn-gold:hover{background:linear-gradient(180deg,var(--gst-laranja),var(--gst-laranja2));filter:brightness(1.06)}
+.admin.gst .btn-outline{border:1.5px solid var(--gst-ativo);color:var(--gst-ink);background:transparent}
+.admin.gst .btn-outline:hover{border-color:var(--gst-hero);color:var(--gst-ink);background:var(--gst-card2)}
+.admin.gst .chip{border:1.5px solid var(--gst-line);background:var(--gst-card);color:var(--gst-ink);
+  border-radius:999px;padding:.4rem .9rem;font-weight:600;cursor:pointer}
+.admin.gst .chip.ativo{background:var(--gst-hero);border-color:var(--gst-hero);color:#fff}
+.admin.gst .tabela{width:100%;border-collapse:collapse;font-size:.92rem;color:var(--gst-ink)}
+.admin.gst .tabela thead{background:var(--gst-hero);color:#fff}
+.admin.gst .tabela th{padding:.6rem .7rem;text-align:left;font-weight:600;white-space:nowrap}
+.admin.gst .tabela td{padding:.55rem .7rem;border-bottom:1px solid var(--gst-line);vertical-align:middle}
+.admin.gst .indicadores{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1rem}
+.admin.gst .indicador{background:var(--gst-card);border:1px solid var(--gst-line);border-radius:16px;
+  padding:.9rem 1.05rem;box-shadow:var(--gst-shadow);display:flex;flex-direction:column;gap:.2rem}
+.admin.gst .indicador small{color:var(--gst-mut);font-weight:600;font-size:.82rem}
+.admin.gst .indicador strong{font-size:1.45rem;color:var(--gst-ink)}
+.admin.gst .indicador input{background:transparent;border:none;font-size:1.35rem;font-weight:700;color:var(--gst-ink);width:100%;padding:0}
+.admin.gst .alerta{background:var(--gst-card);border:1px solid var(--gst-line);border-left:5px solid var(--gst-laranja);
+  border-radius:12px;padding:.75rem 1rem;margin-bottom:.6rem;color:var(--gst-ink)}
+.admin.gst .tarefa{background:var(--gst-card);border:1px solid var(--gst-line);border-radius:12px;
+  padding:.7rem 1rem;margin-bottom:.55rem;display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;color:var(--gst-ink)}
+.admin.gst .tarefa .status{background:var(--gst-card2);color:var(--gst-mut);border-radius:999px;
+  padding:.15rem .65rem;font-size:.76rem;font-weight:700}
+.admin.gst .campo label{color:var(--gst-mut);font-weight:600;font-size:.85rem}
+.admin.gst .campo input,.admin.gst .campo select,.admin.gst .campo textarea,
+.admin.gst input[type="text"],.admin.gst input[type="number"],.admin.gst input[type="search"],
+.admin.gst select,.admin.gst textarea{
+  background:var(--gst-input);border:1.5px solid var(--gst-line);border-radius:10px;
+  padding:.55rem .7rem;color:var(--gst-ink);font-size:.95rem}
+.admin.gst .campo input:focus,.admin.gst .campo select:focus{outline:2px solid var(--gst-azul-claro);border-color:var(--gst-azul)}
+.admin.gst .msg.erro{color:var(--gst-vermelho)}
+.admin.gst .msg.ok{color:var(--gst-verde)}
+.admin.gst.gst-escuro .msg.ok{color:#7fd6a4}
+.admin.gst .modal{background:var(--gst-card);color:var(--gst-ink);border:1px solid var(--gst-line)}
+.admin.gst .badge{border-radius:999px;padding:.16rem .65rem;font-size:.76rem;font-weight:700;white-space:nowrap}
+.admin.gst .barra-grafico .barra{background:var(--gst-hero)}
+.admin.gst .barra-grafico .barra.lucro{background:var(--gst-azul-claro)}
+.admin.gst .chat-equipe,.admin.gst .chat-equipe-lista,.admin.gst .chat-equipe-conversa{background:var(--gst-card);color:var(--gst-ink)}
+.admin.gst .dz-btn-verde{background:var(--gst-hero);color:#fff;border:none;border-radius:999px;
+  padding:.65rem 1.3rem;font-weight:600;cursor:pointer}
+.admin.gst .dz-btn-outline{background:transparent;border:1.5px solid var(--gst-ativo);color:var(--gst-ink);
+  border-radius:999px;padding:.65rem 1.3rem;font-weight:600;cursor:pointer}
+.gst-acoes{display:flex;gap:.55rem;flex-wrap:wrap;margin:.7rem 0}
+.gst-aviso{background:var(--gst-card2);border:1px dashed var(--gst-ativo);border-radius:14px;
+  padding:.85rem 1.05rem;color:var(--gst-ink);font-size:.92rem;line-height:1.55}
+.gst-modulos{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:.9rem}
+.gst-modulo{background:var(--gst-card);border:1px solid var(--gst-line);border-radius:16px;padding:1rem;
+  text-align:left;cursor:pointer;color:var(--gst-ink);font-family:inherit;box-shadow:var(--gst-shadow)}
+.gst-modulo:hover{border-color:var(--gst-ativo);transform:translateY(-2px)}
+.gst-modulo b{display:block;margin:.45rem 0 .2rem;font-size:.98rem}
+.gst-modulo small{color:var(--gst-mut);line-height:1.4;display:block}
+.gst-modulo .ico{width:40px;height:40px;border-radius:12px;background:var(--gst-hero);color:#fff;
+  display:flex;align-items:center;justify-content:center}
+.gst-org{display:flex;flex-direction:column;gap:.8rem}
+.gst-org-nivel{display:flex;gap:.8rem;flex-wrap:wrap;justify-content:center}
+.gst-org-caixa{background:var(--gst-card);border:1px solid var(--gst-line);border-radius:14px;
+  padding:.7rem 1rem;text-align:center;min-width:170px;box-shadow:var(--gst-shadow)}
+.gst-org-caixa.topo{background:var(--gst-hero);color:#fff;border-color:var(--gst-hero)}
+.gst-org-caixa.topo small{color:#b9d2e2}
+.gst-org-caixa b{display:block}
+.gst-org-caixa small{color:var(--gst-mut);line-height:1.45;display:block}
+.gst-atalhos td:first-child{font-weight:700;white-space:nowrap}
+kbd.gst-tecla{background:var(--gst-card2);border:1px solid var(--gst-line);border-bottom-width:3px;
+  border-radius:6px;padding:.05rem .45rem;font-family:inherit;font-size:.85rem;font-weight:700}
+.gst-ajuda-fundo{position:fixed;inset:0;background:rgba(7,35,52,.55);z-index:300;display:flex;
+  align-items:center;justify-content:center;padding:1rem}
+.gst-ajuda{background:var(--gst-card);color:var(--gst-ink);border-radius:18px;padding:1.3rem 1.5rem;
+  max-width:520px;width:100%;max-height:85dvh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.gst-foto-perdido{width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid var(--gst-line)}
+.gst-doc-interno{background:#fff;color:#17303f;border:1px solid var(--gst-line);border-radius:14px;
+  padding:1.2rem 1.4rem;font-size:.94rem;line-height:1.6}
+.gst-doc-interno h4{color:#0d3550;margin-bottom:.4rem}
+
+/* ---------- responsivo ---------- */
+@media (max-width:1150px){
+  .gst-cards,.gst-donuts,.gst-grade3{grid-template-columns:repeat(2,1fr)}
+}
+@media (max-width:900px){
+  .admin.gst{flex-direction:column;overflow:hidden}
+  .admin.gst .admin-menu{width:100%;min-width:0;flex-direction:column;padding:.7rem .8rem .55rem}
+  .gst-logo{border-bottom:none;padding-bottom:.35rem}
+  .gst-logo b{font-size:1.05rem}
+  .gst-menu-lista{display:flex;flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:.3rem 0;gap:.3rem}
+  .admin.gst .admin-menu button{width:auto;white-space:nowrap;flex-shrink:0;padding:.5rem .75rem}
+  .gst-menu-rodape{display:none}
+  .admin.gst .admin-conteudo{padding:.8rem .9rem 1.6rem}
+  .gst-grade2{grid-template-columns:1fr}
+}
+@media (max-width:620px){
+  .gst-cards,.gst-donuts,.gst-grade3{grid-template-columns:1fr}
+  .gst-pill{padding:.5rem .6rem}
+  .admin.gst .admin-busca{padding:.5rem .7rem}
+  .gst-hero{padding:1.05rem 1.1rem 1.2rem}
+  .gst-cabecalho h2{font-size:1.45rem}
+  .gst-pill .gst-pill-txt{display:none}
+}

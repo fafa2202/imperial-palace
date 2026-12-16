@@ -237,6 +237,11 @@ export function ConsultarReservaModal({
                   ? t(lang, 'cancelamentoGratuito')
                   : <>{t(lang, 'multaCancelamento')}: <strong>{BRL(previa.multa)}</strong></>}
                 <br />
+                <small className="muted">
+                  {t(lang, previa.gratuita ? 'cancelarJanelaGratuita' : 'cancelarJanelaMulta')
+                    .replace('{h}', String(previa.janelaHoras ?? 48))}
+                </small>
+                <br />
                 {t(lang, 'valorLiquido')}: <strong>{BRL(previa.valorLiquido)}</strong>
               </p>
               <button className="btn btn-gold btn-sm" disabled={ocupado} onClick={() => void confirmarCancelar()}>

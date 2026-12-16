@@ -84,14 +84,14 @@ class HotelServiceTest {
     void bancoNasceSemReservas_mapaTodoLivreSemSeloReservaChega() {
         assertEquals(0, reservas.count(), "o banco nasce com ZERO reservas semeadas");
         var mapa = hotel.mapaQuartos();
-        assertEquals(24, mapa.size());
+        assertEquals(79, mapa.size(), "79 quartos no inventário (77 vendáveis + 2 de apoio)");
         assertTrue(mapa.stream().noneMatch(m -> Boolean.TRUE.equals(m.get("ocupado"))),
                 "nenhum quarto pode nascer ocupado");
         assertTrue(mapa.stream().allMatch(m -> "".equals(m.get("reservaChega"))),
                 "sem reserva futura real, nenhum selo 'Reserva chega' pode aparecer");
         var o = hotel.ocupacao();
         assertEquals(0, o.get("ocupados"));
-        assertEquals(24, o.get("livres"));
+        assertEquals(77, o.get("livres"), "livres contam só os 77 vendáveis");
         assertEquals(0, o.get("taxaOcupacao"));
     }
 
@@ -417,10 +417,11 @@ class HotelServiceTest {
         r301.setCheckout(DIA);
         reservas.save(r301);
         var o = hotel.ocupacao();
-        assertEquals(24, o.get("totalQuartos"));
+        assertEquals(79, o.get("totalQuartos"));
+        assertEquals(77, o.get("quartosVendaveis"));
         assertEquals(2, o.get("ocupados"));
-        assertEquals(22, o.get("livres"));
-        assertEquals(8, o.get("taxaOcupacao")); // 2/24 = 8,3% -> 8%
+        assertEquals(75, o.get("livres")); // 77 vendáveis − 2 ocupados
+        assertEquals(3, o.get("taxaOcupacao")); // 2/77 vendáveis = 2,6% -> 3%
         assertEquals(1, o.get("chegadasHoje"));
         assertEquals(1, o.get("saidasHoje"));
         assertEquals(3, o.get("reservasAtivas")); // 3 reservas pagas
@@ -456,9 +457,9 @@ class HotelServiceTest {
     }
 
     @Test
-    void papeisEquipeTem32CargosComLoginESetor() {
+    void papeisEquipeTem34CargosComLoginESetor() {
         var papeis = hotel.papeisEquipe();
-        assertEquals(32, papeis.size());
+        assertEquals(34, papeis.size());
         var proprietario = papeis.stream()
                 .filter(p -> "Proprietário".equals(p.get("cargo"))).findFirst().orElseThrow();
         assertEquals("proprietario@imperialpalace.com", proprietario.get("usuario"));

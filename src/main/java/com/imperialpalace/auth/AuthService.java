@@ -34,7 +34,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Login por cargo (32 cargos em 8 setores + Cliente), agora com banco de
+ * Login por cargo (34 cargos em 8 setores + Cliente), agora com banco de
  * verdade e senha guardada só como hash BCrypt.
  *
  * - Cada cargo tem seu acesso de demonstração por e-mail
@@ -66,23 +66,24 @@ public class AuthService {
     /** Sessão vale 24h; depois disso é preciso entrar de novo. */
     public static final Duration SESSAO_VALIDADE = Duration.ofHours(24);
 
-    /** Os 12 cargos de liderança — têm painel administrativo completo (6 abas). */
+    /** Os 13 cargos de liderança — têm painel administrativo completo (6 abas). */
     public static final Set<String> LIDERANCAS = Set.of(
-            "Proprietário", "Gerente Geral", "Gerente de Operações", "Gerente de Recepção",
+            "Proprietário", "Administrador", "Gerente Geral", "Gerente de Operações", "Gerente de Recepção",
             "Governanta", "Encarregado de Lavanderia", "Gerente de A&B", "Chef de Cozinha",
             "Gerente de Spa", "Gerente Financeiro", "Gerente de Manutenção", "Chefe de Segurança");
 
-    /** Os 4 cargos que podem gerenciar quartos (adicionar/editar/remover). */
+    /** Os 5 cargos que podem gerenciar quartos (adicionar/editar/remover). */
     public static final Set<String> GERENCIAR_QUARTOS = Set.of(
-            "Proprietário", "Gerente Geral", "Gerente de Operações", "Gerente de Recepção");
+            "Proprietário", "Administrador", "Gerente Geral", "Gerente de Operações", "Gerente de Recepção");
 
     /**
-     * Os 3 cargos que veem os números financeiros (receita, lucro e
+     * Os cargos que veem os números financeiros (receita, lucro e
      * relatórios). Gerente de Spa, Concierge e Governança são liderança
-     * e têm painel administrativo — mas NÃO veem o financeiro.
+     * e têm painel administrativo — mas NÃO veem o financeiro (a
+     * Governança nunca vê valores).
      */
     public static final Set<String> FINANCEIRO = Set.of(
-            "Proprietário", "Gerente Geral", "Gerente Financeiro");
+            "Proprietário", "Administrador", "Gerente Geral", "Gerente Financeiro", "Financeiro");
 
     /** Os 4 cargos da Governança — os únicos que marcam a limpeza como concluída. */
     public static final Set<String> LIMPEZA_CARGOS = Set.of(
@@ -104,9 +105,16 @@ public class AuthService {
         return "Gerente Geral".equals(cargo);
     }
 
-    /** KPIs consolidados por período e log de auditoria completo: só Gerente Geral e Proprietário. */
+    /** KPIs consolidados por período e log de auditoria completo: Gerente Geral, Proprietário e Administrador. */
     public static boolean podeVerGerencial(String cargo) {
-        return "Gerente Geral".equals(cargo) || "Proprietário".equals(cargo);
+        return "Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)
+                || "Administrador".equals(cargo);
+    }
+
+    /** Direção máxima (Proprietário, Administrador, Gerente Geral): pode tudo na operação. */
+    public static boolean ehDirecaoMaxima(String cargo) {
+        return "Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)
+                || "Administrador".equals(cargo);
     }
 
     /** Lista de usuários (com e-mails de hóspedes): só GG, Proprietário ou
@@ -118,7 +126,7 @@ public class AuthService {
     /** Manutenção de quarto: Governança ou Recepção (e a direção). */
     public static boolean podeGerenciarManutencao(String cargo, String setor) {
         if (cargo == null) return false;
-        if ("Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)) return true;
+        if (ehDirecaoMaxima(cargo)) return true;
         String perfil = perfilEquipe(cargo, setor);
         return "governanca".equals(perfil) || "recepcao".equals(perfil);
     }
@@ -126,14 +134,14 @@ public class AuthService {
     /** Marcar No-Show: só a Recepção (e a direção). */
     public static boolean podeMarcarNoShow(String cargo, String setor) {
         if (cargo == null) return false;
-        if ("Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)) return true;
+        if (ehDirecaoMaxima(cargo)) return true;
         return "recepcao".equals(perfilEquipe(cargo, setor));
     }
 
     /** Lançar consumo no fólio: Recepção, Spa e Concierge (e a direção). */
     public static boolean podeLancarConsumo(String cargo, String setor) {
         if (cargo == null) return false;
-        if ("Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)) return true;
+        if (ehDirecaoMaxima(cargo)) return true;
         String perfil = perfilEquipe(cargo, setor);
         return "recepcao".equals(perfil) || "spa".equals(perfil) || "concierge".equals(perfil);
     }
@@ -141,7 +149,7 @@ public class AuthService {
     /** Realocação de quarto: só a Recepção (e a direção). */
     public static boolean podeRealocar(String cargo, String setor) {
         if (cargo == null) return false;
-        if ("Gerente Geral".equals(cargo) || "Proprietário".equals(cargo)) return true;
+        if (ehDirecaoMaxima(cargo)) return true;
         return "recepcao".equals(perfilEquipe(cargo, setor));
     }
 
@@ -199,7 +207,38 @@ public class AuthService {
         this.mensagensChat = mensagensChat;
         this.storiesChat = storiesChat;
         this.senhas = senhas;
-        semearContasEquipe();
+        // Seed/migração das contas no @PostConstruct, em transação de
+        // verdade (atualizar o nome do proprietário num banco antigo fora
+        // de transação vira INSERT duplicado e derruba a subida).
+    }
+
+    private org.springframework.transaction.PlatformTransactionManager txManager;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTxManager(org.springframework.transaction.PlatformTransactionManager txManager) {
+        this.txManager = txManager;
+    }
+
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setJdbc(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @jakarta.annotation.PostConstruct
+    void inicializar() {
+        if (txManager != null) {
+            new org.springframework.transaction.support.TransactionTemplate(txManager)
+                    .executeWithoutResult(status -> {
+                        // Banco antigo: version NULL quebra o update pelo
+                        // Hibernate — normaliza antes de migrar qualquer linha.
+                        com.imperialpalace.web.ReparoBanco.normalizarVersoes(jdbc);
+                        semearContasEquipe();
+                    });
+        } else {
+            semearContasEquipe();
+        }
     }
 
     /** Conta pública (sem senha) a partir da entidade. */
@@ -881,8 +920,19 @@ public class AuthService {
 
     private void semearContasEquipe() {
         // ---- Direção ----
-        add("proprietario@imperialpalace.com", "Proprietário", "Proprietário", "Direção", "—",
-                "Dono do hotel, define rumo e investimentos.",
+        add("proprietario@imperialpalace.com", "Roger Kecler", "Proprietário", "Direção", "—",
+                "Proprietário do hotel, define rumo e investimentos.",
+                List.of("ver_indicadores", "ver_financeiro", "ver_painel_equipe", "ver_tudo"));
+        // Banco antigo: a conta do proprietário nasceu com nome "Proprietário";
+        // passa a ser Roger Kecler (só troca o nome padrão, sem mexer em senha).
+        contas.findById("proprietario@imperialpalace.com").ifPresent(c -> {
+            if ("Proprietário".equals(c.getNome())) {
+                c.setNome("Roger Kecler");
+                contas.save(c);
+            }
+        });
+        add("administrador@imperialpalace.com", "Administrador", "Administrador", "Direção", "Proprietário",
+                "Administra o sistema e a operação do hotel. Responde ao Proprietário.",
                 List.of("ver_indicadores", "ver_financeiro", "ver_painel_equipe", "ver_tudo"));
         add("gerente.geral@imperialpalace.com", "Gerente Geral", "Gerente Geral", "Direção", "Proprietário",
                 "Comanda o hotel inteiro. Responde ao Proprietário.",
@@ -952,6 +1002,9 @@ public class AuthService {
         add("gerente.financeiro@imperialpalace.com", "Gerente Financeiro", "Gerente Financeiro", "Financeiro e Administrativo", "Gerente Geral",
                 "Caixa, contas e relatórios. Responde ao Gerente Geral.",
                 List.of("ver_financeiro", "ver_caixa", "ver_indicadores"));
+        add("financeiro@imperialpalace.com", "Financeiro", "Financeiro", "Financeiro e Administrativo", "Gerente Financeiro",
+                "Caixa, recebimentos e relatórios financeiros. Responde ao Gerente Financeiro.",
+                List.of("ver_financeiro", "ver_caixa"));
         add("contador@imperialpalace.com", "Contador", "Contador", "Financeiro e Administrativo", "Gerente Financeiro",
                 "Contas, impostos e folha. Responde ao Gerente Financeiro.",
                 List.of("ver_financeiro", "ver_caixa"));

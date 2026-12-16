@@ -21,8 +21,13 @@ const Tour360 = lazy(() => import('./Tour360').then((m) => ({ default: m.Tour360
 import { DEPOIMENTOS, EXPERIENCIAS, FOTO_TIPO, GALERIA, GALERIA_VIDEOS, IMG, PLANOS, VIDEO, type GaleriaCat } from './conteudoHotel';
 import { LANGS, t, type Lang } from './i18n';
 
-const ORDEM_TIPOS = ['Quarto Deluxe', 'Suíte Vista Piscina', 'Suíte Imperial', 'Suíte Família'];
+const ORDEM_TIPOS = ['Standard', 'Deluxe', 'Suíte Executiva', 'Família', 'Suíte Master', 'Quarto Deluxe', 'Suíte Vista Piscina', 'Suíte Imperial', 'Suíte Família'];
 const CAMA_TIPO: Record<string, string> = {
+  Standard: '1 cama Queen',
+  Deluxe: '1 cama King',
+  'Suíte Executiva': '1 cama King',
+  'Família': '2 camas King',
+  'Suíte Master': 'King + sala',
   'Quarto Deluxe': '1 cama King',
   'Suíte Vista Piscina': '1 cama King',
   'Suíte Imperial': 'King + sala',
@@ -271,8 +276,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    listarQuartos().then(setQuartos).catch(() => setErroQuartos(true));
-    mapaQuartos().then(setMapa).catch(() => setErroQuartos(true));
+    listarQuartos().then((qs) => setQuartos(qs.filter((q) => q.vendavel !== false))).catch(() => setErroQuartos(true));
+    mapaQuartos().then((m) => setMapa(m.filter((q) => q.vendavel !== false))).catch(() => setErroQuartos(true));
   }, []);
 
   const carregarNotifs = useCallback(() => {
@@ -327,9 +332,16 @@ export default function App() {
     return [...vistos.values()].sort((a, b) => ORDEM_TIPOS.indexOf(a.tipo) - ORDEM_TIPOS.indexOf(b.tipo));
   }, [quartos]);
 
+  // Andares derivados dos quartos reais (o inventário muda — nada de
+  // fixar 3/4/5): as abas acompanham os andares que existem no mapa.
+  const andaresMapa = useMemo(
+    () => [...new Set(mapa.map((q) => Math.floor(q.numero / 100)))].sort((a, b) => a - b),
+    [mapa],
+  );
+  const andarEfetivo = andaresMapa.includes(andarMapa) ? andarMapa : (andaresMapa[0] ?? andarMapa);
   const mapaAndar = useMemo(
-    () => mapa.filter((q) => Math.floor(q.numero / 100) === andarMapa),
-    [mapa, andarMapa],
+    () => mapa.filter((q) => Math.floor(q.numero / 100) === andarEfetivo),
+    [mapa, andarEfetivo],
   );
 
   const galeriaFiltrada = useMemo(
@@ -452,7 +464,7 @@ export default function App() {
     }).catch(() => undefined);
   }, [sessao]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const recarregarMapa = () => mapaQuartos().then((m) => { setMapa(m); setErroQuartos(false); }).catch(() => setErroQuartos(true));
+  const recarregarMapa = () => mapaQuartos().then((m) => { setMapa(m.filter((q) => q.vendavel !== false)); setErroQuartos(false); }).catch(() => setErroQuartos(true));
   const fecharMenu = () => setMenuAberto(false);
 
   // Reservar exige login de hóspede (o servidor também bloqueia com 401):
@@ -645,7 +657,7 @@ export default function App() {
             onSubmit={(e) => {
               e.preventDefault();
               if (checkin < hojeMais(0)) { notify('O check-in não pode ser no passado.'); return; }
-              if (checkout <= checkin) { notify('O check-out precisa ser depois do check-in.'); return; }
+              if (checkout <= checkin) { notify('O check-out precisa ser depois do check-in (mínimo de 1 diária).'); return; }
               // Busca de verdade: quartos livres nas datas, com capacidade
               // para os hóspedes, sem manutenção/limpeza/conflito.
               const livres = mapa.filter((q) => !q.ocupado && !q.emLimpeza && !q.emManutencao
@@ -721,7 +733,7 @@ export default function App() {
           {erroQuartos && (
             <p className="msg erro" role="alert">
               {t(lang, 'erroCarregar')}{' '}
-              <button type="button" className="link-btn" onClick={() => { setErroQuartos(false); listarQuartos().then(setQuartos).catch(() => setErroQuartos(true)); mapaQuartos().then(setMapa).catch(() => setErroQuartos(true)); }}>{t(lang, 'tentarDeNovo')}</button>
+              <button type="button" className="link-btn" onClick={() => { setErroQuartos(false); listarQuartos().then((qs) => setQuartos(qs.filter((q) => q.vendavel !== false))).catch(() => setErroQuartos(true)); mapaQuartos().then((m) => setMapa(m.filter((q) => q.vendavel !== false))).catch(() => setErroQuartos(true)); }}>{t(lang, 'tentarDeNovo')}</button>
             </p>
           )}
           <div className="grade-quartos" style={{ marginTop: '1.6rem' }}>
@@ -786,8 +798,8 @@ export default function App() {
           <div className="mapa-layout">
             <div>
               <div className="tabs">
-                {[3, 4, 5].map((a) => (
-                  <button key={a} className={`tab${andarMapa === a ? ' ativo' : ''}`} onClick={() => { setAndarMapa(a); const doAndar = mapa.filter((q) => Math.floor(q.numero / 100) === a); const alvo = doAndar.find((q) => !q.ocupado && !q.emLimpeza && !q.emManutencao) ?? doAndar[0]; if (alvo) setQuartoSelMapa(alvo.numero); }}>
+                {(andaresMapa.length > 0 ? andaresMapa : [3, 4, 5]).map((a) => (
+                  <button key={a} className={`tab${andarEfetivo === a ? ' ativo' : ''}`} onClick={() => { setAndarMapa(a); const doAndar = mapa.filter((q) => Math.floor(q.numero / 100) === a); const alvo = doAndar.find((q) => !q.ocupado && !q.emLimpeza && !q.emManutencao) ?? doAndar[0]; if (alvo) setQuartoSelMapa(alvo.numero); }}>
                     {a}º {t(lang, 'andar')}
                   </button>
                 ))}
@@ -1444,6 +1456,7 @@ export default function App() {
           sessao={sessao}
           abaInicial={adminAbaInicial ?? undefined}
           onVoltar={() => { setAdminAberto(false); setAdminAbaInicial(null); }}
+          onSair={() => { void sair(); }}
           notify={notify}
         />
       )}

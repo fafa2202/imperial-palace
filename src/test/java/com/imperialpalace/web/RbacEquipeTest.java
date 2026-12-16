@@ -164,7 +164,7 @@ class RbacEquipeTest {
                             .contentType(MediaType.APPLICATION_JSON).content(quartoNovo))
                     .andExpect(status().isCreated());
             // Mudar a diária: Gerente de Recepção é 403; Gerente Geral passa.
-            String diariaNova = "{\"numero\":402,\"tipo\":\"Suíte Vista Piscina\",\"nome\":\"Suíte Vista Piscina\","
+            String diariaNova = "{\"numero\":402,\"tipo\":\"Suíte Executiva\",\"nome\":\"Suíte Executiva\","
                     + "\"descricao\":\"x\",\"vista\":\"Piscina\",\"capacidade\":3,\"metragemM2\":45,\"diaria\":600,\"foto\":\"\"}";
             mock.perform(put("/api/admin/quartos/402").header("X-Auth-Token", recepcao)
                             .contentType(MediaType.APPLICATION_JSON).content(diariaNova))
@@ -178,7 +178,7 @@ class RbacEquipeTest {
                     .andExpect(jsonPath("$[?(@.numero==402)].diaria", hasItem(600.0)));
         } finally {
             // Restaura a diária do 402 e apaga o quarto de teste.
-            String diariaOriginal = "{\"numero\":402,\"tipo\":\"Suíte Vista Piscina\",\"nome\":\"Suíte Vista Piscina\","
+            String diariaOriginal = "{\"numero\":402,\"tipo\":\"Suíte Executiva\",\"nome\":\"Suíte Executiva\","
                     + "\"descricao\":\"x\",\"vista\":\"Piscina\",\"capacidade\":3,\"metragemM2\":45,\"diaria\":780,\"foto\":\"\"}";
             mock.perform(put("/api/admin/quartos/402").header("X-Auth-Token", gerenteGeral)
                     .contentType(MediaType.APPLICATION_JSON).content(diariaOriginal));
@@ -200,7 +200,7 @@ class RbacEquipeTest {
             mock.perform(get("/api/quartos/mapa"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$[?(@.numero==405)].diaria", hasItem(800.0)))
-                    .andExpect(jsonPath("$[?(@.numero==405)].tipo", hasItem("Suíte Vista Piscina")))
+                    .andExpect(jsonPath("$[?(@.numero==405)].tipo", hasItem("Suíte Executiva")))
                     .andExpect(jsonPath("$[?(@.numero==405)].capacidade", hasItem(3)))
                     .andExpect(jsonPath("$[?(@.numero==405)].metragemM2", hasItem(45)));
         } finally {

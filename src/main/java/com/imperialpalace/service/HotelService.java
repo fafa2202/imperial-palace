@@ -101,6 +101,15 @@ public class HotelService {
     /** Fuso do hotel — a chave só abre às 11h (horário de Brasília). */
     public static final ZoneId ZONA = ZoneId.of("America/Sao_Paulo");
     public static final LocalTime HORA_LIBERACAO_CHAVE = LocalTime.of(11, 0);
+    /** Horário oficial de check-in: 14h (a janela gratuita de cancelamento
+     *  de 48h conta até as 14h do dia da chegada — não até a meia-noite). */
+    public static final LocalTime HORA_CHECKIN = LocalTime.of(14, 0);
+    /** Horário oficial de check-out: 12h. */
+    public static final LocalTime HORA_CHECKOUT = LocalTime.of(12, 0);
+    /** Tolerância de 10 min no check-out (até 12h10 sem late check-out). */
+    public static final Duration TOLERANCIA_CHECKOUT = Duration.ofMinutes(10);
+    /** Estadia mínima: 1 diária (check-out sempre depois do check-in). */
+    public static final int MIN_NOITES = 1;
 
     /** Frigobar e serviço de quarto — preço de 1 unidade. */
     public static final Map<String, BigDecimal> FRIGOBAR = Map.ofEntries(
@@ -167,7 +176,39 @@ public class HotelService {
         this.configPrecoRepo = configPrecoRepo;
         this.temporadasRepo = temporadasRepo;
         this.cuponsRepo = cuponsRepo;
-        semear();
+        // O seed/migração roda no @PostConstruct (inicializar), dentro de
+        // uma transação de verdade: atualizar linha antiga (ex.: mapear o
+        // tipo do 402 num banco existente) fora de transação vira INSERT
+        // duplicado quando a linha tem @Version nula e derruba a subida.
+    }
+
+    private org.springframework.transaction.PlatformTransactionManager txManager;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTxManager(org.springframework.transaction.PlatformTransactionManager txManager) {
+        this.txManager = txManager;
+    }
+
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setJdbc(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @jakarta.annotation.PostConstruct
+    void inicializar() {
+        if (txManager != null) {
+            new org.springframework.transaction.support.TransactionTemplate(txManager)
+                    .executeWithoutResult(status -> {
+                        // Banco antigo: version NULL quebra o update pelo
+                        // Hibernate — normaliza antes de migrar qualquer linha.
+                        com.imperialpalace.web.ReparoBanco.normalizarVersoes(jdbc);
+                        semear();
+                    });
+        } else {
+            semear();
+        }
     }
 
     /**
@@ -202,10 +243,13 @@ public class HotelService {
         }
     }
 
-    /** Valida período de estadia: futuro (ou hoje), teto de noites e antecedência. */
+    /** Valida período de estadia: mínimo de 1 diária, futuro (ou hoje),
+     *  teto de noites e antecedência. */
     private void validarPeriodo(LocalDate checkin, LocalDate checkout, boolean exigirFuturo) {
-        if (checkin == null || checkout == null || !checkout.isAfter(checkin)) {
-            throw new IllegalArgumentException("Check-out precisa ser depois do check-in.");
+        if (checkin == null || checkout == null
+                || ChronoUnit.DAYS.between(checkin, checkout) < MIN_NOITES) {
+            throw new IllegalArgumentException(
+                    "A estadia mínima é de 1 diária — o check-out precisa ser depois do check-in.");
         }
         long noites = ChronoUnit.DAYS.between(checkin, checkout);
         if (noites > MAX_NOITES) {
@@ -228,8 +272,13 @@ public class HotelService {
     // ---- dados iniciais (só na primeira vez — depois ficam no banco) ----
 
     private void semear() {
-        if (quartosRepo.count() == 0) {
-            semearQuartos();
+        garantirInventario();
+        // Painel administrativo de liderança nova (ex.: Administrador) em
+        // banco antigo: cria só o que falta, sem tocar nos existentes.
+        for (String cargo : com.imperialpalace.auth.AuthService.LIDERANCAS) {
+            if (!paineisRepo.existsById(cargo)) {
+                paineisRepo.save(new PainelDoc(cargo, painelPadraoJson(cargo), agora()));
+            }
         }
         // Sem reservas semeadas: o banco nasce com ZERO reservas e a
         // ocupação é 100% baseada em reservas reais criadas no app
@@ -275,44 +324,145 @@ public class HotelService {
         }
     }
 
-    private void semearQuartos() {
-        // 24 quartos: andares 3, 4 e 5, 8 quartos por andar (x01–x08).
-        // Tipos por final (como no site ao vivo — prints do Fabiano 2026-12-01,
-        // 4º andar): x01 Quarto Deluxe (R$ 500), x02 Suíte Vista Piscina
-        // (R$ 780), x03 Suíte Família (R$ 950), x04 Suíte Imperial (R$ 1.250),
-        // x05 Suíte Vista Piscina (R$ 780), x06 Quarto Deluxe (R$ 500),
-        // x07 Suíte Imperial (R$ 1.250), x08 Suíte Vista Piscina (R$ 780).
-        // 402 e 405 são Suíte Vista Piscina (R$ 780) — o 405 é a alternativa do 402.
-        // Nomes, descrições, capacidades e áreas são os do Sistema ao vivo
-        // (SISTEMA-SPEC.md §7.5 / §8.6): títulos em PT, capacidades
-        // 2/3/4/5 hóspedes e áreas 32/45/68/56 m². Fotos locais
-        // (public/media) — sem Unsplash nem hotlink (spec §31.3).
+    /**
+     * Inventário oficial do hotel: 79 quartos em 8 andares, 77 vendáveis
+     * e 2 de apoio fora da venda (101/102). Categorias e diárias:
+     * Standard R$ 350 · Deluxe R$ 500 · Suíte Executiva R$ 780 ·
+     * Família R$ 950 · Suíte Master R$ 1.250.
+     *
+     * Distribuição (andar = numero/100):
+     *   1º (101–111): 101/102 apoio (não vendáveis) + 103–111 Standard
+     *   2º (201–211): 201–206 Standard + 207–211 Deluxe
+     *   3º/4º/5º (x01–x08): quartos históricos, mesmo número/diária/
+     *     capacidade de antes — x01/x06 Deluxe, x02/x05/x08 Suíte
+     *     Executiva (antes "Vista Piscina"), x03 Família, x04/x07 Suíte
+     *     Master (antes "Imperial"). 402/405/508 continuam existindo e
+     *     reserváveis pelo mesmo preço (402/405 R$ 780, 508 R$ 780).
+     *   6º (601–612): 601–604 Deluxe + 605–608 Executiva + 609–612 Família
+     *   7º (701–712): 701–704 Executiva + 705–708 Família + 709–712 Master
+     *   8º (801–809): 801–802 Executiva + 803–804 Família + 805–809 Master
+     * Totais vendáveis: Standard 15, Deluxe 15, Executiva 19, Família 13,
+     * Master 15 = 77 (+2 apoio = 79).
+     */
+    private record SpecQuarto(int numero, String tipo, String nome, String descricao,
+                              String vista, int capacidade, int metragemM2,
+                              String diaria, String foto, boolean vendavel) {}
+
+    private static SpecQuarto spec(int numero, String categoria) {
+        return switch (categoria) {
+            case "Standard" -> new SpecQuarto(numero, "Standard", "Quarto Standard",
+                    "Quarto aconchegante com cama queen, ar-condicionado e café da manhã incluso.",
+                    "Cidade", 2, 24, "350.00", "media/room-deluxe.jpg", true);
+            case "Deluxe" -> new SpecQuarto(numero, "Deluxe", "Quarto Deluxe",
+                    "Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.",
+                    "Jardim", 2, 32, "500.00", "media/room-deluxe.jpg", true);
+            case "Suíte Executiva" -> new SpecQuarto(numero, "Suíte Executiva", "Suíte Executiva",
+                    "Varanda de frente para a piscina, sol da tarde e vista para o jardim.",
+                    "Piscina", 3, 45, "780.00", "media/room-villa.jpg", true);
+            case "Família" -> new SpecQuarto(numero, "Família", "Suíte Família",
+                    "Dois ambientes, varanda ampla e espaço de sobra para toda a família.",
+                    "Jardim", 5, 56, "950.00", "media/room-family.jpg", true);
+            case "Suíte Master" -> new SpecQuarto(numero, "Suíte Master", "Suíte Master",
+                    "Sala de estar, piscina privativa e o pôr do sol mais disputado do hotel.",
+                    "Piscina e mar", 4, 68, "1250.00", "media/room-suite.jpg", true);
+            default -> throw new IllegalArgumentException("Categoria desconhecida: " + categoria);
+        };
+    }
+
+    private static List<SpecQuarto> catalogoQuartos() {
+        List<SpecQuarto> catalogo = new ArrayList<>();
+        // 1º andar: 101/102 de apoio (fora da venda) + Standard.
+        catalogo.add(new SpecQuarto(101, "Apoio", "Quarto de apoio — Governança",
+                "Quarto de apoio da Governança (rouparia e material de limpeza). Fora da venda.",
+                "Interna", 0, 18, "350.00", "media/room-deluxe.jpg", false));
+        catalogo.add(new SpecQuarto(102, "Apoio", "Quarto de apoio — Manutenção",
+                "Quarto de apoio da Manutenção (ferramentas e peças). Fora da venda.",
+                "Interna", 0, 18, "350.00", "media/room-deluxe.jpg", false));
+        for (int n = 103; n <= 111; n++) catalogo.add(spec(n, "Standard"));
+        // 2º andar.
+        for (int n = 201; n <= 206; n++) catalogo.add(spec(n, "Standard"));
+        for (int n = 207; n <= 211; n++) catalogo.add(spec(n, "Deluxe"));
+        // 3º, 4º e 5º andares históricos (x01–x08), mesma diária de antes.
+        String[] historico = {"Deluxe", "Suíte Executiva", "Família", "Suíte Master",
+                "Suíte Executiva", "Deluxe", "Suíte Master", "Suíte Executiva"};
         for (int andar : new int[]{3, 4, 5}) {
-            int base = andar * 100;
-            quartosRepo.save(new Quarto(base + 1, "Quarto Deluxe", "Quarto Deluxe",
-                    "Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.", "Jardim", 2, 32,
-                    new BigDecimal("500.00"), "media/room-deluxe.jpg"));
-            quartosRepo.save(new Quarto(base + 2, "Suíte Vista Piscina", "Suíte Vista Piscina",
-                    "Varanda de frente para a piscina, sol da tarde e vista para o jardim.", "Piscina", 3, 45,
-                    new BigDecimal("780.00"), "media/room-villa.jpg"));
-            quartosRepo.save(new Quarto(base + 3, "Suíte Família", "Suíte Família",
-                    "Dois ambientes, varanda ampla e espaço de sobra para toda a família.", "Jardim", 5, 56,
-                    new BigDecimal("950.00"), "media/room-family.jpg"));
-            quartosRepo.save(new Quarto(base + 4, "Suíte Imperial", "Suíte Imperial",
-                    "Sala de estar, piscina privativa e o pôr do sol mais disputado do hotel.", "Piscina e mar", 4, 68,
-                    new BigDecimal("1250.00"), "media/room-suite.jpg"));
-            quartosRepo.save(new Quarto(base + 5, "Suíte Vista Piscina", "Suíte Vista Piscina",
-                    "Varanda de frente para a piscina, sol da tarde e vista para o jardim.", "Piscina", 3, 45,
-                    new BigDecimal("780.00"), "media/room-villa.jpg"));
-            quartosRepo.save(new Quarto(base + 6, "Quarto Deluxe", "Quarto Deluxe",
-                    "Varanda com vista para o jardim, banheira de imersão e café da manhã incluso.", "Jardim", 2, 32,
-                    new BigDecimal("500.00"), "media/room-deluxe.jpg"));
-            quartosRepo.save(new Quarto(base + 7, "Suíte Imperial", "Suíte Imperial",
-                    "Sala de estar, piscina privativa e o pôr do sol mais disputado do hotel.", "Piscina e mar", 4, 68,
-                    new BigDecimal("1250.00"), "media/room-suite.jpg"));
-            quartosRepo.save(new Quarto(base + 8, "Suíte Vista Piscina", "Suíte Vista Piscina",
-                    "Varanda de frente para a piscina, sol da tarde e vista para o jardim.", "Piscina", 3, 45,
-                    new BigDecimal("780.00"), "media/room-villa.jpg"));
+            for (int i = 0; i < 8; i++) {
+                catalogo.add(spec(andar * 100 + i + 1, historico[i]));
+            }
+        }
+        // 6º andar.
+        for (int n = 601; n <= 604; n++) catalogo.add(spec(n, "Deluxe"));
+        for (int n = 605; n <= 608; n++) catalogo.add(spec(n, "Suíte Executiva"));
+        for (int n = 609; n <= 612; n++) catalogo.add(spec(n, "Família"));
+        // 7º andar.
+        for (int n = 701; n <= 704; n++) catalogo.add(spec(n, "Suíte Executiva"));
+        for (int n = 705; n <= 708; n++) catalogo.add(spec(n, "Família"));
+        for (int n = 709; n <= 712; n++) catalogo.add(spec(n, "Suíte Master"));
+        // 8º andar (cobertura).
+        for (int n = 801; n <= 802; n++) catalogo.add(spec(n, "Suíte Executiva"));
+        for (int n = 803; n <= 804; n++) catalogo.add(spec(n, "Família"));
+        for (int n = 805; n <= 809; n++) catalogo.add(spec(n, "Suíte Master"));
+        return catalogo;
+    }
+
+    /** Categoria nova equivalente ao tipo antigo (migração de banco existente). */
+    private static String categoriaEquivalente(String tipoAntigo) {
+        if (tipoAntigo == null) return null;
+        return switch (tipoAntigo.trim()) {
+            case "Quarto Deluxe" -> "Deluxe";
+            case "Suíte Vista Piscina" -> "Suíte Executiva";
+            case "Suíte Família" -> "Família";
+            case "Suíte Imperial" -> "Suíte Master";
+            default -> null;
+        };
+    }
+
+    /**
+     * Migração/seed IDEMPOTENTE do inventário (roda a cada subida):
+     * banco novo nasce com os 79 quartos; banco existente ganha só os
+     * quartos que faltam, sem apagar reservas nem dados. Quarto que já
+     * existe mantém número, diária, capacidade, foto, desconto, limpeza
+     * e manutenção — só o tipo/nome antigos são mapeados para a nova
+     * categoria equivalente (preço já apresentado não muda: 402 segue
+     * R$ 780). Tipo editado manualmente para outro valor é respeitado.
+     * Rodar de novo não duplica nem altera nada.
+     * (package-private para o teste de migração de banco antigo)
+     */
+    void garantirInventario() {
+        for (SpecQuarto s : catalogoQuartos()) {
+            Optional<Quarto> existente = quartosRepo.findById(s.numero());
+            if (existente.isEmpty()) {
+                Quarto q = new Quarto(s.numero(), s.tipo(), s.nome(), s.descricao(),
+                        s.vista(), s.capacidade(), s.metragemM2(),
+                        new BigDecimal(s.diaria()), s.foto());
+                q.setVendavel(s.vendavel());
+                if (!s.vendavel()) {
+                    q.setEmManutencao(true);
+                    q.setManutencaoMotivo("Quarto de apoio fora da venda (não vendável).");
+                    q.setManutencaoDesde(agora());
+                    q.setManutencaoPor("Sistema (inventário oficial)");
+                    q.setManutencaoAte(null);
+                }
+                quartosRepo.save(q);
+            } else {
+                Quarto q = existente.get();
+                String categoria = categoriaEquivalente(q.getTipo());
+                boolean mexeu = false;
+                if (categoria != null) {
+                    q.setTipo(categoria);
+                    // Nome só acompanha se ainda era o nome padrão antigo.
+                    if (q.getNome() == null || categoriaEquivalente(q.getNome()) != null
+                            || "Quarto Deluxe".equals(q.getNome())) {
+                        q.setNome(spec(q.getNumero(), categoria).nome());
+                    }
+                    mexeu = true;
+                }
+                if (q.getVendavel() == null) {
+                    q.setVendavel(s.vendavel());
+                    mexeu = true;
+                }
+                if (mexeu) quartosRepo.save(q);
+            }
         }
     }
 
@@ -413,6 +563,7 @@ public class HotelService {
             linha.put("diariaBase", q.getDiaria());
             linha.put("descontoPercentual", q.getDescontoPercentual());
             linha.put("foto", q.getFoto());
+            linha.put("vendavel", q.isVendavel());
             linha.put("emLimpeza", q.isEmLimpeza());
             linha.put("limpezaDesde", q.getLimpezaDesde() == null ? "" : q.getLimpezaDesde().toString());
             linha.put("emManutencao", q.isEmManutencao());
@@ -431,7 +582,7 @@ public class HotelService {
                             && !dia.isBefore(r.getCheckin()) && dia.isBefore(r.getCheckout()));
             linha.put("ocupado", ocupacao.isPresent());
             linha.put("bloqueado", bloqueado);
-            linha.put("disponivel", !ocupacao.isPresent() && !bloqueado
+            linha.put("disponivel", q.isVendavel() && !ocupacao.isPresent() && !bloqueado
                     && !q.isEmManutencao() && !q.isEmLimpeza());
             linha.put("ocupadoAte", ocupacao.map(r -> r.getCheckout().toString()).orElse(""));
             linha.put("avisoOcupado", ocupacao.isPresent() ? "Quarto ocupado no momento"
@@ -540,7 +691,7 @@ public class HotelService {
         try {
             if (!com.imperialpalace.auth.AuthService.podeGerenciarQuartos(cargo)) {
                 throw new com.imperialpalace.web.AcessoNegadoException(
-                        "Só Proprietário, Gerente Geral, Gerente de Operações e Gerente de Recepção podem editar quartos.");
+                        "Só Proprietário, Administrador, Gerente Geral, Gerente de Operações e Gerente de Recepção podem editar quartos.");
             }
             validarDadosQuarto(dados, false);
             Quarto q = quartosRepo.findById(numero)
@@ -635,7 +786,7 @@ public class HotelService {
         try {
             if (!com.imperialpalace.auth.AuthService.podeGerenciarQuartos(cargo)) {
                 throw new com.imperialpalace.web.AcessoNegadoException(
-                        "Só Proprietário, Gerente Geral, Gerente de Operações e Gerente de Recepção podem remover quartos.");
+                        "Só Proprietário, Administrador, Gerente Geral, Gerente de Operações e Gerente de Recepção podem remover quartos.");
             }
             if (!quartosRepo.existsById(numero)) {
                 throw new IllegalArgumentException("Quarto " + numero + " não existe.");
@@ -735,6 +886,10 @@ public class HotelService {
         try {
             Quarto quarto = quarto(quartoNumero)
                     .orElseThrow(() -> new IllegalArgumentException("Quarto " + quartoNumero + " não existe."));
+            if (!quarto.isVendavel()) {
+                throw new IllegalStateException("O quarto " + quartoNumero
+                        + " é de apoio da equipe e não está disponível para reserva.");
+            }
             if (hospedeNome == null || hospedeNome.isBlank() || hospedeNome.trim().length() > 120) {
                 throw new IllegalArgumentException("Informe o nome do hóspede (até 120 caracteres).");
             }
@@ -866,12 +1021,17 @@ public class HotelService {
         List<Map<String, Object>> mapa = mapaQuartos();
         long ocupados = mapa.stream().filter(m -> Boolean.TRUE.equals(m.get("ocupado"))).count();
         int total = mapa.size();
-        int taxa = total == 0 ? 0 : (int) Math.round(ocupados * 100.0 / total);
+        // Taxa e livres sobre os VENDÁVEIS (77) — os 2 de apoio (101/102)
+        // não entram na ocupação.
+        int vendaveis = (int) mapa.stream()
+                .filter(m -> Boolean.TRUE.equals(m.get("vendavel"))).count();
+        int taxa = vendaveis == 0 ? 0 : (int) Math.round(ocupados * 100.0 / vendaveis);
         long ativas = reservasRepo.countByStatus(Reserva.Status.PAGA);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("totalQuartos", total);
+        out.put("quartosVendaveis", vendaveis);
         out.put("ocupados", (int) ocupados);
-        out.put("livres", total - (int) ocupados);
+        out.put("livres", vendaveis - (int) ocupados);
         out.put("taxaOcupacao", taxa);
         out.put("chegadasHoje", chegadasHoje().size());
         out.put("saidasHoje", saidasHoje().size());
@@ -898,7 +1058,9 @@ public class HotelService {
         };
         long dias = ChronoUnit.DAYS.between(inicio, fim) + 1;
         int totalQuartos = listarQuartos().size();
-        long diariasPossiveis = (long) totalQuartos * dias;
+        // Diárias possíveis = quartos VENDÁVEIS (77) × dias — apoio fora.
+        int quartosVendaveis = (int) listarQuartos().stream().filter(Quarto::isVendavel).count();
+        long diariasPossiveis = (long) quartosVendaveis * dias;
         // Só reservas que se sobrepõem ao período + canceladas no período.
         java.util.Map<String, Reserva> porId = new LinkedHashMap<>();
         reservasRepo.findSobrepostas(inicio, fim).forEach(r -> porId.put(r.getId(), r));
@@ -953,6 +1115,7 @@ public class HotelService {
         out.put("fim", fim.toString());
         out.put("dias", (int) dias);
         out.put("totalQuartos", totalQuartos);
+        out.put("quartosVendaveis", quartosVendaveis);
         out.put("taxaOcupacao", taxa);
         out.put("diariasOcupadas", (int) diariasOcupadas);
         out.put("diariasPossiveis", (int) diariasPossiveis);
@@ -1026,6 +1189,7 @@ public class HotelService {
         validarPeriodo(checkin, checkout, true);
         verificarExpiracoes();
         return listarQuartos().stream()
+                .filter(Quarto::isVendavel)
                 .filter(q -> !quartoOcupado(q.getNumero(), checkin, checkout, null))
                 .map(q -> {
                     Map<String, Object> m = new LinkedHashMap<>();
@@ -1040,7 +1204,7 @@ public class HotelService {
     }
 
     /**
-     * Papéis da equipe (32 cargos): login, cargo e setor. A assistente usa
+     * Papéis da equipe (34 cargos): login, cargo e setor. A assistente usa
      * para responder "quantos funcionários" e para entrar como um cargo
      * (login de demonstração). Os logins são os mesmos de docs/ACESSOS.md.
      */
@@ -1383,8 +1547,10 @@ public class HotelService {
     public PrevisaoCancelamento calcularMulta(Reserva reserva, Instant momento) {
         PoliticaCancelamento p = politicaCancelamento();
         BigDecimal pago = reserva.getValorPago() == null ? BigDecimal.ZERO : reserva.getValorPago();
-        // Horas até o check-in (início do dia da chegada, horário de Brasília).
-        ZonedDateTime checkinInicio = reserva.getCheckin().atStartOfDay(ZONA);
+        // Horas até o check-in OFICIAL (14h do dia da chegada, horário de
+        // Brasília) — não até a meia-noite: cancelar 50h antes das 14h é
+        // gratuito (antes contava até 00h e cobrava multa indevida).
+        ZonedDateTime checkinInicio = reserva.getCheckin().atTime(HORA_CHECKIN).atZone(ZONA);
         long horas = Duration.between(momento.atZone(ZONA), checkinInicio).toHours();
         boolean gratuita = horas >= p.getJanelaGratuitaHoras();
         BigDecimal multa = BigDecimal.ZERO;
@@ -3553,7 +3719,7 @@ public class HotelService {
             if (!"Recepção".equals(norm) && !"Spa".equals(norm) && !"Concierge".equals(norm)) {
                 throw new IllegalArgumentException("O setor do consumo é Recepção, Spa ou Concierge.");
             }
-            boolean direcao = "Gerente Geral".equals(cargo) || "Proprietário".equals(cargo);
+            boolean direcao = com.imperialpalace.auth.AuthService.ehDirecaoMaxima(cargo);
             if (!direcao) {
                 String proprio = switch (com.imperialpalace.auth.AuthService.perfilEquipe(cargo, setorChamador)) {
                     case "recepcao" -> "Recepção";
@@ -4283,7 +4449,7 @@ public class HotelService {
         }
         Reserva reserva = buscarReservaOuErro(id);
         return listarQuartos().stream()
-                .filter(q -> q.getNumero() != reserva.getQuartoNumero())
+                .filter(q -> q.getNumero() != reserva.getQuartoNumero() && q.isVendavel())
                 .filter(q -> !q.isEmManutencao() && !q.isEmLimpeza())
                 .filter(q -> q.getCapacidade() >= reserva.getHospedes())
                 .filter(q -> !quartoOcupado(q.getNumero(), reserva.getCheckin(), reserva.getCheckout(), reserva.getId()))
@@ -4681,7 +4847,7 @@ public class HotelService {
     private int sugerirAlternativo(Quarto quarto, LocalDate checkin, LocalDate checkout) {
         int andar = quarto.numero() / 100;
         return quartosRepo.findAll().stream()
-                .filter(q -> q.numero() != quarto.numero()
+                .filter(q -> q.numero() != quarto.numero() && q.isVendavel()
                         && !quartoOcupado(q.numero(), checkin, checkout, null))
                 .sorted(Comparator
                         .comparing((Quarto q) -> !q.tipo().equals(quarto.tipo()))

@@ -1221,7 +1221,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       && /\b(quanto|qual|quais|quando|onde|como|what|how|when|where|cuanto|cual|cuando|combien|quel|quand|was|wie|wann|wo)\b/.test(n);
   }
 
-  /** Pagamento concluído: confirma código, chave às 11h e pontos. */
+  /** Pagamento concluído: confirma código, chave às 14h e pontos. */
   function confirmarPagamento(r: Reserva): RespostaIA {
     const f = fluxoRef.current;
     const pontos = f?.pontos ?? 0;
@@ -1593,7 +1593,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
               pedidosEspeciais: '',
               aceitouTermos: true,
             });
-            // A chave só libera no dia da chegada, a partir das 11h.
+            // A chave só libera no dia da chegada, a partir das 14h.
             let chave = '';
             try {
               const l = await liberarChave(a.reserva.id);

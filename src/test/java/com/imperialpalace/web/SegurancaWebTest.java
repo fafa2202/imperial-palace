@@ -104,7 +104,7 @@ class SegurancaWebTest {
         mock.perform(get("/api/equipe/papeis")
                         .header("X-Auth-Token", loginEquipe("recepcionista@imperialpalace.com")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.total").value(32));
+                .andExpect(jsonPath("$.total").value(34));
     }
 
     @Test

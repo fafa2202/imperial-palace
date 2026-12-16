@@ -18,8 +18,16 @@ public class Quarto {
     @Id
     private int numero;
 
-    /** Deluxe, Vista Piscina, Imperial ou Suíte Família. */
+    /** Standard, Deluxe, Família, Suíte Executiva ou Suíte Master
+     *  (101/102 são de apoio, tipo "Apoio", fora da venda). */
     private String tipo;
+
+    /**
+     * Quarto vendável ao hóspede. Nulo/true = vendável (padrão histórico);
+     * false = quarto de apoio fora da venda (101/102) — nunca aparece como
+     * disponível, não aceita reserva e não entra na taxa de ocupação.
+     */
+    private Boolean vendavel;
 
     private String nome;
 
@@ -103,6 +111,9 @@ public class Quarto {
     public void setNumero(int numero) { this.numero = numero; }
     public String getTipo() { return tipo; }
     public void setTipo(String tipo) { this.tipo = tipo; }
+    public boolean isVendavel() { return !Boolean.FALSE.equals(vendavel); }
+    public Boolean getVendavel() { return vendavel; }
+    public void setVendavel(Boolean vendavel) { this.vendavel = vendavel; }
     public String getNome() { return nome; }
     public void setNome(String nome) { this.nome = nome; }
     public String getDescricao() { return descricao; }

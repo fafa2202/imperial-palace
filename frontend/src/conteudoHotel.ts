@@ -61,6 +61,11 @@ export const HERO_FOTO = IMG.img1;
 
 /** Panorâmicas 360° por tipo de quarto (spec §14.4). */
 export const PANOS: Record<string, { pano: string; fallback: string; specs: string }> = {
+  Standard: { pano: IMG.img8, fallback: IMG.img3, specs: 'Standard — 28 m² · 2 hóspedes' },
+  Deluxe: { pano: IMG.img8, fallback: IMG.img3, specs: 'Deluxe — 32 m² · 2 hóspedes' },
+  'Suíte Executiva': { pano: IMG.img9, fallback: IMG.img3, specs: 'Suíte Executiva — 45 m² · 3 hóspedes' },
+  'Família': { pano: IMG.img11, fallback: IMG.img3, specs: 'Família — 56 m² · 5 hóspedes' },
+  'Suíte Master': { pano: IMG.img10, fallback: IMG.img3, specs: 'Suíte Master — 68 m² · 4 hóspedes' },
   'Quarto Deluxe': { pano: IMG.img8, fallback: IMG.img3, specs: 'Quarto Deluxe — 32 m² · 2 hóspedes' },
   'Suíte Vista Piscina': { pano: IMG.img9, fallback: IMG.img3, specs: 'Suíte Vista Piscina — 45 m² · 3 hóspedes' },
   'Suíte Imperial': { pano: IMG.img10, fallback: IMG.img3, specs: 'Suíte Imperial — 68 m² · 4 hóspedes' },
@@ -69,6 +74,11 @@ export const PANOS: Record<string, { pano: string; fallback: string; specs: stri
 
 /** Foto do card de cada tipo de quarto. */
 export const FOTO_TIPO: Record<string, string> = {
+  Standard: IMG.img2,
+  Deluxe: IMG.img2,
+  'Suíte Executiva': IMG.img3,
+  'Família': IMG.familia,
+  'Suíte Master': IMG.img4,
   'Quarto Deluxe': IMG.img2,
   'Suíte Vista Piscina': IMG.img3,
   'Suíte Imperial': IMG.img4,
@@ -100,7 +110,7 @@ export const DEPOIMENTOS: Testimonial[] = [
     video: VIDEO.depMariana,
     poster: VIDEO.depMarianaPoster,
     texto:
-      'Escolhi o quarto 402 pelo mapa, de frente para a piscina, e foi exatamente ele que me esperava. A chave no celular às 11h mudou o jogo — nem passei na recepção.',
+      'Escolhi o quarto 402 pelo mapa, de frente para a piscina, e foi exatamente ele que me esperava. A chave no celular às 14h mudou o jogo — nem passei na recepção.',
   },
   {
     nome: 'Ricardo Almeida',

@@ -136,10 +136,11 @@ class AuthServiceTest {
     }
 
     @Test
-    void todosOs32CargosExistemComAcessoIndividualPorEmail() {
-        // 32 cargos, um e-mail por cargo (não há mais conta demo de hóspede).
+    void todosOs34CargosExistemComAcessoIndividualPorEmail() {
+        // 34 cargos, um e-mail por cargo (não há mais conta demo de hóspede).
         String[] emails = {
-                "proprietario@imperialpalace.com", "gerente.geral@imperialpalace.com",
+                "proprietario@imperialpalace.com", "administrador@imperialpalace.com",
+                "gerente.geral@imperialpalace.com",
                 "gerente.operacoes@imperialpalace.com", "gerente.recepcao@imperialpalace.com",
                 "recepcionista@imperialpalace.com", "concierge@imperialpalace.com",
                 "mensageiro@imperialpalace.com", "telefonista@imperialpalace.com",
@@ -149,13 +150,13 @@ class AuthServiceTest {
                 "cozinheiro@imperialpalace.com", "garcom@imperialpalace.com",
                 "barman@imperialpalace.com", "gerente.spa@imperialpalace.com",
                 "massoterapeuta@imperialpalace.com", "esteticista@imperialpalace.com",
-                "recepcionista.spa@imperialpalace.com", "gerente.financeiro@imperialpalace.com",
+                "recepcionista.spa@imperialpalace.com", "gerente.financeiro@imperialpalace.com", "financeiro@imperialpalace.com",
                 "contador@imperialpalace.com", "analista.compras@imperialpalace.com",
                 "rh@imperialpalace.com", "gerente.manutencao@imperialpalace.com",
                 "tecnico.manutencao@imperialpalace.com", "piscineiro@imperialpalace.com",
                 "chefe.seguranca@imperialpalace.com", "vigilante@imperialpalace.com",
                 "instrutor.academia@imperialpalace.com", "recreacionista@imperialpalace.com"};
-        assertEquals(32, emails.length);
+        assertEquals(34, emails.length);
         for (String email : emails) {
             assertTrue(auth.login(email, "imperial123").isPresent(),
                     "acesso individual de demonstração deveria existir: " + email);
