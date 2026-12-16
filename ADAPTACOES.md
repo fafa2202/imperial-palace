@@ -1238,3 +1238,6 @@ A pedido do Fabiano ("coloca para logar de hóspede só pra mim apresentar mais 
 
 ## §50 — Clone do Git igual ao site do Muse (2026-12-16)
 Sem a mídia binária no repo, o hero caía num fundo azul-marinho vazio e a assistente aparecia quebrada. Hero/header/rodapé/overlays agora usam o verde do hotel (#0e3b2e/#082a20) como fundo/fallback, fontes Playfair/Poppins também via Google Fonts (não dependem dos woff2 binários), vídeo do hero some se faltar e a assistente vira círculo verde/dourado "IP" se a foto não existir. Modo claro continua padrão; escuro só por escolha, paleta verde #0f1f1a.
+
+## §51 — Lua de linha, faixa de diferenciais e datas dd/mm/aaaa (2026-12-16)
+Correção fina apontada pelo Fabiano no screenshot da home: botão de tema trocou o emoji 🌙/☀ por SVG de linha (lua/sol outline, mesmo estilo do sino); menu mobile ☰ também virou SVG. Faixa de diferenciais (trustbar) alinhada: títulos em uma linha, ícones centrados, hero encurtado para a faixa aparecer inteira na primeira tela. Assistente flutuante levantada (bottom 36px desktop) com balão alinhado. Datas da busca sempre dd/mm/aaaa (texto formatado sobre o input nativo transparente), independente do locale do navegador.

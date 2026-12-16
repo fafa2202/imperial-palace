@@ -34,6 +34,10 @@ function fmtData(iso: string): string {
   const [, m, d] = iso.split('-');
   return `${d}/${m}`;
 }
+function fmtDataBR(iso: string): string {
+  const [y, m, d] = iso.split('-');
+  return d && m && y ? `${d}/${m}/${y}` : iso;
+}
 
 function Coroa() {
   return (
@@ -425,7 +429,7 @@ export default function App() {
             title={escuro ? t(lang, 'temaAlternarParaClaro') : t(lang, 'temaAlternarParaEscuro')}
             onClick={alternarTema}
           >
-            {escuro ? '☀' : '🌙'}
+            {escuro ? (<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>) : (<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" /></svg>)}
           </button>
           {presenca.online > 0 && (
             <span className="presenca-selo" aria-label={`${presenca.online} ${t(lang, 'presencaOnline')}`}>
@@ -479,7 +483,7 @@ export default function App() {
             </button>
           )}
           <a className="btn btn-gold btn-sm book" href="#mapa">{t(lang, 'reservarBtn')} →</a>
-          <button className="menu-btn" aria-label="Abrir menu" onClick={() => setMenuAberto((v) => !v)}>☰</button>
+          <button className="menu-btn" aria-label="Abrir menu" onClick={() => setMenuAberto((v) => !v)}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg></button>
         </div>
         {sinoAberto && (
           <div className="sino-painel">
@@ -537,11 +541,11 @@ export default function App() {
             </label>
             <label>
               <span className="bb-label"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>{t(lang, 'checkin')}</span>
-              <input type="date" lang="pt-BR" value={checkin} min={hojeMais(0)} onChange={(e) => setCheckin(e.target.value)} required />
+              <span className="data-br"><span aria-hidden="true">{fmtDataBR(checkin)}</span><input type="date" lang="pt-BR" aria-label={t(lang, 'checkin')} value={checkin} min={hojeMais(0)} onChange={(e) => setCheckin(e.target.value)} required /></span>
             </label>
             <label>
               <span className="bb-label"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>{t(lang, 'checkout')}</span>
-              <input type="date" lang="pt-BR" value={checkout} min={hojeMais(1)} onChange={(e) => setCheckout(e.target.value)} required />
+              <span className="data-br"><span aria-hidden="true">{fmtDataBR(checkout)}</span><input type="date" lang="pt-BR" aria-label={t(lang, 'checkout')} value={checkout} min={hojeMais(1)} onChange={(e) => setCheckout(e.target.value)} required /></span>
             </label>
             <label>
               <span className="bb-label"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>{t(lang, 'hospedes')}</span>
