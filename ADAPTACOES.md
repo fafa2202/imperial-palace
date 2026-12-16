@@ -1288,3 +1288,14 @@ Fabiano, após o redeploy da §59: o quadrado preto do PT continuava, mesmo no m
 
 ## §61 — Nomenclatura profissional dos documentos, testes e arquivos (16/12/2026)
 A pedido do Fabiano, os títulos e nomes com cara amadora foram trocados por nomes profissionais de domínio hoteleiro, sem mudar comportamento: a §58 virou "Auditoria de qualidade do sistema" e as revisões anteriores passaram a "revisão de qualidade" nos documentos e comentários de teste. Arquivos renomeados: testes de fólio/realocação/precificação e de preferências do hóspede com nome do domínio (antes nomeados pelo lote da revisão), e no front `PreferenciasHospede.tsx`, `conteudoHotel.ts` e `componentesCompartilhados.tsx` (antes abreviados/genéricos), com imports atualizados. Os pacotes Java (`auth`, `config`, `model`, `payment`, `repository`, `service`, `web`) já seguiam o padrão profissional em camadas e foram mantidos — renomeá-los seria risco sem ganho.
+
+## §62 Conferência final pré-apresentação (16/12/2026)
+
+Verificação completa antes da apresentação: build do front verde,
+246/246 testes Java, fluxos clicados localmente (home, busca, mapa,
+reserva com pagamento demo, login hóspede demo, Minha estadia,
+planos, galeria, chat ao vivo, assistente, painel da equipe,
+claro/escuro, PT sem quadrado, barra seguindo o tema) e site
+hospedado conferido. Correção aplicada: em telas até 1500px o
+menu do cabeçalho compacta para o seletor PT não sobrepor o item
+"Contato" (visto em 1440px).
