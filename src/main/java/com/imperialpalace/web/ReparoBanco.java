@@ -53,7 +53,7 @@ public class ReparoBanco implements CommandLineRunner {
         } catch (Exception e) {
             LOG.warn("ReparoBanco: coluna reservas.cupom_uso_contabilizado não aplicada ({}).", e.getMessage());
         }
-        // QA backend: colunas novas booleanas NOT NULL e as de trava
+        // Auditoria de qualidade (backend): colunas novas booleanas NOT NULL e as de trava
         // otimista (@Version) precisam nascer com DEFAULT nas linhas
         // antigas, senão o Hibernate não cria a coluna / a trava quebra.
         String[][] colunas = {

@@ -12,7 +12,7 @@ import org.springframework.core.env.Environment;
  * - PAYMENT_PROVIDER=mercadopago → Mercado Pago real (exige MP_ACCESS_TOKEN)
  * - PAYMENT_PROVIDER=asaas → Asaas real (exige ASAAS_API_KEY)
  *
- * Fail-safe (QA): provedor desconhecido (typo) é ERRO claro e o app não
+ * Fail-safe (auditoria de qualidade): provedor desconhecido (typo) é ERRO claro e o app não
  * sobe — nunca cai em DEMO em silêncio achando que está cobrando, nem o
  * contrário. ASAAS_SANDBOX: só "false" explícito liga a produção;
  * "true"/ausente = sandbox; qualquer outro valor é erro. ASAAS_BASE_URL

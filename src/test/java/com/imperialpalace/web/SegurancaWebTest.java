@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * QA sênior backend (HTTP): webhook MP fail-closed, consulta mascarada,
+ * Auditoria de qualidade (backend HTTP): webhook MP fail-closed, consulta mascarada,
  * papéis só com login de equipe, RBAC por cargo, notificações com login,
  * DTO de cartão sem token, corpo nulo 400, headers de segurança,
  * documento inválido não deixa trava, login sem vazar senha.

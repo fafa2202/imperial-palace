@@ -25,7 +25,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * QA sênior backend: regressões dos críticos/altos corrigidos
+ * Auditoria de qualidade (backend): regressões dos críticos/altos corrigidos
  * (plano sem assinar, repagamento, IDOR de cartão, datas/pontos,
  * estados terminais, cupom, quarto, KPIs, sessão, notificações).
  * Relógio fixo: 12/11/2026 (quinta).
