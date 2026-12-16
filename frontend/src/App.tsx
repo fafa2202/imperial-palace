@@ -652,7 +652,7 @@ export default function App() {
             <div>
               <div className="tabs">
                 {[3, 4, 5].map((a) => (
-                  <button key={a} className={`tab${andarMapa === a ? ' ativo' : ''}`} onClick={() => setAndarMapa(a)}>
+                  <button key={a} className={`tab${andarMapa === a ? ' ativo' : ''}`} onClick={() => { setAndarMapa(a); const doAndar = mapa.filter((q) => Math.floor(q.numero / 100) === a); const alvo = doAndar.find((q) => !q.ocupado && !q.emLimpeza && !q.emManutencao) ?? doAndar[0]; if (alvo) setQuartoSelMapa(alvo.numero); }}>
                     {a}º {t(lang, 'andar')}
                   </button>
                 ))}
@@ -727,7 +727,7 @@ export default function App() {
             <aside className="detail" id="detail">
               {detalhe && (
                 <>
-                  <img src={detalhe.foto} alt={detalhe.nome} loading="lazy" />
+                  <div className="detail-foto" key={detalhe.numero}><span aria-hidden="true">{detalhe.nome}</span><img src={detalhe.foto} alt={detalhe.nome} loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} /></div>
                   <div className="detail-corpo">
                     <p className="kicker">{Math.floor(detalhe.numero / 100)}º {t(lang, 'andar')} · {detalhe.vista === 'Piscina' ? 'Vista piscina' : detalhe.vista}</p>
                     <h3>Quarto {detalhe.numero} — {detalhe.nome}</h3>
@@ -758,11 +758,11 @@ export default function App() {
                     <div className="detail-datas">
                       <label>
                         <span>{t(lang, 'checkin')}</span>
-                        <input type="date" lang="pt-BR" value={checkin} min={hojeMais(0)} onChange={(e) => setCheckin(e.target.value)} />
+                        <span className="data-br detail-data"><span aria-hidden="true">{fmtDataBR(checkin)}</span><input type="date" lang="pt-BR" aria-label={t(lang, 'checkin')} value={checkin} min={hojeMais(0)} onChange={(e) => setCheckin(e.target.value)} /></span>
                       </label>
                       <label>
                         <span>{t(lang, 'checkout')}</span>
-                        <input type="date" lang="pt-BR" value={checkout} min={hojeMais(1)} onChange={(e) => setCheckout(e.target.value)} />
+                        <span className="data-br detail-data"><span aria-hidden="true">{fmtDataBR(checkout)}</span><input type="date" lang="pt-BR" aria-label={t(lang, 'checkout')} value={checkout} min={hojeMais(1)} onChange={(e) => setCheckout(e.target.value)} /></span>
                       </label>
                     </div>
                     {conflitoQuarto && (

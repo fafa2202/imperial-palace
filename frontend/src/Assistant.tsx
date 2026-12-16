@@ -1683,6 +1683,16 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
       ? t(lang, 'iaOlaHospede').replace('{nome}', primeiroNome)
       : t(lang, 'iaOlaEquipe').replace('{nome}', primeiroNome);
 
+  // Não mostrar o balão sobre a seção do mapa: ele cobria o total da estadia no cartão.
+  const [mapaVisivel, setMapaVisivel] = useState(false);
+  useEffect(() => {
+    const el = document.getElementById('mapa');
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setMapaVisivel(e.isIntersecting), { threshold: 0.08 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
   // Balão "Posso ajudar?" aparece periodicamente enquanto o chat está fechado.
   useEffect(() => {
     if (aberto) return;
@@ -1791,7 +1801,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
 
   return (
     <>
-      {!aberto && mostrarBalao && (
+      {!aberto && mostrarBalao && !mapaVisivel && (
         <button type="button" className="ia-balao" onClick={() => setAberto(true)}>
           {t(lang, 'iaPossoAjudar')}
         </button>
