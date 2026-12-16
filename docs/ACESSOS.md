@@ -82,10 +82,11 @@ Dá para digitar só o slug (`gerente.geral`) — o site completa com
 
 ## Hóspedes
 
-O hóspede **não tem login pronto** — ele cria a própria conta em
-"Criar conta" (nome, e-mail e senha de no mínimo 6 caracteres) e, ao
-criar, responde o que quer na estadia: massagens, descontos, frigobar,
-café da manhã no quarto e alergias.
+O hóspede cria a própria conta em "Criar conta" (nome, e-mail e senha de
+no mínimo 6 caracteres) e, ao criar, responde o que quer na estadia:
+massagens, descontos, frigobar, café da manhã no quarto e alergias.
+Para apresentar sem cadastrar, a tela de login tem o botão **"Entrar como
+hóspede"** (conta de demonstração, um clique).
 
 ## Observação
 

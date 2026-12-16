@@ -7,7 +7,7 @@ digital, extrato ao vivo, planos, Clube Imperial e painel da equipe.
 
 ## Rodar
 
-Pré-requisitos: **Java 21** (e Node.js 18+ só se for mudar o frontend).
+Pré-requisitos: **Java 21** (e Node.js **20.19+ ou 22.12+** só se for mudar o frontend — o Vite 8 não roda em Node 18).
 
 ```bash
 # 1. Descompacte o ZIP e entre na pasta (use uma PASTA NOVA — se você
@@ -82,12 +82,35 @@ mais seguras com HTTPS automático"; no Chrome, em
 
 ## Mexer no frontend
 
+Jeito 1 — desenvolvimento com recarregamento automático (dois terminais;
+o Vite encaminha `/api` para o backend na porta 8081):
+
+```bash
+# Terminal 1 — backend
+SERVER_PORT=8081 ./mvnw spring-boot:run
+# Terminal 2 — frontend (abra http://localhost:5173)
+cd frontend && npm install && npm run dev
+```
+
+Jeito 2 — compilar e servir tudo pelo Spring Boot (porta 8080):
+
 ```bash
 cd frontend
 npm install
 npm run build   # gera src/main/resources/static/
 cd ..
 ./mvnw spring-boot:run
+```
+
+As fotos, vídeos e fontes ficam versionados em `frontend/public/`
+(`media/` e `fonts/`) e o build copia para `static/` — se baixar o
+projeto sem a mídia, o site abre sem fotos/vídeos. Confira a pasta
+`frontend/public/media/` se algo não carregar.
+
+## Testes
+
+```bash
+./mvnw test   # 211 testes (dez 2026), banco em memória, não toca no data/
 ```
 
 ## Avisos
@@ -106,4 +129,8 @@ cd ..
 - Nunca coloque o token do Mercado Pago no código — use a variável de
   ambiente `MP_ACCESS_TOKEN` (ver o `README.md`, "Ativar o pagamento
   real").
+- **Backup do banco:** pare o app e copie `data/imperial-palace.mv.db`
+  para `backups/` com a data no nome — procedimento completo e o risco
+  do `ddl-auto=update` em [`docs/BANCO-DE-DADOS.md`](docs/BANCO-DE-DADOS.md).
+  Apagar a pasta `data/` é recomeçar do zero (seed novo).
 - Detalhes, avisos e próximos passos: `README.md` e `docs/`.

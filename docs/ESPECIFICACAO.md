@@ -1,5 +1,12 @@
 # Imperial Palace — Especificação do site (Java + prévia navegável)
 
+> **Documento histórico (12 nov 2026)** — é a especificação original, não
+> o estado atual. Para rodar e para o que existe hoje, veja
+> [`../README.md`](../README.md) e [`../COMO-RODAR.md`](../COMO-RODAR.md).
+> Em especial, a "decisão pendente" de pagamento abaixo já foi resolvida:
+> Asaas (PIX + cartão, sandbox primeiro) é o provedor real, com Mercado
+> Pago como alternativa — variáveis e avisos no README.
+
 Data: 2026-11-12
 Origem: quadros do time (13 imagens no chat principal + 10 imagens neste chat), referência visual Royal Haven, pedido de Fabiano: site em Java, sem cara de IA, bonito, animado, interativo, web + mobile, pagamento real, nada inventado.
 

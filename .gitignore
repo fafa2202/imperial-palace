@@ -1,5 +1,55 @@
+# --- Java / Maven ---
 target/
 *.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+*.war
+hs_err_pid*
+
+# --- Banco H2 local (nunca versionar dados) ---
+data/*.mv.db
+data/*.trace.db
+data/*.lock.db
+*.mv.db
+*.trace.db
+backups/
+
+# --- Node / Vite (frontend) ---
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Segredos / ambiente local ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Lixo de geração de mídia (a mídia real .mp4/.jpg/.png/.woff2 FICA no repo) ---
+**/media-generation-*.json
+**/.thumbnails/
+
+# --- IDE / sistema operacional ---
 .idea/
 *.iml
+.vscode/
 .DS_Store
+Thumbs.db
+Desktop.ini
+
+# --- Logs e temporários ---
+*.log
+*.tmp
+*.swp
+*~
+
+# NOTA: src/main/resources/static/ (frontend compilado) e
+# frontend/public/media|fonts (fotos, vídeos e fontes) são versionados
+# de propósito: é o que permite rodar o site só com ./mvnw, sem Node.

@@ -23,16 +23,26 @@ qualquer dado sensível, deixe o repositório privado antes.
 
 ## Pagamento real
 
-O código já tem o provedor do Mercado Pago pronto, mas ele vem desligado.
-Nunca cole o token no código: use a variável de ambiente
-`MP_ACCESS_TOKEN`. O passo a passo está em [`MANUAL.md`](MANUAL.md).
+O pagamento de demonstração é o padrão. Os provedores reais (Asaas —
+PIX + cartão — e Mercado Pago) vêm desligados e só ligam por variável de
+ambiente: `PAYMENT_PROVIDER=asaas` com `ASAAS_API_KEY`,
+`ASAAS_SANDBOX=true` (sandbox primeiro, sempre; produção só com os
+documentos da conta aprovados, e nunca testar com a chave de produção)
+e `ASAAS_WEBHOOK_TOKEN`; ou `PAYMENT_PROVIDER=mercadopago` com
+`MP_ACCESS_TOKEN`. Nunca cole chave/token no código nem em arquivo do
+repositório. O passo a passo está no [`README.md`](../README.md)
+("Pagamento real via Asaas" e "Ativar o pagamento real") e o resumo em
+[`../COMO-RODAR.md`](../COMO-RODAR.md).
 
 ## O que não está neste repositório
 
 - O código do site ao vivo (TypeScript + SQLite) — ele vive no aplicativo
   do Muse, não em arquivos soltos. Aqui está a versão Java + React.
-- As fotos e os vídeos da galeria — nesta versão eles VÊM junto
-  (pasta `frontend/public/media/`: 13 fotos e 4 vídeos da galeria).
+- As fotos e os vídeos — nesta versão eles VÊM junto e são versionados
+  de propósito (`frontend/public/media/`: 26 fotos `.jpg` e 10 vídeos
+  `.mp4`, ~28 MB; `frontend/public/fonts/`: 6 `.woff2`). Clone/download
+  sem binários abre o site sem fotos e vídeos. Lixo de geração
+  (`media-generation-*.json`, `.thumbnails/`) fica fora do Git.
 - Banco de dados com dados reais — o banco é criado na primeira execução,
   com 24 quartos, as 32 contas da equipe e o painel padrão.
 
@@ -40,12 +50,24 @@ Nunca cole o token no código: use a variável de ambiente
 
 - Depois de baixar, rode `chmod +x mvnw` (o GitHub não guarda a permissão
   de execução do arquivo) ou use `sh ./mvnw spring-boot:run`.
-- O frontend precisa ser compilado antes da primeira execução
-  (`cd frontend && npm install && npm run build`).
+- O frontend compilado (`src/main/resources/static/`) é versionado, então
+  dá para rodar só com `./mvnw spring-boot:run`. Para recompilar ou mexer
+  no frontend é preciso Node 20.19+ ou 22.12+ (Vite 8):
+  `cd frontend && npm install && npm run build`. Para desenvolver com
+  recarregamento: backend com `SERVER_PORT=8081` num terminal e
+  `npm run dev` no outro (proxy `/api` → 8081, abre em
+  http://localhost:5173).
+
+## Banco de dados
+
+Backup/restauração do H2 (`data/imperial-palace.mv.db`, fora do Git) e o
+risco do `ddl-auto=update` sem migrations versionadas:
+[`BANCO-DE-DADOS.md`](BANCO-DE-DADOS.md).
 
 ## Testes
 
-O fluxo completo foi testado no servidor em 1º de dezembro de 2026
-(reserva do 402, PIX, check-in com CPF, pontos e check-out; 50 testes
-passando). O frontend desta versão foi conferido por capturas de tela
-(home, mapa, planos, painel e galeria).
+`./mvnw test` — **211 testes** (contagem de 16 dez 2026), banco H2 em
+memória, sem tocar no `data/` de uso normal. O CI
+(`.github/workflows/ci.yml`) compila o frontend e roda os testes a cada
+push/PR. Teste clicando nas telas num navegador de verdade continua sendo
+manual — build e API verdes não provam a tela.
