@@ -365,6 +365,10 @@ export const loginDemo = (usuario: string) => login(usuario, SENHA_DEMO);
 export const login = (usuario: string, senha: string) =>
   api<Sessao>('/api/auth/login', { method: 'POST', body: JSON.stringify({ usuario, senha }) });
 
+/** Um clique para apresentar o site: o servidor só abre a conta demo de hóspede. */
+export const loginHospedeDemo = () =>
+  api<Sessao>('/api/auth/login-hospede-demo', { method: 'POST' });
+
 export const cadastroCliente = (nome: string, email: string, senha: string, dataNascimento: string | null, preferenciasJson: string) =>
   api<Sessao>('/api/auth/cadastro-cliente', {
     method: 'POST',

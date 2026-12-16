@@ -1226,3 +1226,12 @@ A pedido do Fabiano, que mandou print da recepcionista virtual gigantesca no mod
 - **Botão flutuante e avatar do cabeçalho:** conferidos e mantidos — botão 128px de altura no desktop / 104px no mobile, avatar 46×56px, proporcionais.
 - **Verificado ao vivo (porta 8081, cópia do banco em /tmp, Chromium headless):** desktop 1440×900 — figura 71×150px, saudação e sugestões visíveis; mobile 390×844 — figura 52×110px, saudação visível sem rolagem excessiva. Único erro de console: 404 do `favicon.ico`, pré-existente e sem relação com esta correção. Só CSS/front (`npm run build` ok); backend não foi tocado.
 - Arquivos: `frontend/src/styles.css`, `ADAPTACOES.md`.
+
+## 49. Login rápido de hóspede para apresentação (13/12/2026)
+
+A pedido do Fabiano ("coloca para logar de hóspede só pra mim apresentar mais rápido o site e entrar mais rápido"), a tela de login ganhou o botão secundário **"Entrar como hóspede"**, logo abaixo do botão Entrar, em largura total no desktop e no mobile (traduzido nos 5 idiomas).
+
+- **Endpoint novo `POST /api/auth/login-hospede-demo`:** não recebe usuário nem senha e só abre a conta pública de demonstração `hospede@teste.com` (Cliente). Se a conta ainda não existir no banco, o servidor a cria como hóspede; se o e-mail pertencer a outra categoria, o login demo é recusado. Nenhuma outra conta — real ou da equipe — pode ser acessada por esse caminho, e nenhuma senha aparece na tela.
+- Login normal, "Criar conta" e consulta de reserva continuam como estavam.
+- **Verificado:** `AuthControllerTest` 8/8 (inclui teste novo do endpoint: entra só na conta demo, sem liderança/indicadores, clique repetido reutiliza a conta); `npm run build` ok; ao vivo com cópia do banco em /tmp e Chromium — desktop 1440 e mobile 390: botão visível, um clique entra como "Hóspede de demonstração", Minha estadia e Chat ao vivo abrem. Único erro de console: 404 do favicon, pré-existente. Banco real e reserva do quarto 404 intocados.
+- Arquivos: `frontend/src/Auth.tsx`, `frontend/src/api.ts`, `frontend/src/i18n.ts`, `src/main/java/com/imperialpalace/auth/AuthService.java`, `src/main/java/com/imperialpalace/web/HotelController.java`, `src/test/java/com/imperialpalace/auth/AuthControllerTest.java`, `ADAPTACOES.md`.

@@ -53,6 +53,7 @@ public class AuthService {
 
     public static final String SENHA_DEMO = "imperial123";
     public static final String DOMINIO = "@imperialpalace.com";
+    public static final String EMAIL_HOSPEDE_DEMO = "hospede@teste.com";
 
     /** Os 12 cargos de liderança — têm painel administrativo completo (6 abas). */
     public static final Set<String> LIDERANCAS = Set.of(
@@ -235,6 +236,28 @@ public class AuthService {
         cliente.setPreferenciasJson(preferenciasJson);
         contas.save(cliente);
         Usuario usuario = usuarioDe(cliente);
+        String token = UUID.randomUUID().toString();
+        sessoes.put(token, usuario);
+        return new Sessao(token, usuario);
+    }
+
+    /**
+     * Login rápido da conta pública de demonstração de hóspede.
+     * O endpoint não recebe usuário nem senha e só pode abrir esta conta:
+     * nunca serve como atalho para contas reais ou da equipe. Se a conta
+     * demo ainda não existir neste banco, ela é criada como Cliente.
+     */
+    @Transactional
+    public Sessao loginHospedeDemo() {
+        Conta demo = contas.findById(EMAIL_HOSPEDE_DEMO).orElseGet(() -> contas.save(new Conta(
+                EMAIL_HOSPEDE_DEMO, "Hóspede de demonstração", senhas.encode("123456"),
+                "GUEST", "Cliente", "Hóspede", "—",
+                "Conta de demonstração para apresentar o site como hóspede.",
+                List.of("ver_minha_reserva", "ver_chave", "ver_extrato"))));
+        if (!"Cliente".equals(demo.getCargo())) {
+            throw new IllegalStateException("A conta de demonstração de hóspede está indisponível.");
+        }
+        Usuario usuario = usuarioDe(demo);
         String token = UUID.randomUUID().toString();
         sessoes.put(token, usuario);
         return new Sessao(token, usuario);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { cadastroCliente, guardarSessao, login, salvarPreferencias, type Sessao } from './api';
+import { cadastroCliente, guardarSessao, login, loginHospedeDemo, salvarPreferencias, type Sessao } from './api';
 import { Modal, Campo, PREFS_COMPLETAS_VAZIAS } from './components';
 import type { Lang } from './i18n';
 import { t } from './i18n';
@@ -49,6 +49,22 @@ export function AuthModal({
       onFechar();
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui entrar.');
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function entrarComoHospede() {
+    setErro('');
+    setCarregando(true);
+    try {
+      const s = await loginHospedeDemo();
+      guardarSessao(s);
+      onLogin(s);
+      notify(`Bem-vindo(a), ${s.nome} — ${s.cargo}.`);
+      onFechar();
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não consegui entrar como hóspede.');
     } finally {
       setCarregando(false);
     }
@@ -123,6 +139,15 @@ export function AuthModal({
           </Campo>
           <button className="btn btn-gold btn-block" type="submit" disabled={carregando}>
             {t(lang, 'entrar')}
+          </button>
+          <button
+            className="btn btn-outline btn-block"
+            type="button"
+            disabled={carregando}
+            onClick={entrarComoHospede}
+            style={{ marginTop: '.65rem' }}
+          >
+            {t(lang, 'entrarHospede')}
           </button>
           <p style={{ marginTop: '.8rem' }}>
             {t(lang, 'naoTemConta')}{' '}

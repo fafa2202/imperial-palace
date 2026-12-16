@@ -51,6 +51,29 @@ class AuthControllerTest {
     }
 
     @Test
+    void loginRapidoEntraSomenteNaContaDemoDeHospede() throws Exception {
+        MvcResult resultado = mock.perform(post("/api/auth/login-hospede-demo"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.usuario").value("hospede@teste.com"))
+                .andExpect(jsonPath("$.cargo").value("Cliente"))
+                .andExpect(jsonPath("$.ehLideranca").value(false))
+                .andExpect(jsonPath("$.token").exists())
+                .andReturn();
+        String token = com.jayway.jsonpath.JsonPath.read(
+                resultado.getResponse().getContentAsString(), "$.token");
+
+        mock.perform(get("/api/meu-painel").header("X-Auth-Token", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tipo").value("cliente"))
+                .andExpect(jsonPath("$.indicadores").doesNotExist());
+
+        // Repetir o clique reutiliza a mesma conta demo, sem criar outra.
+        mock.perform(post("/api/auth/login-hospede-demo"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.usuario").value("hospede@teste.com"));
+    }
+
+    @Test
     void acessoRapidoPorCargoNaoExisteMais() throws Exception {
         // Não há endpoint que liste as contas/cargos para clicar e entrar.
         mock.perform(get("/api/auth/contas"))

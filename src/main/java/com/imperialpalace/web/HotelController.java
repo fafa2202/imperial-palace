@@ -134,35 +134,47 @@ public class HotelController {
     @PostMapping("/auth/login")
     public ResponseEntity<?> login(@RequestBody LoginReq req) {
         return auth.login(req.usuario(), req.senha())
-                .map(sessao -> {
-                    Usuario u = sessao.usuario();
-                    Map<String, Object> resp = new LinkedHashMap<>();
-                    resp.put("token", sessao.token());
-                    resp.put("usuario", u.usuario());
-                    resp.put("nome", u.nome());
-                    resp.put("cargo", u.cargo());
-                    resp.put("setor", u.setor());
-                    resp.put("respondeA", u.respondeA());
-                    resp.put("descricao", u.descricao());
-                    resp.put("permissoes", u.permissoes());
-                    resp.put("ehLideranca", AuthService.ehLideranca(u.cargo()));
-                    resp.put("podeGerenciarQuartos", AuthService.podeGerenciarQuartos(u.cargo()));
-                    // Só o Gerente Geral muda diárias e cadastra quartos;
-                    // só Proprietário, Gerente Geral e Gerente Financeiro
-                    // veem os números financeiros do painel.
-                    resp.put("podeEditarDiaria", AuthService.ehGerenteGeral(u.cargo()));
-                    resp.put("podeVerFinanceiro", AuthService.podeVerFinanceiro(u.cargo()));
-                    auth.contaDe(u.usuario()).ifPresent(c -> {
-                        resp.put("plano", c.getPlano());
-                        resp.put("pontos", c.getPontos());
-                        resp.put("foto", c.getFotoUrl() == null ? "" : c.getFotoUrl());
-                    });
-                    resp.put("demonstracao", true);
-                    resp.put("aviso", "Login de DEMONSTRAÇÃO — senha única imperial123, sem senha real guardada.");
-                    return ResponseEntity.ok(resp);
-                })
+                .map(sessao -> ResponseEntity.ok(sessaoView(sessao,
+                        "Login de DEMONSTRAÇÃO — senha única imperial123, sem senha real guardada.")))
                 .orElse(ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
                         "erro", "Usuário ou senha de demonstração incorretos. A senha de demonstração é imperial123.")));
+    }
+
+    /**
+     * Um clique para apresentar o site como hóspede. Não recebe credenciais
+     * e o AuthService só abre a conta pública hospede@teste.com.
+     */
+    @PostMapping("/auth/login-hospede-demo")
+    public ResponseEntity<?> loginHospedeDemo() {
+        return ResponseEntity.ok(sessaoView(auth.loginHospedeDemo(),
+                "Você entrou na conta de demonstração de hóspede."));
+    }
+
+    private Map<String, Object> sessaoView(AuthService.Sessao sessao, String aviso) {
+        Usuario u = sessao.usuario();
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("token", sessao.token());
+        resp.put("usuario", u.usuario());
+        resp.put("nome", u.nome());
+        resp.put("cargo", u.cargo());
+        resp.put("setor", u.setor());
+        resp.put("respondeA", u.respondeA());
+        resp.put("descricao", u.descricao());
+        resp.put("permissoes", u.permissoes());
+        resp.put("ehLideranca", AuthService.ehLideranca(u.cargo()));
+        resp.put("podeGerenciarQuartos", AuthService.podeGerenciarQuartos(u.cargo()));
+        // Só o Gerente Geral muda diárias e cadastra quartos; só Proprietário,
+        // Gerente Geral e Gerente Financeiro veem os números financeiros.
+        resp.put("podeEditarDiaria", AuthService.ehGerenteGeral(u.cargo()));
+        resp.put("podeVerFinanceiro", AuthService.podeVerFinanceiro(u.cargo()));
+        auth.contaDe(u.usuario()).ifPresent(c -> {
+            resp.put("plano", c.getPlano());
+            resp.put("pontos", c.getPontos());
+            resp.put("foto", c.getFotoUrl() == null ? "" : c.getFotoUrl());
+        });
+        resp.put("demonstracao", true);
+        resp.put("aviso", aviso);
+        return resp;
     }
 
     public record CadastroClienteReq(String nome, String email, String senha,
