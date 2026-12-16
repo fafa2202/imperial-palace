@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api, cadastroCliente, getInfo, guardarSessao, login, loginHospedeDemo, salvarPreferencias, type Sessao } from './api';
-import { Modal, Campo, PREFS_COMPLETAS_VAZIAS } from './components';
+import { Modal, Campo, PREFS_COMPLETAS_VAZIAS } from './componentesCompartilhados';
 import type { Lang } from './i18n';
 import { t } from './i18n';
-import { PrefsWizard } from './PrefsWizard';
+import { PreferenciasHospede } from './PreferenciasHospede';
 
 /** Máscara dd/mm/aaaa do nascimento — não depende do locale do navegador (§57). */
 function mascararData(v: string): string {
@@ -322,7 +322,7 @@ export function PrefsModal({
   // Assistente em 8 etapas. Cada etapa salva ao avançar (o cadastro já
   // criou a sessão, então o salvar funciona); "Pular" avança sem salvar.
   return (
-    <PrefsWizard
+    <PreferenciasHospede
       lang={lang}
       initial={PREFS_COMPLETAS_VAZIAS}
       modo="modal"

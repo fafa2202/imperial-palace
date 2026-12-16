@@ -14,7 +14,7 @@ import {
   type CanalChat, type ConversaChatResumo, type MensagemChat, type Notificacao,
   type Sessao, type StoryChat,
 } from './api';
-import { IMG } from './data';
+import { IMG } from './conteudoHotel';
 import { t, type Lang } from './i18n';
 
 /** Reduz a imagem para no máximo 512px (JPEG 0,82) — o mesmo padrão da

@@ -3,7 +3,7 @@ import {
   BRL, CHAVE_MASCARADA, alterarDatasConsulta, cancelarConsulta, chavePodeExibir, consultarReserva, hojeMais, lerSessao, previsaoCancelamentoConsulta,
   type PrevisaoCancelamento, type Reserva,
 } from './api';
-import { Modal, Campo } from './components';
+import { Modal, Campo } from './componentesCompartilhados';
 import type { Lang } from './i18n';
 import { t } from './i18n';
 

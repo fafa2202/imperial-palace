@@ -21,7 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * RBAC do painel da equipe e do financeiro (segundo teste de QA):
+ * RBAC do painel da equipe e do financeiro (segunda revisão de qualidade):
  * - /equipe/painel e /equipe/alertas exigem token de equipe (401 sem ele,
  *   403 para hóspede) e o perfil vem DO CARGO de quem chamou — o parâmetro
  *   "perfil" da URL é ignorado, então um usuário do Spa não consegue pedir

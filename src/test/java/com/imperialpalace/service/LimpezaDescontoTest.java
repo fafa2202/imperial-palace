@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Histórias do segundo teste de QA (pagamento, check-in e limpeza, RBAC de
+ * Histórias da segunda revisão de qualidade (pagamento, check-in e limpeza, RBAC de
  * preço), testadas de verdade (banco H2 em memória, relógio fixo em
  * 12/11/2026):
  * 1) cartão recusado (0002) → CHECKIN_BLOQUEADO com mensagem para tentar

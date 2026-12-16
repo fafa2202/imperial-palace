@@ -6,7 +6,7 @@ import {
   chavePodeExibir, guardarSessao, liberarChave, listarFrigobar, loginDemo, mapaQuartos, minhasReservas, painelAdmin, papeisEquipe, parseNumeroBR, pedirNoQuarto, precoNoites, proximaLivre, quartosLivres, saidasHoje, trocarPlano,
   type PapelEquipe, type QuartoMapa, type Reserva, type Sessao,
 } from './api';
-import { EXPERIENCIAS, FRIGOBAR_FALLBACK, GALERIA, PLANOS } from './data';
+import { EXPERIENCIAS, FRIGOBAR_FALLBACK, GALERIA, PLANOS } from './conteudoHotel';
 import { t, type Lang } from './i18n';
 import { detectarIdioma, detectarIdiomaTexto, detectarIntencao, detectarItemMenu, detectarNavegacao, detectarPlano, ehPedidoReserva, extrairQuarto, norm, type DestinoNavegacao } from './assistenteIntencao';
 

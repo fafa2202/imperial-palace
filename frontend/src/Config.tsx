@@ -4,7 +4,7 @@ import {
   salvarConfig, telefoneValido, trocarEmail, trocarSenha,
   type ConfigConta, type Conta, type Sessao,
 } from './api';
-import { Campo, Modal, usuarioBonito } from './components';
+import { Campo, Modal, usuarioBonito } from './componentesCompartilhados';
 import { CartoesTab } from './Stay';
 import { LANGS, type Lang, t } from './i18n';
 

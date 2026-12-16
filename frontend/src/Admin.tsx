@@ -10,7 +10,7 @@ import {
 } from './api';
 import type { Lang } from './i18n';
 import { t } from './i18n';
-import { PrefsResumo, usuarioBonito } from './components';
+import { PrefsResumo, usuarioBonito } from './componentesCompartilhados';
 import { ChatEquipe } from './ChatAoVivo';
 
 type AbaAdmin = 'visao' | 'reservas' | 'alertas' | 'equipe' | 'financeiro' | 'relatorios' | 'gerencial' | 'chat';

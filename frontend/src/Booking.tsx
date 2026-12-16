@@ -6,7 +6,7 @@ import {
   pagarCartao, precoNoites, quitarSaldo, simularPixPago, validarCupom,
   type CartaoSalvo, type Extrato, type PrecoNoite, type QuartoMapa, type Reserva, type Sessao, type ValidacaoCupom,
 } from './api';
-import { Modal, Campo, Timer } from './components';
+import { Modal, Campo, Timer } from './componentesCompartilhados';
 import type { Lang } from './i18n';
 import { t } from './i18n';
 

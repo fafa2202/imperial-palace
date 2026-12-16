@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Terceiro lote de QA (regras financeiras de cancelamento/no-show,
+ * Terceira revisão de qualidade (regras financeiras de cancelamento/no-show,
  * manutenção e overbooking, KPIs e auditoria), com o relógio fixo em
  * 12/11/2026 (07h em São Paulo):
  * 1) cancelamento 5 dias antes → multa R$ 0,00, quarto livre;

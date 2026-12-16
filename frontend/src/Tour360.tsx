@@ -3,7 +3,7 @@
 // girar (background repeat-x) + zoom por roda/pinça + giro automático,
 // com a foto img-3 como fallback — o mesmo plano de fallback do original.
 import { useEffect, useRef, useState } from 'react';
-import { PANOS } from './data';
+import { PANOS } from './conteudoHotel';
 import { t, type Lang } from './i18n';
 
 export function Tour360({

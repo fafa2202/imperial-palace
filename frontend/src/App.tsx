@@ -18,7 +18,7 @@ const ConsultarReservaModal = lazy(() => import('./Consulta').then((m) => ({ def
 const StayModal = lazy(() => import('./Stay').then((m) => ({ default: m.StayModal })));
 const AdminPanel = lazy(() => import('./Admin').then((m) => ({ default: m.AdminPanel })));
 const Tour360 = lazy(() => import('./Tour360').then((m) => ({ default: m.Tour360 })));
-import { DEPOIMENTOS, EXPERIENCIAS, FOTO_TIPO, GALERIA, GALERIA_VIDEOS, IMG, PLANOS, VIDEO, type GaleriaCat } from './data';
+import { DEPOIMENTOS, EXPERIENCIAS, FOTO_TIPO, GALERIA, GALERIA_VIDEOS, IMG, PLANOS, VIDEO, type GaleriaCat } from './conteudoHotel';
 import { LANGS, t, type Lang } from './i18n';
 
 const ORDEM_TIPOS = ['Quarto Deluxe', 'Suíte Vista Piscina', 'Suíte Imperial', 'Suíte Família'];

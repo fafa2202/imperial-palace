@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Terceiro lote de QA — endpoints gerenciais e de cancelamento/manutencão:
+ * Terceira revisão de qualidade — endpoints gerenciais e de cancelamento/manutencão:
  * - /admin/kpis e /admin/auditoria: 401 sem token, 403 para Recepção e
  *   Governança, 200 para Gerente Geral e Proprietário;
  * - /admin/politica-cancelamento: leitura para quem vê o financeiro,
