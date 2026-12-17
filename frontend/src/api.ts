@@ -323,8 +323,10 @@ export function aplicarAcessibilidade(config: Partial<ConfigConta> | null | unde
 const SESSAO_KEY = 'imperial-sessao';
 /** Disparado quando a API responde 401 fora do login: o App faz logout limpo. */
 export const SESSAO_EXPIRADA_EVENTO = 'imperial-sessao-expirada';
-/** 30 dias, igual à validade da sessão no servidor (§69). */
-const SESSAO_DURACAO_MS = 30 * 24 * 60 * 60 * 1000;
+/** Login salvo (§70): 365 dias no localStorage, igual ao servidor,
+ *  renovando a cada abertura — fechou e voltou, entra direto na conta;
+ *  só sai no logout manual. */
+const SESSAO_DURACAO_MS = 365 * 24 * 60 * 60 * 1000;
 
 function sessaoValida(v: unknown): v is Sessao {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
@@ -346,7 +348,11 @@ export function lerSessao(): Sessao | null {
       localStorage.removeItem(SESSAO_KEY);
       return null;
     }
-    return dados;
+    // Login salvo: cada abertura do site renova o prazo local, igual à
+    // renovação deslizante do servidor — quem usa o site não é deslogado.
+    const renovada: Sessao = { ...dados, expiraEm: Date.now() + SESSAO_DURACAO_MS };
+    try { localStorage.setItem(SESSAO_KEY, JSON.stringify(renovada)); } catch { /* cota: segue logado nesta visita */ }
+    return renovada;
   } catch {
     try { localStorage.removeItem(SESSAO_KEY); } catch { /* sem storage */ }
     return null;
@@ -356,7 +362,7 @@ export function lerSessao(): Sessao | null {
 export function guardarSessao(s: Sessao | null) {
   try {
     if (!s) { localStorage.removeItem(SESSAO_KEY); return; }
-    const comExpiracao: Sessao = { ...s, expiraEm: s.expiraEm && s.expiraEm > Date.now() ? s.expiraEm : Date.now() + SESSAO_DURACAO_MS };
+    const comExpiracao: Sessao = { ...s, expiraEm: Date.now() + SESSAO_DURACAO_MS };
     try {
       localStorage.setItem(SESSAO_KEY, JSON.stringify(comExpiracao));
     } catch {

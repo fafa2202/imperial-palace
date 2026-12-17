@@ -70,8 +70,10 @@ public class AuthService {
     public static final String EMAIL_HOSPEDE_DEMO_PERSISTENTE =
             "hospede.demo@demo.imperialpalace.com";
 
-    /** Sessão vale 30 dias e renova com o uso (§69) — nada de cair em 30 min. */
-    public static final Duration SESSAO_VALIDADE = Duration.ofDays(30);
+    /** Login salvo (§70): sessão vale 365 dias e renova com o uso —
+     *  fechou o site e voltou, entra direto na conta; só sai no logout
+     *  manual ou ao excluir a conta. */
+    public static final Duration SESSAO_VALIDADE = Duration.ofDays(365);
 
     /** Os 13 cargos de liderança — têm painel administrativo completo (6 abas). */
     public static final Set<String> LIDERANCAS = Set.of(
@@ -588,8 +590,8 @@ public class AuthService {
                 return Optional.empty();
             }
             Usuario usuario = usuarioDe(conta.get());
-            // Renovação deslizante: faltando menos de 15 dias, estende p/ 30.
-            if (sessao.getExpiraEm().isBefore(agora.plus(Duration.ofDays(15)))) {
+            // Renovação deslizante: faltando menos de 180 dias, estende p/ 365.
+            if (sessao.getExpiraEm().isBefore(agora.plus(Duration.ofDays(180)))) {
                 sessao.setExpiraEm(agora.plus(SESSAO_VALIDADE));
                 sessao.setUltimoUsoEm(agora);
                 sessoesPersistidas.save(sessao);

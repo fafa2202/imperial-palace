@@ -12,7 +12,7 @@ import java.time.Instant;
  * navegador é um UUID; aqui fica só o SHA-256 dele. Antes a sessão vivia
  * só em memória — quando a hospedagem reiniciava/dormia (Render free),
  * todo mundo era deslogado e não conseguia voltar. Agora a sessão
- * sobrevive ao reinício do app e vale 30 dias, renovando com o uso.
+ * sobrevive ao reinício do app e vale 365 dias, renovando com o uso (login salvo, §70).
  */
 @Entity
 @Table(name = "sessoes_conta", indexes = @Index(name = "idx_sessao_conta_email", columnList = "contaEmail"))
