@@ -52,10 +52,10 @@ public class Conta {
     @ElementCollection(fetch = FetchType.EAGER)
     private List<String> permissoes = new ArrayList<>();
 
-    /** Plano do hóspede: ESSENCIAL, PLUS, PREMIUM ou null (sem plano). Conta nova começa sem plano. */
+    /** Plano ATIVO do hóspede: ESSENCIAL (10%), PLUS (20%), PREMIUM (30%) ou null (sem plano, sem desconto). Conta nova começa sem plano; ativar em Planos grava aqui e o desconto vale nas reservas seguintes (§66). */
     private String plano;
 
-    /** Plano pago aguardando pagamento da mensalidade (não dá desconto ainda). */
+    /** Legado do §58 (plano pago pendente): desde o §66 assinar ativa na hora, então isto fica sempre limpo; mantido só p/ compatibilidade do banco. */
     private String planoPendente;
 
     private Instant planoPendenteDesde;

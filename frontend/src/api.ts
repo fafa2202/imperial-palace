@@ -521,7 +521,7 @@ export const exportarDados = () => api<Record<string, unknown>>('/api/conta/expo
 export const excluirConta = (senha: string) =>
   api<{ status: string; mensagem: string }>('/api/conta', { method: 'DELETE', body: JSON.stringify({ confirmar: true, senha }) });
 export const trocarPlano = (plano: string) =>
-  api<{ plano: string; desconto: string; mensalidade: number; mensagem: string }>('/api/conta/plano', {
+  api<{ plano: string; planoPendente: string; desconto: string; mensalidade: number; mensagem: string }>('/api/conta/plano', {
     method: 'POST',
     body: JSON.stringify({ plano }),
   });

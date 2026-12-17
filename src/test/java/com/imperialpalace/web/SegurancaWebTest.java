@@ -202,14 +202,16 @@ class SegurancaWebTest {
     }
 
     @Test
-    void planoPremiumPendenteSemDescontoNaApi() throws Exception {
+    void planoPremiumAtivaNaHoraNaApi() throws Exception {
+        // §66: assinar ativa na hora — plano ativo, sem pendente, 30%.
         mock.perform(post("/api/conta/plano")
                         .header("X-Auth-Token", token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"plano\":\"PREMIUM\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.planoPendente").value("PREMIUM"))
-                .andExpect(jsonPath("$.desconto").value("0"));
+                .andExpect(jsonPath("$.plano").value("PREMIUM"))
+                .andExpect(jsonPath("$.planoPendente").value(""))
+                .andExpect(jsonPath("$.desconto").value("0.30"));
     }
 
     @Test

@@ -239,7 +239,7 @@ public class HotelController {
             resp.put("demonstracao", true);
             resp.put("aviso", "Conta criada e salva no banco — vale em qualquer aparelho.");
             hotel.notificar(u.usuario(), "Bem-vindo ao Imperial Palace",
-                    "Sua conta foi criada. Você ganhou 10% de desconto na primeira reserva com o plano Essencial.",
+                    "Sua conta foi criada. Ative o plano Essencial (grátis) em Planos para ter 10% de desconto nas diárias.",
                     "estadia");
             return ResponseEntity.status(HttpStatus.CREATED).body(resp);
         } catch (IllegalStateException e) {
@@ -419,28 +419,20 @@ public class HotelController {
         Usuario u = exigirLogin(token);
         if (req == null) throw new IllegalArgumentException("Informe o plano.");
         Conta c = hotel.trocarPlano(u.usuario(), req.plano());
-        Plano plano = Plano.de(req.plano());
+        // §66: assinar/trocar ativa na hora (Essencial 10%, Plus 20%,
+        // Premium 30%); a resposta traz o plano ATIVO da conta, que é o
+        // que a prévia de preço e a próxima reserva usam.
+        Plano plano = Plano.de(c.getPlano());
         Map<String, Object> resp = new LinkedHashMap<>();
-        if (plano == null || plano == Plano.ESSENCIAL) {
-            resp.put("plano", "");
-            resp.put("planoPendente", "");
-            resp.put("desconto", "0");
-            resp.put("mensalidade", 0);
-            resp.put("mensagem", "Plano Essencial (grátis) — sem desconto de plano pago.");
-            return ResponseEntity.ok(resp);
-        }
-        boolean ativo = plano.name().equals(c.getPlano());
         resp.put("plano", c.getPlano() == null ? "" : c.getPlano());
         resp.put("planoPendente", c.getPlanoPendente() == null ? "" : c.getPlanoPendente());
-        resp.put("desconto", ativo ? plano.getDesconto().toString() : "0");
-        resp.put("mensalidade", plano.getMensalidade());
-        resp.put("mensagem", ativo
-                ? "Plano " + plano.getNome() + " já está ativo."
-                : "Plano " + plano.getNome() + " aguardando pagamento da assinatura (R$ "
-                        + plano.getMensalidade().intValue()
-                        + "/mês). O desconto de "
+        resp.put("desconto", plano == null ? "0" : plano.getDesconto().toString());
+        resp.put("mensalidade", plano == null ? 0 : plano.getMensalidade());
+        resp.put("mensagem", plano == null
+                ? "Sem plano ativo."
+                : "Plano " + plano.getNome() + " ativo — "
                         + plano.getDesconto().multiply(new BigDecimal("100")).intValue()
-                        + "% só vale depois da confirmação do pagamento.");
+                        + "% de desconto nas diárias das suas próximas reservas.");
         return ResponseEntity.ok(resp);
     }
 
@@ -633,7 +625,7 @@ public class HotelController {
                                             @RequestParam LocalDate checkout,
                                             @RequestParam(required = false) String plano,
                                             @RequestHeader(value = "X-Auth-Token", required = false) String token) {
-        // Desconto de plano só do plano REAL da conta logada; o parâmetro
+        // Desconto de plano só do plano ATUAL da conta logada; o parâmetro
         // "plano" do cliente é ignorado.
         String planoReal = auth.validarToken(token)
                 .flatMap(u -> auth.contaDe(u.usuario()))

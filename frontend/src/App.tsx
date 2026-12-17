@@ -374,7 +374,7 @@ export default function App() {
   }, [detalhe?.numero, checkin, checkout]);
   const precoMapaValido = precoMapa && detalhe && precoMapa.quarto === detalhe.numero && precoMapa.ci === checkin && precoMapa.co === checkout;
   const totalDiarias = precoMapaValido ? precoMapa.total : detalhe ? detalhe.diaria * noites : 0;
-  const taxaPlanoMapa = sessao?.plano === 'PLUS' ? 0.2 : sessao?.plano === 'PREMIUM' ? 0.3 : sessao?.plano ? 0.1 : 0;
+  const taxaPlanoMapa = sessao?.plano === 'PLUS' ? 0.2 : sessao?.plano === 'PREMIUM' ? 0.3 : sessao?.plano === 'ESSENCIAL' ? 0.1 : 0;
   const descontoPlanoMapa = Math.round(totalDiarias * taxaPlanoMapa * 100) / 100;
   const taxa = Math.round((totalDiarias - descontoPlanoMapa) * 0.1 * 100) / 100;
   const total = totalDiarias - descontoPlanoMapa + taxa;
@@ -1200,7 +1200,7 @@ export default function App() {
                   setAtivandoPlano(true);
                   try {
                     const r = await trocarPlano(p.id);
-                    const novo = { ...sessao, plano: r.plano || p.id };
+                    const novo = { ...sessao, plano: r.plano || null };
                     guardarSessao(novo);
                     setSessao(novo);
                     setPlanoConfirm(null);

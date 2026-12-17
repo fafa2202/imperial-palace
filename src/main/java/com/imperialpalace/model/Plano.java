@@ -30,8 +30,9 @@ public enum Plano {
 
     /**
      * Converte o nome do plano. Sem plano (null, vazio ou desconhecido) o
-     * hóspede paga o valor cheio: conta nova começa SEM plano, o plano só
-     * vale quando o hóspede escolhe na aba Planos.
+     * hóspede paga o valor cheio: conta nova começa SEM plano e o desconto
+     * (Essencial 10%, Plus 20%, Premium 30%) só vale depois de ativar o
+     * plano na aba Planos — aí ele fica gravado na conta (§66).
      */
     public static Plano de(String nome) {
         if (nome == null || nome.isBlank()) return null;

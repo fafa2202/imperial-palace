@@ -1742,7 +1742,7 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
         if (ehConfirmacaoExplicita(pergunta) && a.plano && sessao) {
           try {
             const r = await trocarPlano(a.plano);
-            onLogin({ ...sessao, plano: r.plano || a.plano });
+            onLogin({ ...sessao, plano: r.plano || null });
             const p = PLANOS.find((x) => x.id === a.plano) as { nome: string; desconto: string };
             setAcao(null);
             return {

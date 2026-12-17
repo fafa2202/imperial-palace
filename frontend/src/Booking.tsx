@@ -80,7 +80,7 @@ export function BookingModal({
   const totalDiarias = noitesPreco && noitesPreco.length === noites
     ? noitesPreco.reduce((s, n) => s + n.valor, 0)
     : quarto ? quarto.diaria * noites : 0;
-  const taxaPlano = sessao?.plano === 'PLUS' ? 0.2 : sessao?.plano === 'PREMIUM' ? 0.3 : sessao?.plano ? 0.1 : 0;
+  const taxaPlano = sessao?.plano === 'PLUS' ? 0.2 : sessao?.plano === 'PREMIUM' ? 0.3 : sessao?.plano === 'ESSENCIAL' ? 0.1 : 0;
   const descontoPlanoPrev = Math.round(totalDiarias * taxaPlano * 100) / 100;
   const descontoPontosPrev = Math.min(Math.floor(Math.min(pontosUsar, pontosDisp) / 1000) * 50, Math.max(0, totalDiarias - descontoPlanoPrev));
   const descontoCupomPrev = cupomValidado?.desconto ?? 0;

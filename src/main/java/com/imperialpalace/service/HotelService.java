@@ -906,7 +906,7 @@ public class HotelService {
                 throw new IllegalArgumentException("Os pontos usados não podem ser negativos.");
             }
             Conta conta = contaEmail == null ? null : contasRepo.findById(contaEmail.trim().toLowerCase()).orElse(null);
-            // O desconto é SÓ do plano REAL da conta (assinado/pago). O plano
+            // O desconto é SÓ do plano ATUAL da conta (ativado em Planos). O plano
             // que o cliente manda no corpo é ignorado: pedir "PREMIUM" sem
             // assinar não dá desconto nenhum.
             Plano plano = conta == null ? null : Plano.de(conta.getPlano());
@@ -4645,10 +4645,14 @@ public class HotelService {
     // ---- planos e clube (conta do hóspede) ---------------------------------
 
     /**
-     * Troca de plano: Essencial/cancelar é imediato. Plus/Premium NÃO é
-     * grátis: fica PENDENTE (sem desconto) até o pagamento da assinatura
-     * ser confirmado — a cobrança recorrente via Asaas depende de chave/
-     * decisão do Fabiano. Desconto só do plano real já ativo na conta.
+     * Troca de plano (§66, ordem do Fabiano em 17/12/2026): assinar ou
+     * trocar ATIVA o plano na hora — Essencial (grátis) 10%, Plus 20% e
+     * Premium 30% de desconto nas diárias das reservas seguintes. O
+     * pagamento da mensalidade segue demonstrativo/simulado, como o resto
+     * do site (sem cobrança real via Asaas por enquanto). Sem plano
+     * (conta nova, ainda não ativou nenhum) não há desconto; pedir um
+     * plano no corpo da reserva não dá desconto — vale só o plano atual
+     * da conta. Cancelar/downgrade (plano vazio) volta ao Essencial.
      */
     public Conta trocarPlano(String contaEmail, String planoNome) {
         travar();
@@ -4663,28 +4667,32 @@ public class HotelService {
                 throw new com.imperialpalace.web.AcessoNegadoException(
                         "A conta de demonstração não assina plano. Crie sua conta para assinar.");
             }
-            Plano plano = Plano.de(planoNome);
-            String atual = conta.getPlano();
-            if (plano == null || plano == Plano.ESSENCIAL) {
-                conta.setPlano(null);
-                conta.setPlanoPendente(null);
-                conta.setPlanoPendenteDesde(null);
-                Conta salva = contasRepo.save(conta);
-                registrarAuditoria(contaEmail, "Hóspede", "PLANO_CANCELADO",
-                        "conta:" + contaEmail, atual == null ? "Essencial" : atual, "Essencial",
-                        "Plano cancelado/downgrade para Essencial.");
-                return salva;
+            Plano plano;
+            if (planoNome == null || planoNome.isBlank()) {
+                plano = Plano.ESSENCIAL; // cancelar/downgrade: volta ao grátis
+            } else {
+                plano = Plano.de(planoNome);
+                if (plano == null) {
+                    throw new IllegalArgumentException(
+                            "Plano inválido: escolha Essencial, Plus ou Premium.");
+                }
             }
-            if (plano.name().equals(atual)) {
+            String atual = conta.getPlano();
+            if (plano.name().equals(atual) && conta.getPlanoPendente() == null) {
                 return conta; // já é o plano ativo: nada a fazer
             }
-            conta.setPlanoPendente(plano.name());
-            conta.setPlanoPendenteDesde(agora());
+            conta.setPlano(plano.name());
+            conta.setPlanoPendente(null);
+            conta.setPlanoPendenteDesde(null);
             Conta salva = contasRepo.save(conta);
-            registrarAuditoria(contaEmail, "Hóspede", "PLANO_PENDENTE",
-                    "conta:" + contaEmail, atual == null ? "Essencial" : atual, plano.name(),
-                    "Upgrade para " + plano.name() + " aguardando pagamento da assinatura ("
-                            + brl(plano.getMensalidade()) + "/mês); desconto só após confirmar.");
+            registrarAuditoria(contaEmail, "Hóspede", "PLANO_ATIVADO",
+                    "conta:" + contaEmail, atual == null ? "Sem plano" : atual, plano.name(),
+                    "Plano " + plano.getNome() + " ativo ("
+                            + (plano.getMensalidade().signum() == 0
+                                    ? "grátis" : brl(plano.getMensalidade()) + "/mês")
+                            + "); desconto de "
+                            + plano.getDesconto().multiply(new BigDecimal("100")).intValue()
+                            + "% nas diárias das próximas reservas.");
             return salva;
     
         } finally {

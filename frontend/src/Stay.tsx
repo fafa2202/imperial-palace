@@ -948,7 +948,7 @@ function PlanoTab({ lang, sessao, notify, onSessaoAtualizada }: { lang: Lang; se
     setOcupado(true);
     try {
       const r = await trocarPlano(p.id);
-      const novoPlano = r.plano || p.id;
+      const novoPlano = r.plano || null;
       setAtual(novoPlano);
       // Persiste na sessão: o desconto do plano vale já na próxima reserva.
       onSessaoAtualizada?.({ ...sessao, plano: novoPlano });

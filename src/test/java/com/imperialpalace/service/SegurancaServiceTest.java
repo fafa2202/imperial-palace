@@ -58,20 +58,24 @@ class SegurancaServiceTest {
     }
 
     @Test
-    void planoPremiumSemAssinarNaoDaDescontoETrocaFicaPendente() {
+    void planoPremiumSemAssinarNaoDaDescontoEAssinarAtivaNaHora() {
         // Pedir PREMIUM no corpo sem assinar: desconto zero.
         Reserva r = hotel.criarReserva(402, "Hóspede Seg", DIA.plusDays(5), DIA.plusDays(7),
                 email, "PREMIUM", 0, 2, false, false, false);
         assertEquals(0, r.getDescontoPlano().compareTo(BigDecimal.ZERO));
-        // Trocar para Premium fica PENDENTE, sem desconto até pagar.
+        // §66: assinar o Premium ativa na hora (sem pendente) e a reserva
+        // seguinte já usa os 30% — valores fechados em PlanosDescontoTest.
         Conta c = hotel.trocarPlano(email, "PREMIUM");
-        assertNull(c.getPlano());
-        assertEquals("PREMIUM", c.getPlanoPendente());
+        assertEquals("PREMIUM", c.getPlano());
+        assertNull(c.getPlanoPendente());
         Reserva r2 = hotel.criarReserva(403, "Hóspede Seg", DIA.plusDays(5), DIA.plusDays(7),
                 email, null, 0, 2, false, false, false);
-        assertEquals(0, r2.getDescontoPlano().compareTo(BigDecimal.ZERO));
-        // Cancelar/downgrade é imediato e limpa o pendente.
+        assertEquals(0, r2.totalDiarias().multiply(new BigDecimal("0.30"))
+                .setScale(2, java.math.RoundingMode.HALF_UP)
+                .compareTo(r2.getDescontoPlano()));
+        // Cancelar/downgrade volta ao Essencial (10%), sem pendente.
         Conta c2 = hotel.trocarPlano(email, null);
+        assertEquals("ESSENCIAL", c2.getPlano());
         assertNull(c2.getPlanoPendente());
         // Equipe não assina plano de hóspede.
         assertThrows(AcessoNegadoException.class,
