@@ -323,7 +323,8 @@ export function aplicarAcessibilidade(config: Partial<ConfigConta> | null | unde
 const SESSAO_KEY = 'imperial-sessao';
 /** Disparado quando a API responde 401 fora do login: o App faz logout limpo. */
 export const SESSAO_EXPIRADA_EVENTO = 'imperial-sessao-expirada';
-const SESSAO_DURACAO_MS = 12 * 60 * 60 * 1000;
+/** 30 dias, igual à validade da sessão no servidor (§69). */
+const SESSAO_DURACAO_MS = 30 * 24 * 60 * 60 * 1000;
 
 function sessaoValida(v: unknown): v is Sessao {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;

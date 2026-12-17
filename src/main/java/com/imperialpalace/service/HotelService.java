@@ -2672,6 +2672,7 @@ public class HotelService {
         reserva.setPixCopiaCola(null);
         reserva.setPixQrCodeImagem(null);
         reserva.setPixExpiraEm(null);
+        reserva.setTravaExpiraEm(null); // paga: sem relógio de expiração (§69)
         reserva.setPagamentoSaldoExternoId(null);
         reservasRepo.save(reserva);
         registrarAuditoria(reserva.getContaEmail(), "Hóspede", "PAGAMENTO_SALDO",
@@ -2744,6 +2745,7 @@ public class HotelService {
         reserva.setPixCopiaCola(null);
         reserva.setPixQrCodeImagem(null);
         reserva.setPixExpiraEm(null);
+        reserva.setTravaExpiraEm(null); // paga: sem relógio de expiração (§69)
         // Chave digital: 12 hex (era 6) e expira no check-out às 14h.
         reserva.setChaveDigital("IP-" + reserva.getQuartoNumero() + "-"
                 + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase());

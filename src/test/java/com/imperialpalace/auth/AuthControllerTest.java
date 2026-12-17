@@ -54,7 +54,7 @@ class AuthControllerTest {
     void loginRapidoEntraSomenteNaContaDemoDeHospede() throws Exception {
         MvcResult resultado = mock.perform(post("/api/auth/login-hospede-demo"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.usuario", containsString("@demo.imperialpalace.local")))
+                .andExpect(jsonPath("$.usuario").value("hospede.demo@demo.imperialpalace.com"))
                 .andExpect(jsonPath("$.cargo").value("Cliente"))
                 .andExpect(jsonPath("$.ehLideranca").value(false))
                 .andExpect(jsonPath("$.token").exists())
@@ -67,7 +67,8 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.tipo").value("cliente"))
                 .andExpect(jsonPath("$.indicadores").doesNotExist());
 
-        // Cada clique abre uma conta demo ISOLADA (não compartilhada).
+        // §69: cada clique volta para a MESMA conta demo persistente
+        // (sair e voltar não perde a reserva feita na demo).
         String usuario1 = com.jayway.jsonpath.JsonPath.read(
                 resultado.getResponse().getContentAsString(), "$.usuario");
         MvcResult segundo = mock.perform(post("/api/auth/login-hospede-demo"))
@@ -76,7 +77,7 @@ class AuthControllerTest {
                 .andReturn();
         String usuario2 = com.jayway.jsonpath.JsonPath.read(
                 segundo.getResponse().getContentAsString(), "$.usuario");
-        org.junit.jupiter.api.Assertions.assertNotEquals(usuario1, usuario2);
+        org.junit.jupiter.api.Assertions.assertEquals(usuario1, usuario2);
     }
 
     @Test

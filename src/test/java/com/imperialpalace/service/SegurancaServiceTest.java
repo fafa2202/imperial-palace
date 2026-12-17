@@ -228,6 +228,7 @@ class SegurancaServiceTest {
                 email, null, 0, 2, false, false, false, "BEMVINDO10");
         assertTrue(r.getDescontoCupom().signum() > 0);
         Cupom cupom = cuponsRepo.findByCodigoIgnoreCase("BEMVINDO10").orElseThrow();
+        java.time.LocalDate validadeOriginal = cupom.getValidadeFim();
         cupom.setValidadeFim(DIA.minusDays(1));
         cuponsRepo.save(cupom);
         // PIX gerado (30 min); o cupom vence nesse meio-tempo.
@@ -240,6 +241,9 @@ class SegurancaServiceTest {
         assertTrue(erro.getMessage().contains("Novo total"), erro.getMessage());
         assertEquals(0, reservasRepo.findById(r.getId()).orElseThrow()
                 .getDescontoCupom().compareTo(BigDecimal.ZERO));
+        // Restaura a validade: o banco de teste é compartilhado entre classes.
+        cupom.setValidadeFim(validadeOriginal);
+        cuponsRepo.save(cupom);
     }
 
     @Test

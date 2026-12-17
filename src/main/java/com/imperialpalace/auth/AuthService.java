@@ -12,6 +12,7 @@ import com.imperialpalace.repository.MensagemChatRepository;
 import com.imperialpalace.repository.NotificacaoLeituraRepository;
 import com.imperialpalace.repository.NotificacaoRepository;
 import com.imperialpalace.repository.ReservaRepository;
+import com.imperialpalace.repository.SessaoContaRepository;
 import com.imperialpalace.repository.StoryChatRepository;
 import com.imperialpalace.service.CpfValidator;
 import com.imperialpalace.service.HotelService;
@@ -48,7 +49,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   funcionário (ver README).
  * - Cliente cria a própria conta (nome/e-mail/senha mín. 6, com
  *   preferências) e a conta fica salva no banco.
- * - Sessão simples por token em memória (UUID).
+ * - Sessão por token (UUID) PERSISTIDA no banco (§69): sobrevive a
+ *   reinício/dormida da hospedagem; no banco fica só o SHA-256 do token.
  * - Cada cargo vê SÓ o seu painel: o filtro de valores financeiros é feito
  *   aqui, no backend — a camareira e o mensageiro nunca recebem valores,
  *   e o cliente nunca recebe o painel da equipe.
@@ -60,12 +62,16 @@ public class AuthService {
     public static final String DOMINIO = "@imperialpalace.com";
     public static final String EMAIL_HOSPEDE_DEMO = "hospede@teste.com";
 
-    /** Contas demo efêmeras: uma por sessão de apresentação (isoladas). */
+    /** Contas demo efêmeras antigas (legado; não são mais criadas). */
     public static final String PREFIXO_DEMO_EFEMERA = "demo-";
     public static final String DOMINIO_DEMO_EFEMERA = "@demo.imperialpalace.local";
 
-    /** Sessão vale 24h; depois disso é preciso entrar de novo. */
-    public static final Duration SESSAO_VALIDADE = Duration.ofHours(24);
+    /** Conta demo PERSISTENTE do botão "Entrar como hóspede" (§69). */
+    public static final String EMAIL_HOSPEDE_DEMO_PERSISTENTE =
+            "hospede.demo@demo.imperialpalace.com";
+
+    /** Sessão vale 30 dias e renova com o uso (§69) — nada de cair em 30 min. */
+    public static final Duration SESSAO_VALIDADE = Duration.ofDays(30);
 
     /** Os 13 cargos de liderança — têm painel administrativo completo (6 abas). */
     public static final Set<String> LIDERANCAS = Set.of(
@@ -282,6 +288,25 @@ public class AuthService {
     private record SessaoInfo(Usuario usuario, Instant expiraEm) {}
 
     private final Map<String, SessaoInfo> sessoes = new ConcurrentHashMap<>();
+
+    /** Sessões persistidas (§69); injetado pelo Spring. Null = só memória (teste manual). */
+    private SessaoContaRepository sessoesPersistidas;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSessoesPersistidas(SessaoContaRepository sessoesPersistidas) {
+        this.sessoesPersistidas = sessoesPersistidas;
+    }
+
+    /** SHA-256 hex do token — é isso que fica no banco, nunca o token. */
+    static String hashToken(String token) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(token.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(d);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
     /** Falhas de login recentes por conta (trava temporária anti força-bruta). */
     private final Map<String, java.util.Deque<Instant>> falhasLogin = new ConcurrentHashMap<>();
 
@@ -396,7 +421,8 @@ public class AuthService {
                 || !emailNormalizado.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
             throw new IllegalArgumentException("Informe um e-mail válido, ex.: voce@email.com.");
         }
-        if (emailNormalizado.endsWith(DOMINIO) || emailNormalizado.endsWith(DOMINIO_DEMO_EFEMERA)) {
+        if (emailNormalizado.endsWith(DOMINIO) || emailNormalizado.endsWith(DOMINIO_DEMO_EFEMERA)
+                || emailNormalizado.equals(EMAIL_HOSPEDE_DEMO_PERSISTENTE)) {
             throw new IllegalArgumentException(
                     "Este domínio é reservado à equipe do hotel. Use o seu e-mail pessoal.");
         }
@@ -422,29 +448,33 @@ public class AuthService {
     }
 
     /**
-     * Login rápido de demonstração de hóspede: cada clique cria uma conta
-     * demo EFÊMERA e isolada (demo-<id>@demo.imperialpalace.local) — dois
-     * visitantes nunca veem nem alteram os dados um do outro, e a antiga
-     * conta compartilhada hospede@teste.com não é mais aberta por aqui.
-     * Contas demo com mais de 24h são limpas (dados anonimizados).
+     * Login rápido de demonstração de hóspede: UMA conta demo persistente,
+     * reutilizada a cada clique (§69). Antes cada clique criava uma conta
+     * efêmera nova com senha aleatória: ao sair, não havia como voltar e a
+     * reserva paga ficava órfã ("login some, reserva some"). Agora sair e
+     * clicar de novo volta para a mesma conta, com as reservas dela.
+     * Trade-off: os dados da demo acumulam e são visíveis para quem clicar
+     * no botão — dado real vai na conta criada em "Criar conta".
      */
     @Transactional
     public Sessao loginHospedeDemo() {
         limparDemosAntigas();
-        String email = PREFIXO_DEMO_EFEMERA + UUID.randomUUID().toString().substring(0, 12)
-                + DOMINIO_DEMO_EFEMERA;
-        Conta demo = contas.saveAndFlush(new Conta(
-                email, "Hóspede de demonstração", senhas.encode(UUID.randomUUID().toString()),
-                "GUEST", "Cliente", "Hóspede", "—",
-                "Conta de demonstração isolada, criada para esta sessão de apresentação.",
-                List.of("ver_minha_reserva", "ver_chave", "ver_extrato")));
+        Conta demo = contas.findById(EMAIL_HOSPEDE_DEMO_PERSISTENTE).orElseGet(() ->
+                contas.saveAndFlush(new Conta(
+                        EMAIL_HOSPEDE_DEMO_PERSISTENTE, "Hóspede de demonstração",
+                        senhas.encode(UUID.randomUUID().toString()),
+                        "GUEST", "Cliente", "Hóspede", "—",
+                        "Conta de demonstração do botão Entrar como hóspede.",
+                        List.of("ver_minha_reserva", "ver_chave", "ver_extrato"))));
         Usuario usuario = usuarioDe(demo);
         return new Sessao(criarSessao(usuario), usuario);
     }
 
+    /** Conta demo (persistente ou efêmera antiga): restrições de demo valem. */
     public static boolean ehContaDemoEfemera(String email) {
-        return email != null && email.startsWith(PREFIXO_DEMO_EFEMERA)
-                && email.endsWith(DOMINIO_DEMO_EFEMERA);
+        return email != null && (email.equals(EMAIL_HOSPEDE_DEMO_PERSISTENTE)
+                || (email.startsWith(PREFIXO_DEMO_EFEMERA)
+                && email.endsWith(DOMINIO_DEMO_EFEMERA)));
     }
 
     /** Remove contas demo efêmeras com mais de 24h (best-effort). */
@@ -467,7 +497,17 @@ public class AuthService {
 
     private String criarSessao(Usuario usuario) {
         String token = UUID.randomUUID().toString();
-        sessoes.put(token, new SessaoInfo(usuario, Instant.now().plus(SESSAO_VALIDADE)));
+        Instant agora = Instant.now();
+        sessoes.put(token, new SessaoInfo(usuario, agora.plus(SESSAO_VALIDADE)));
+        if (sessoesPersistidas != null) {
+            try {
+                sessoesPersistidas.deleteExpiradas(agora);
+                sessoesPersistidas.saveAndFlush(new com.imperialpalace.model.SessaoConta(
+                        hashToken(token), usuario.usuario(), agora, agora.plus(SESSAO_VALIDADE)));
+            } catch (RuntimeException ignorado) {
+                // Sessão em memória continua valendo nesta instância.
+            }
+        }
         return token;
     }
 
@@ -475,6 +515,16 @@ public class AuthService {
     public void revogarSessoes(String email, String excetoToken) {
         sessoes.entrySet().removeIf(e -> e.getValue().usuario().usuario().equalsIgnoreCase(email)
                 && (excetoToken == null || !e.getKey().equals(excetoToken)));
+        if (sessoesPersistidas != null) {
+            try {
+                if (excetoToken == null) {
+                    sessoesPersistidas.deleteByContaEmail(email.toLowerCase());
+                } else {
+                    sessoesPersistidas.deleteByContaEmailExceto(
+                            email.toLowerCase(), hashToken(excetoToken));
+                }
+            } catch (RuntimeException ignorado) { /* memória já revogou */ }
+        }
     }
 
     /**
@@ -514,18 +564,51 @@ public class AuthService {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
-        SessaoInfo info = sessoes.get(token.trim());
-        if (info == null) return Optional.empty();
-        if (Instant.now().isAfter(info.expiraEm())) {
-            sessoes.remove(token.trim());
+        String limpo = token.trim();
+        Instant agora = Instant.now();
+        SessaoInfo info = sessoes.get(limpo);
+        if (info != null && !agora.isAfter(info.expiraEm())) {
+            return Optional.of(info.usuario());
+        }
+        if (info != null) sessoes.remove(limpo);
+        // §69: depois de reinício/dormida da hospedagem a memória zera,
+        // mas a sessão persistida continua — é aqui que o login "volta".
+        if (sessoesPersistidas == null) return Optional.empty();
+        try {
+            var persistida = sessoesPersistidas.findById(hashToken(limpo));
+            if (persistida.isEmpty()) return Optional.empty();
+            var sessao = persistida.get();
+            if (agora.isAfter(sessao.getExpiraEm())) {
+                sessoesPersistidas.delete(sessao);
+                return Optional.empty();
+            }
+            Optional<Conta> conta = contaDe(sessao.getContaEmail());
+            if (conta.isEmpty()) {
+                sessoesPersistidas.delete(sessao);
+                return Optional.empty();
+            }
+            Usuario usuario = usuarioDe(conta.get());
+            // Renovação deslizante: faltando menos de 15 dias, estende p/ 30.
+            if (sessao.getExpiraEm().isBefore(agora.plus(Duration.ofDays(15)))) {
+                sessao.setExpiraEm(agora.plus(SESSAO_VALIDADE));
+                sessao.setUltimoUsoEm(agora);
+                sessoesPersistidas.save(sessao);
+            }
+            sessoes.put(limpo, new SessaoInfo(usuario, sessao.getExpiraEm()));
+            return Optional.of(usuario);
+        } catch (RuntimeException e) {
             return Optional.empty();
         }
-        return Optional.of(info.usuario());
     }
 
     public void logout(String token) {
         if (token != null) {
             sessoes.remove(token.trim());
+            if (sessoesPersistidas != null) {
+                try {
+                    sessoesPersistidas.deleteById(hashToken(token));
+                } catch (RuntimeException ignorado) { /* já saiu da memória */ }
+            }
         }
     }
 
@@ -806,6 +889,10 @@ public class AuthService {
         Usuario novoUsuario = usuarioDe(nova);
         sessoes.replaceAll((token, info) -> info.usuario().usuario().equals(atual)
                 ? new SessaoInfo(novoUsuario, info.expiraEm()) : info);
+        if (sessoesPersistidas != null) {
+            try { sessoesPersistidas.trocarEmail(atual, novo); }
+            catch (RuntimeException ignorado) { /* memória já trocou */ }
+        }
         return novo;
     }
 
@@ -1019,6 +1106,10 @@ public class AuthService {
         });
         contas.delete(conta);
         sessoes.entrySet().removeIf(e -> e.getValue().usuario().usuario().equals(email));
+        if (sessoesPersistidas != null) {
+            try { sessoesPersistidas.deleteByContaEmail(email.toLowerCase()); }
+            catch (RuntimeException ignorado) { /* conta já apagada */ }
+        }
     }
 
     // ---- contas da equipe (demonstração, semeadas no banco) --------------

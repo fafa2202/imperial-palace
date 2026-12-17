@@ -5,7 +5,7 @@ import { t, type Lang } from './i18n';
 /** §59: e-mail técnico da conta demo efêmera nunca aparece na tela. */
 export function usuarioBonito(usuario?: string | null): string {
   if (!usuario) return '';
-  if (/^demo-[0-9a-f-]+@/i.test(usuario) || usuario.endsWith('.local')) return 'Hóspede Imperial Palace';
+  if (/^demo-[0-9a-f-]+@/i.test(usuario) || usuario.endsWith('.local') || usuario === 'hospede.demo@demo.imperialpalace.com') return 'Hóspede Imperial Palace';
   return usuario;
 }
 

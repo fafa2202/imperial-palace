@@ -21,6 +21,7 @@ WORKDIR /app
 COPY --from=backend /app/target/*.jar app.jar
 RUN mkdir -p /app/data
 ENV SERVER_PORT=8080
+ENV DB_PATH=/app/data/imperial-palace
 EXPOSE 8080
 # A hospedagem manda a porta em PORT; sem PORT, usa 8080.
 CMD ["sh", "-c", "SERVER_PORT=${PORT:-8080} java -jar app.jar"]
