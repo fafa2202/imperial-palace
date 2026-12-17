@@ -479,12 +479,6 @@ async function apiLista<T>(path: string, opts: RequestInit = {}): Promise<T[]> {
 }
 
 // ---- auth ----
-// Senha pública de demonstração (mostrada na própria tela de login e em
-// docs/ACESSOS.md): a assistente usa para entrar direto como um cargo da
-// equipe, sem nunca mostrar a senha nas mensagens do chat.
-export const SENHA_DEMO = 'imperial123';
-export const loginDemo = (usuario: string) => login(usuario, SENHA_DEMO);
-
 export const login = (usuario: string, senha: string) =>
   api<Sessao>('/api/auth/login', { method: 'POST', body: JSON.stringify({ usuario, senha }) });
 

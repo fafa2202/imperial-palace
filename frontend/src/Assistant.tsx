@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BRL, buscarReserva, cancelarReserva, chegadasHoje, checkinOnline, checkoutDigital, consultarDisponibilidade, cpfValido, criarReserva, ehHospede, getClube, getExtrato, getInfo, getOcupacao,
-  chavePodeExibir, guardarSessao, liberarChave, listarFrigobar, loginDemo, mapaQuartos, minhasReservas, painelAdmin, papeisEquipe, parseNumeroBR, pedirNoQuarto, precoNoites, proximaLivre, quartosLivres, saidasHoje, trocarPlano,
-  type PapelEquipe, type QuartoMapa, type Reserva, type Sessao,
+  chavePodeExibir, liberarChave, listarFrigobar, mapaQuartos, minhasReservas, painelAdmin, papeisEquipe, parseNumeroBR, pedirNoQuarto, precoNoites, proximaLivre, quartosLivres, saidasHoje, trocarPlano,
+  type QuartoMapa, type Reserva, type Sessao,
 } from './api';
 import { EXPERIENCIAS, FRIGOBAR_FALLBACK, GALERIA, PLANOS } from './conteudoHotel';
 import { t, type Lang } from './i18n';
@@ -280,48 +280,6 @@ function extrairQuantidade(texto: string): number | null {
   if (m) return Math.min(20, Math.max(1, +m[1]));
   for (const [palavra, valor] of Object.entries(NUMERO_PALAVRA)) {
     if (n.includes(` ${palavra} `)) return valor;
-  }
-  return null;
-}
-
-/** Papéis da equipe (cache da sessão): a assistente entra como um cargo. */
-let cachePapeis: PapelEquipe[] | null = null;
-async function listarPapeis(): Promise<PapelEquipe[]> {
-  if (!cachePapeis) {
-    try {
-      cachePapeis = (await papeisEquipe()).papeis;
-    } catch {
-      return []; // falha não fica em cache: próxima tentativa consulta de novo
-    }
-  }
-  return cachePapeis;
-}
-
-const ALIAS_PAPEL: Record<string, string> = {
-  owner: 'Proprietário', dono: 'Proprietário',
-  housekeeper: 'Camareira', maid: 'Camareira',
-  waiter: 'Garçom', bartender: 'Barman',
-  chef: 'Chef de Cozinha', cook: 'Cozinheiro',
-  receptionist: 'Recepcionista', concierge: 'Concierge',
-  security: 'Chefe de Segurança', guard: 'Vigilante',
-  guest: 'Cliente', cliente: 'Cliente', hospede: 'Cliente',
-};
-
-/** Cargo pedido na conversa ("entra como proprietário", "login de camareira"). */
-function papelDe(texto: string, papeis: PapelEquipe[]): PapelEquipe | null {
-  const n = norm(texto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-  const cargos = papeis.map((p) => ({ ...p, n: norm(p.cargo) }));
-  const exato = cargos.find((p) => n === p.n || n.includes(` ${p.n} `) || n.endsWith(` ${p.n}`));
-  if (exato) return exato;
-  const comecam = cargos.filter((p) => p.n.startsWith(n) || n.startsWith(p.n));
-  if (comecam.length > 0) return comecam.sort((a, b) => a.n.length - b.n.length)[0];
-  const contem = cargos.filter((p) => n.includes(p.n) || p.n.includes(n));
-  if (contem.length > 0) return contem.sort((a, b) => a.n.length - b.n.length)[0];
-  for (const [alias, cargo] of Object.entries(ALIAS_PAPEL)) {
-    if (n.includes(alias)) {
-      const achado = cargos.find((p) => p.cargo === cargo);
-      if (achado) return achado;
-    }
   }
   return null;
 }
@@ -745,7 +703,9 @@ async function construirResposta(
         }
       }
       case 'equipe': {
-        const { total, papeis } = await papeisEquipe();
+        // Visitante/hóspede não tem acesso à lista (403): responde o total
+        // e os setores conhecidos, sem cair no erro genérico.
+        const { total, papeis } = await papeisEquipe().catch(() => ({ total: 34, papeis: [] }));
         const porSetor = new Map<string, string[]>();
         for (const p of papeis) {
           const lista = porSetor.get(p.setor) ?? [];
@@ -1241,7 +1201,6 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
   interface FluxoAcao {
     tipo: TipoAcao;
     etapa: string;
-    papel?: PapelEquipe;
     reserva?: Reserva;
     reservas?: Reserva[];
     documento?: string;
@@ -1308,31 +1267,16 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
   async function iniciarAcao(intencao: string, pergunta: string): Promise<RespostaIA> {
     switch (intencao) {
       case 'login': {
-        const papeis = await listarPapeis();
-        const papel = papelDe(pergunta, papeis);
-        if (papel) {
-          if (papel.cargo === 'Cliente') {
-            onAbrirLogin(papel.usuario, 'login');
-            return { texto: t(lang, 'iaAcaoLoginAberto').replace('{email}', papel.usuario) };
-          }
-          const a: FluxoAcao = { tipo: 'login', etapa: 'confirmar', papel };
-          setAcao(a);
-          return {
-            texto: t(lang, 'iaAcaoLoginConfirmar').replace('{papel}', papel.cargo),
-            opcoes: [t(lang, 'iaResSim'), t(lang, 'iaResNao')],
-          };
+        // A assistente não entra como proprietário/equipe: só abre a tela
+        // de login normal (com o e-mail preenchido, se a pessoa disser).
+        const email = extrairEmail(pergunta);
+        if (email) {
+          onAbrirLogin(email, 'login');
+          return { texto: t(lang, 'iaAcaoLoginAberto').replace('{email}', email) };
         }
-        if (/\bhospede\b|\bcliente\b/.test(norm(pergunta))) {
-          const a: FluxoAcao = { tipo: 'login', etapa: 'email' };
-          setAcao(a);
-          return { texto: t(lang, 'iaAcaoLoginHospede') };
-        }
-        const a: FluxoAcao = { tipo: 'login', etapa: 'tipo' };
+        const a: FluxoAcao = { tipo: 'login', etapa: 'email' };
         setAcao(a);
-        return {
-          texto: t(lang, 'iaAcaoLoginPergTipo'),
-          opcoes: [t(lang, 'iaAcaoOptHospede'), t(lang, 'iaAcaoOptEquipe')],
-        };
+        return { texto: t(lang, 'iaAcaoLoginHospede') };
       }
       case 'criarConta': {
         onAbrirLogin(undefined, 'cadastro');
@@ -1476,80 +1420,18 @@ export function Assistente({ lang, sessao, onAbrirEstadia, onAbrirMapa, onAbrirA
 
     switch (a.tipo) {
       case 'login': {
-        if (a.etapa === 'tipo') {
-          if (/\bhospede\b|\bcliente\b/.test(norm(pergunta))) {
-            const na = { ...a, etapa: 'email' };
-            setAcao(na);
-            return { texto: t(lang, 'iaAcaoLoginHospede') };
-          }
-          if (/\bequipe\b|\bstaff\b|\bcargo\b/.test(norm(pergunta))) {
-            const na = { ...a, etapa: 'papel' };
-            setAcao(na);
-            return { texto: t(lang, 'iaAcaoLoginPergPapel') };
-          }
-          return { texto: t(lang, 'iaAcaoLoginPergTipo'), opcoes: [t(lang, 'iaAcaoOptHospede'), t(lang, 'iaAcaoOptEquipe')] };
-        }
-        if (a.etapa === 'email') {
-          const email = extrairEmail(pergunta);
-          if (email) {
-            setAcao(null);
-            onAbrirLogin(email, 'login');
-            return { texto: t(lang, 'iaAcaoLoginAberto').replace('{email}', email) };
-          }
-          if (temCriarConta(pergunta)) {
-            setAcao(null);
-            onAbrirLogin(undefined, 'cadastro');
-            return { texto: t(lang, 'iaAcaoCriarConta') };
-          }
-          return { texto: t(lang, 'iaAcaoLoginHospede') };
-        }
-        if (a.etapa === 'papel') {
-          const papeis = await listarPapeis();
-          const papel = papelDe(pergunta, papeis);
-          if (!papel) return { texto: t(lang, 'iaAcaoLoginPapelNaoEntendi') };
-          if (papel.cargo === 'Cliente') {
-            setAcao(null);
-            onAbrirLogin(papel.usuario, 'login');
-            return { texto: t(lang, 'iaAcaoLoginAberto').replace('{email}', papel.usuario) };
-          }
-          const na = { ...a, etapa: 'confirmar', papel };
-          setAcao(na);
-          return {
-            texto: t(lang, 'iaAcaoLoginConfirmar').replace('{papel}', papel.cargo),
-            opcoes: [t(lang, 'iaResSim'), t(lang, 'iaResNao')],
-          };
-        }
-        // etapa 'confirmar'
-        if (ehConfirmacaoExplicita(pergunta) && a.papel) {
-          const info = await getInfo().catch(() => null);
-          if (!info?.demonstracao) {
-            const usuario = a.papel.usuario;
-            setAcao(null);
-            onAbrirLogin(usuario, 'login');
-            return { texto: t(lang, 'iaAcaoLoginAberto').replace('{email}', usuario) };
-          }
-          try {
-            const s = await loginDemo(a.papel.usuario);
-            guardarSessao(s);
-            onLogin(s);
-            setAcao(null);
-            return {
-              texto: t(lang, 'iaAcaoLoginOk').replace('{nome}', s.nome).replace('{papel}', s.cargo),
-              ...(s.ehLideranca ? { acao: 'admin' as const } : {}),
-            };
-          } catch {
-            setAcao(null);
-            return { texto: t(lang, 'iaAcaoLoginErro').replace('{papel}', a.papel.cargo) };
-          }
-        }
-        if (ehNao(pergunta)) {
+        const email = extrairEmail(pergunta);
+        if (email) {
           setAcao(null);
-          return { texto: t(lang, 'iaResCancelado') };
+          onAbrirLogin(email, 'login');
+          return { texto: t(lang, 'iaAcaoLoginAberto').replace('{email}', email) };
         }
-        return {
-          texto: t(lang, 'iaAcaoLoginConfirmar').replace('{papel}', a.papel?.cargo ?? ''),
-          opcoes: [t(lang, 'iaResSim'), t(lang, 'iaResNao')],
-        };
+        if (temCriarConta(pergunta)) {
+          setAcao(null);
+          onAbrirLogin(undefined, 'cadastro');
+          return { texto: t(lang, 'iaAcaoCriarConta') };
+        }
+        return { texto: t(lang, 'iaAcaoLoginHospede') };
       }
       case 'checkin': {
         if (a.etapa === 'escolher') {

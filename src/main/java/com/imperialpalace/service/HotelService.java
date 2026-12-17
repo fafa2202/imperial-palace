@@ -1204,9 +1204,9 @@ public class HotelService {
     }
 
     /**
-     * Papéis da equipe (34 cargos): login, cargo e setor. A assistente usa
-     * para responder "quantos funcionários" e para entrar como um cargo
-     * (login de demonstração). Os logins são os mesmos de docs/ACESSOS.md.
+     * Papéis da equipe (34 cargos): login, cargo e setor. Usado pelo painel
+     * da equipe e pela assistente só para responder "quantos funcionários"
+     * (a assistente não entra como cargo). Logins em docs/ACESSOS.md.
      */
     public List<Map<String, Object>> papeisEquipe() {
         return contasRepo.findByTipo("STAFF").stream()
