@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.List;
 import java.util.Map;
@@ -181,6 +182,14 @@ public class ChatController {
 
     // Mesmo mapa de erros do HotelController: 401 sem login, 403 sem
     // acesso, 409 conflito, 400 erro de regra.
+    /** Parâmetro com formato inválido (ex.: data "abc"): mensagem amigável,
+     *  sem vazar o detalhe interno do Spring em inglês para o hóspede. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, String>> parametroInvalido(MethodArgumentTypeMismatchException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(Map.of("erro", "Requisição inválida — confira os dados enviados."));
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class,
             NaoAutenticadoException.class, AcessoNegadoException.class,
             ReservaNaoEncontradaException.class})
@@ -197,6 +206,9 @@ public class ChatController {
         } else {
             status = HttpStatus.BAD_REQUEST;
         }
-        return ResponseEntity.status(status).body(Map.of("erro", e.getMessage()));
+        String msg = e.getMessage();
+        return ResponseEntity.status(status)
+                .body(Map.of("erro", msg == null || msg.isBlank()
+                        ? "Requisição inválida — confira os dados enviados." : msg));
     }
 }

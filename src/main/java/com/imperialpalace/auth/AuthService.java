@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.Period;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -363,6 +364,24 @@ public class AuthService {
      * Valida nome, e-mail e senha mínima. A senha fica só como hash BCrypt
      * no banco — nunca em texto claro — e a conta sobrevive ao reinício.
      */
+
+    /**
+     * Maioridade: a tela de cadastro já exige 18 anos ou mais — o backend
+     * confere a mesma regra (a API não pode aceitar o que a tela recusa).
+     * Data ausente não bloqueia (o cadastro pode vir sem nascimento).
+     */
+    public static void validarMaioridade(LocalDate dataNascimento) {
+        if (dataNascimento == null) return;
+        LocalDate hoje = LocalDate.now(ZoneId.of("America/Sao_Paulo"));
+        if (dataNascimento.isAfter(hoje) || dataNascimento.getYear() < 1900) {
+            throw new IllegalArgumentException("Data de nascimento inválida.");
+        }
+        if (Period.between(dataNascimento, hoje).getYears() < 18) {
+            throw new IllegalArgumentException(
+                    "É preciso ter 18 anos ou mais para criar a conta e reservar.");
+        }
+    }
+
     public Sessao cadastroCliente(String nome, String email, String senha) {
         return cadastroCliente(nome, email, senha, null, null);
     }
@@ -384,10 +403,7 @@ public class AuthService {
         if (senha == null || senha.length() < 6 || senha.length() > 72) {
             throw new IllegalArgumentException("A senha precisa ter de 6 a 72 caracteres.");
         }
-        if (dataNascimento != null && (dataNascimento.isAfter(LocalDate.now(ZoneId.of("America/Sao_Paulo")))
-                || dataNascimento.getYear() < 1900)) {
-            throw new IllegalArgumentException("Data de nascimento inválida.");
-        }
+        validarMaioridade(dataNascimento);
         if (preferenciasJson != null && preferenciasJson.length() > 4000) {
             throw new IllegalArgumentException("Preferências muito longas.");
         }
@@ -598,9 +614,7 @@ public class AuthService {
         if (bio != null && bio.length() > 140) {
             throw new IllegalArgumentException("O campo \"Sobre mim\" tem no máximo 140 caracteres.");
         }
-        if (dataNascimento != null && dataNascimento.isAfter(LocalDate.now(ZoneId.of("America/Sao_Paulo")))) {
-            throw new IllegalArgumentException("A data de nascimento não pode ser no futuro.");
-        }
+        if (!conta.isEquipe()) validarMaioridade(dataNascimento);
         String tel = telefone == null ? "" : telefone.replaceAll("\\D", "");
         // Aceita o +55 do Brasil na frente: guarda só DDD + número.
         if ((tel.length() == 12 || tel.length() == 13) && tel.startsWith("55")) {
@@ -1305,6 +1319,10 @@ public class AuthService {
             indCopia.remove("Receita");
             indCopia.remove("Despesas");
             indCopia.remove("Lucro");
+            // Diária média e RevPAR também são valores do hotel: quem não
+            // vê o financeiro não recebe nem os indicadores de exemplo.
+            indCopia.remove("Diária média");
+            indCopia.remove("RevPAR");
             copia.put("indicadores", indCopia);
         }
         return copia;

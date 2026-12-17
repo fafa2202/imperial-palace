@@ -410,7 +410,7 @@ interface GestaoCtx {
   lideranca: boolean; podeVerFinanceiro: boolean; podeVerGerencial: boolean;
   podeVerEquipe: boolean; ehGG: boolean; veValores: boolean;
   secoesPermitidas: SecaoGestao[];
-  podeRecepcao: boolean; podeNoShow: boolean;
+  podeRecepcao: boolean; podeNoShow: boolean; podeMovimento: boolean;
   financeiroMensal: { mes: string; receita: number; lucro: number }[];
   receita: number; despesas: number; lucro: number;
   indicadores: Record<string, string>;
@@ -505,6 +505,13 @@ export function AdminPanel({
   const podeRecepcao = cargoEh(sessao, 'Recepcionista', 'Gerente de Recepção',
     'Gerente Geral', 'Proprietário', 'Administrador', 'Gerente de Operações');
   const podeNoShow = podeRecepcao;
+  /** Chegadas/saídas de hoje: mesma regra do backend (exigirMovimentoDoDia)
+   *  — Recepção, Concierge, Mensageiro, direção e Financeiro. Cargo fora
+   *  da lista nem chama a API: sem 403 no console ao abrir a gestão. */
+  const podeMovimento = podeVerFinanceiro || cargoEh(sessao,
+    'Proprietário', 'Administrador', 'Gerente Geral', 'Gerente de Operações',
+    'Gerente de Recepção', 'Recepcionista', 'Concierge', 'Mensageiro',
+    'Telefonista');
 
   const carregarTudo = () => {
     setCarregando(true);
@@ -527,8 +534,10 @@ export function AdminPanel({
     }).catch(() => undefined);
     listarQuartos().then(setQuartos).catch(() => undefined);
     getOcupacao().then(setOcupacaoReal).catch(() => undefined);
-    chegadasHoje().then(setChegadas).catch(() => undefined);
-    saidasHoje().then(setSaidas).catch(() => undefined);
+    if (podeMovimento) {
+      chegadasHoje().then(setChegadas).catch(() => undefined);
+      saidasHoje().then(setSaidas).catch(() => undefined);
+    }
     papeisEquipe().then((r) => setPapeis(r.papeis)).catch(() => undefined);
     listarFrigobar().then(setFrigobar).catch(() => undefined);
     setAtualizadoEm(new Date());
@@ -674,7 +683,7 @@ export function AdminPanel({
     notificacoes, naoLidas, marcarNotifsLidas,
     doc, painel, canalChat, papeis, frigobar, numeros, riscoLista, atualizadoEm,
     lideranca, podeVerFinanceiro, podeVerGerencial, podeVerEquipe, ehGG,
-    veValores, secoesPermitidas, podeRecepcao, podeNoShow,
+    veValores, secoesPermitidas, podeRecepcao, podeNoShow, podeMovimento,
     financeiroMensal, receita, despesas, lucro, indicadores,
     salvarDoc, lerPersistido, persistir,
     reservaSel, setReservaSel, buscaHospede, setBuscaHospede,
@@ -1549,10 +1558,13 @@ function SecaoHospedes({ g }: { g: GestaoCtx }) {
   const [semAcessoUsuarios, setSemAcessoUsuarios] = useState(false);
   const [selNome, setSelNome] = useState('');
   useEffect(() => {
+    // Lista de usuários é restrita à direção: cargo sem acesso nem chama
+    // a API (sem 403 no console); a tela usa só as reservas do painel.
+    if (!g.podeVerEquipe) { setSemAcessoUsuarios(true); return; }
     listarUsuarios()
       .then(setUsuarios)
       .catch(() => setSemAcessoUsuarios(true));
-  }, []);
+  }, [g.podeVerEquipe]);
   // Documento conhecido: chegadas/saídas de hoje trazem CPF/passaporte.
   const documentoPorReserva = new Map(
     [...g.chegadas, ...g.saidas].map((m) => [m.reservaId, m.documento]),
@@ -2348,7 +2360,10 @@ function SecaoManutencao({ g }: { g: GestaoCtx }) {
 // ---- RH: equipe, cargos e aniversariantes ----
 function SecaoRh({ g }: { g: GestaoCtx }) {
   const [usuarios, setUsuarios] = useState<UsuarioAdmin[] | null>(null);
-  useEffect(() => { listarUsuarios().then(setUsuarios).catch(() => setUsuarios(null)); }, []);
+  useEffect(() => {
+    if (!g.podeVerEquipe) { setUsuarios(null); return; }
+    listarUsuarios().then(setUsuarios).catch(() => setUsuarios(null));
+  }, [g.podeVerEquipe]);
   const porSetor = new Map<string, number>();
   g.papeis.forEach((p) => porSetor.set(p.setor || 'Equipe', (porSetor.get(p.setor || 'Equipe') ?? 0) + 1));
   const mesAtual = new Date().getMonth() + 1;
@@ -4079,9 +4094,16 @@ function ReservasMovimento({ lang, sessao, notify }: { lang: Lang; sessao: Sessa
   };
   useEffect(() => { carregar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    // Mesma regra do backend: cargo sem acesso ao movimento do dia nem
+    // chama a API (sem 403 no console).
+    const podeMovimento = !!sessao.podeVerFinanceiro || cargoEh(sessao,
+      'Proprietário', 'Administrador', 'Gerente Geral', 'Gerente de Operações',
+      'Gerente de Recepção', 'Recepcionista', 'Concierge', 'Mensageiro',
+      'Telefonista');
+    if (!podeMovimento) return;
     chegadasHoje().then(setChegadas).catch(() => undefined);
     saidasHoje().then(setSaidas).catch(() => undefined);
-  }, []);
+  }, [sessao]);
 
   // A coluna Total só aparece quando o servidor devolve valores — a
   // Camareira e o Spa não veem totais (o backend omite o campo).

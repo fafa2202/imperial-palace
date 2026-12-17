@@ -1971,9 +1971,19 @@ public class HotelService {
         if (nomeTitular != null && nomeTitular.length() > 120) {
             throw new IllegalArgumentException("Nome do titular longo demais.");
         }
-        if (validade != null && !validade.isBlank()
-                && !validade.trim().matches("(0[1-9]|1[0-2])/\\d{2,4}")) {
-            throw new IllegalArgumentException("Validade do cartão inválida (use MM/AA).");
+        if (validade != null && !validade.isBlank()) {
+            String v = validade.trim();
+            if (!v.matches("(0[1-9]|1[0-2])/\\d{2,4}")) {
+                throw new IllegalArgumentException("Validade do cartão inválida (use MM/AA).");
+            }
+            // Cartão vencido não paga nem fica salvo: a tela já recusa a
+            // validade passada — o backend confere a mesma regra.
+            int mes = Integer.parseInt(v.substring(0, 2));
+            int ano = Integer.parseInt(v.substring(3));
+            if (ano < 100) ano += 2000;
+            if (java.time.YearMonth.of(ano, mes).isBefore(java.time.YearMonth.from(hoje()))) {
+                throw new IllegalArgumentException("Cartão vencido — confira a validade (MM/AA).");
+            }
         }
         if (cvv != null && !cvv.isBlank() && !cvv.trim().matches("\\d{3,4}")) {
             throw new IllegalArgumentException("CVV inválido.");
@@ -2863,10 +2873,7 @@ public class HotelService {
                 throw new IllegalArgumentException("A reserva é para " + reserva.getHospedes()
                         + " hóspede(s) — acompanhantes acima da quantidade reservada.");
             }
-            if (dataNascimento != null && (dataNascimento.isAfter(hoje())
-                    || dataNascimento.isBefore(LocalDate.of(1900, 1, 1)))) {
-                throw new IllegalArgumentException("Data de nascimento inválida.");
-            }
+            com.imperialpalace.auth.AuthService.validarMaioridade(dataNascimento);
             if (!CpfValidator.documentoValido(documento, documentoTipo)) {
                 if ("PASSAPORTE".equalsIgnoreCase(documentoTipo)) {
                     throw new IllegalArgumentException("Passaporte inválido — informe de 6 a 20 caracteres alfanuméricos.");
@@ -4554,15 +4561,22 @@ public class HotelService {
             validarDadosCartao(nomeTitular, validade, null);
             String ultimos4 = digitos.substring(digitos.length() - 4);
             String bandeira = bandeiraDoCartao(digitos);
-            // Mesmo cartão já salvo: devolve o existente (atualiza token).
+            // Mesmo cartão já salvo: atualiza titular/validade/token e
+            // devolve o existente (re-salvar com validade nova não pode
+            // manter a validade antiga em silêncio).
             for (CartaoSalvo existente : cartoesRepo.findByContaEmailOrderByCriadoEmDesc(contaEmail)) {
                 if (existente.getUltimos4().equals(ultimos4)
                         && existente.getBandeira().equals(bandeira)) {
+                    if (nomeTitular != null && !nomeTitular.isBlank()) {
+                        existente.setNomeTitular(nomeTitular.trim());
+                    }
+                    if (validade != null && !validade.isBlank()) {
+                        existente.setValidade(validade.trim());
+                    }
                     if (tokenAsaas != null && !tokenAsaas.isBlank()) {
                         existente.setTokenAsaas(tokenAsaas);
-                        return cartoesRepo.save(existente);
                     }
-                    return existente;
+                    return cartoesRepo.save(existente);
                 }
             }
             if (cartoesRepo.countByContaEmail(contaEmail) >= 10) {
@@ -4729,10 +4743,7 @@ public class HotelService {
     public Conta salvarDataNascimento(String contaEmail, LocalDate dataNascimento) {
         Conta conta = contasRepo.findById(contaEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Conta não encontrada."));
-        if (dataNascimento != null && (dataNascimento.isAfter(hoje())
-                || dataNascimento.isBefore(LocalDate.of(1900, 1, 1)))) {
-            throw new IllegalArgumentException("Data de nascimento inválida.");
-        }
+        com.imperialpalace.auth.AuthService.validarMaioridade(dataNascimento);
         conta.setDataNascimento(dataNascimento);
         return contasRepo.save(conta);
     }
@@ -4794,9 +4805,12 @@ public class HotelService {
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("Conteúdo do painel inválido.");
         }
-        // Quem não vê o financeiro não pode mudar os números dele: o
-        // documento guardado perderia receita/lucro se alguém sem acesso
-        // salvasse o documento que recebeu sem esses campos.
+        // Quem não vê o financeiro recebe o documento SEM receita/lucro
+        // (semFinanceiro) e salva esse mesmo documento ao mexer em
+        // estoque/escala: as chaves financeiras ausentes são PRESERVADAS
+        // do documento guardado — nunca apagadas, e salvar o resto do
+        // painel não pode ser recusado. Só é recusado quem tenta GRAVAR
+        // um valor financeiro diferente do guardado.
         if (!com.imperialpalace.auth.AuthService.podeVerFinanceiro(cargo)) {
             try {
                 @SuppressWarnings("unchecked")
@@ -4804,21 +4818,32 @@ public class HotelService {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> atual = JSON.readValue(painelAdmin(cargo), Map.class);
                 for (String chave : List.of("receita", "despesas", "lucro", "financeiroMensal")) {
-                    if (!java.util.Objects.equals(novo.get(chave), atual.get(chave))) {
+                    if (!novo.containsKey(chave) || novo.get(chave) == null) {
+                        if (atual.containsKey(chave)) novo.put(chave, atual.get(chave));
+                    } else if (!java.util.Objects.equals(novo.get(chave), atual.get(chave))) {
                         throw new com.imperialpalace.web.AcessoNegadoException(
                                 "Só Proprietário, Gerente Geral e Gerente Financeiro podem mudar os números financeiros.");
                     }
                 }
-                Object indNovo = novo.get("indicadores");
                 Object indAtual = atual.get("indicadores");
-                if (indNovo instanceof Map<?, ?> mNovo && indAtual instanceof Map<?, ?> mAtual) {
-                    for (String chave : List.of("Receita", "Despesas", "Lucro")) {
-                        if (!java.util.Objects.equals(mNovo.get(chave), mAtual.get(chave))) {
+                if (indAtual instanceof Map<?, ?> mAtual) {
+                    Object indNovo = novo.get("indicadores");
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> mNovo = indNovo instanceof Map<?, ?>
+                            ? new LinkedHashMap<>((Map<String, Object>) indNovo)
+                            : new LinkedHashMap<>();
+                    for (String chave : List.of("Receita", "Despesas", "Lucro",
+                            "Diária média", "RevPAR")) {
+                        if (!mNovo.containsKey(chave) || mNovo.get(chave) == null) {
+                            if (mAtual.containsKey(chave)) mNovo.put(chave, mAtual.get(chave));
+                        } else if (!java.util.Objects.equals(mNovo.get(chave), mAtual.get(chave))) {
                             throw new com.imperialpalace.web.AcessoNegadoException(
                                     "Só Proprietário, Gerente Geral e Gerente Financeiro podem mudar os números financeiros.");
                         }
                     }
+                    novo.put("indicadores", mNovo);
                 }
+                conteudoJson = JSON.writeValueAsString(novo);
             } catch (JsonProcessingException e) {
                 throw new IllegalArgumentException("Conteúdo do painel inválido.");
             }

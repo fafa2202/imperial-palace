@@ -620,7 +620,15 @@ async function construirResposta(
       }
       case 'movimento': {
         if (!equipe) return { texto: t(langResp, 'iaNaoEntendi') };
-        const [ch, sa] = await Promise.all([chegadasHoje(), saidasHoje()]);
+        // Cargo fora da Recepção/direção/Financeiro recebe 403 da API:
+        // responde o limite com clareza, sem cair no erro genérico.
+        let ch: Awaited<ReturnType<typeof chegadasHoje>>;
+        let sa: Awaited<ReturnType<typeof saidasHoje>>;
+        try {
+          [ch, sa] = await Promise.all([chegadasHoje(), saidasHoje()]);
+        } catch {
+          return { texto: t(langResp, 'iaRespMovimentoSemAcesso') };
+        }
         if (ch.length === 0 && sa.length === 0) {
           return { texto: t(langResp, 'iaRespMovimentoNenhum'), acao: 'admin' };
         }
@@ -690,6 +698,11 @@ async function construirResposta(
         if (!sessao || ehHospede(sessao)) return { texto: t(langResp, 'iaRespFinanceiroVisitante') };
         try {
           const doc = await painelAdmin();
+          // Liderança sem acesso ao financeiro recebe o documento sem os
+          // números: responde o limite, sem valores em branco na frase.
+          if (typeof doc.receita !== 'number') {
+            return { texto: t(langResp, 'iaRespFinanceiroSemAcesso') };
+          }
           const valor = (v: unknown) => (typeof v === 'number' ? BRL(v) : String(v ?? ''));
           return {
             texto: t(langResp, 'iaRespFinanceiro')
